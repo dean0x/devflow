@@ -17,10 +17,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { initCommand } from '../../src/cli/commands/init.js';
 import { uninstallCommand } from '../../src/cli/commands/uninstall.js';
+import * as claudePaths from '../../src/targets/claude-code/claude-paths.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from '../setup/home-isolation.js';
 
 const INIT_ARGS = ['--recommended', '--no-ambient', '--no-memory', '--no-knowledge', '--no-hud'];
-const PLUGIN = 'devflow-bug-analysis';
+const PLUGIN = 'devflow-resolve';
+const PLUGIN_COMMAND = 'home/.claude/commands/devflow/resolve.md';
 const PARTIAL_PLUGIN = 'devflow-typescript';
 const MULTI_RUN_TIMEOUT_MS = 120_000;
 
@@ -64,6 +66,7 @@ async function readUserData(): Promise<Record<string, string | null>> {
 beforeEach(async () => {
   base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
   assertTempHome(base);
+  vi.spyOn(claudePaths, 'getManagedSettingsPath').mockReturnValue(at('home/managed-settings.json'));
   console.log(`user-data-kept test home: ${base}`);
   await fs.mkdir(at('home/.claude'), { recursive: true });
   await fs.mkdir(at('project'), { recursive: true });
@@ -142,8 +145,9 @@ describe('the user\'s own data through init and a selective uninstall', () => {
     await run(initCommand, INIT_ARGS);
     expect(await readUserData(), 'after the second init').toEqual(USER_DATA);
 
+    expect(await present(at(PLUGIN_COMMAND)), 'precondition: the plugin command is installed').toBe(true);
     await run(uninstallCommand, ['--plugin', PLUGIN, '--scope', 'user']);
-    const stillInstalled = await present(at('home/.claude/commands/devflow/bug-analysis.md'));
+    const stillInstalled = await present(at(PLUGIN_COMMAND));
     expect(stillInstalled, `the uninstall removed the plugin's command:\n${written.join('')}`).toBe(false);
     expect(await readUserData(), 'after the selective uninstall').toEqual(USER_DATA);
   });

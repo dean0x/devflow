@@ -11,7 +11,7 @@ Any agent can write code. Devflow gets you code you can put your name on, and th
 - **Built for the audit.** GDPR, HIPAA, PCI DSS, SOC 2, ISO 27001 and SOX. Turn on the ones you answer to, and a compliance reviewer joins every code review.
 - **Proof on the pull request.** With compliance on, test results land there, tied to the exact commit. Set your evidence bar once, and no feature branch can lower it.
 - **One teammate learns it, everyone has it.** What Devflow learns about your code goes into git, so the next plan starts from it, on every machine.
-- **It learns from its mistakes.** Turn on the archive, and a correction you repeat becomes a lesson that later sessions start with.
+- **It learns from its mistakes.** With Unified long-term memory, later sessions start with lessons from your corrections.
 
 **More than 600 pull requests merged in three months**, across [six public projects](https://github.com/dean0x?tab=repositories). I build all six with Devflow.
 
@@ -19,7 +19,9 @@ Any agent can write code. Devflow gets you code you can put your name on, and th
 npx devflow-kit init --recommended
 ```
 
-Have a branch open now? Open a new Claude Code session, run `/devflow:code-review` and see what your last review missed.
+On a new install, Recommended adds `/devflow:plan`, `/devflow:implement`, `/devflow:code-review` and `/devflow:resolve`. It turns on feature knowledge and safe-delete where available. It sets the gate level to `lean` unless a HUD-only record already has a level or you set `--gate-level`. In other runs, `standard` applies if you set no level and have no saved choice. The deny list is off on a new install with Recommended. An existing list stays in place. To turn it on, run `npx devflow-kit security --enable`. Unified long-term memory is opt-in only.
+
+If you have an open branch and installed `/devflow:code-review`, run it in a new Claude Code session.
 
 ## It catches the bug before you merge it
 
@@ -118,7 +120,7 @@ Turn it on once with `npx devflow-kit compliance --enable`, and your factory wor
 ## A factory that learns your code
 
 - **Feature knowledge.** Devflow writes down how the parts of your code work and shares it with your team through git. The next plan starts from it.
-- **Session archive, opt-in.** Turn it on, and your sessions become lessons that ten commands search before the real work starts: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#session-archive)
+- **Unified long-term memory, opt-in.** Turn it on, and your sessions become lessons that ten commands search before the real work starts: `npx devflow-kit archive --enable`. [How it works](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#unified-long-term-memory)
 - **More than 40 expert skills** that draw on OWASP, Martin Fowler, Kent Beck, Brendan Gregg and 200 more sources, with packs for [TypeScript, React, Go, Python, Java, Rust, accessibility and UI design](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#available-plugins).
 
 ## Start the factory
@@ -129,7 +131,9 @@ npx devflow-kit init --recommended
 
 It asks no questions and adds the language packs that fit your project. To choose each part yourself, run `npx devflow-kit init`.
 
-Open a new Claude Code session, type `/devflow:plan` and describe what you want to build.
+To add commands later, name their plugins. For example, run `npx devflow-kit init --plugin=debug,release`.
+
+If you installed `/devflow:plan`, type it in a new Claude Code session. Describe what you want to build.
 
 You need [Claude Code](https://claude.ai/download), Node.js 22.15 or later (not version 23), git and the [`gh`](https://cli.github.com/) command.
 

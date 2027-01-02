@@ -35,6 +35,7 @@ import {
   type VariantManifestHost,
   type VariantSwitches,
 } from '../../src/core/curation-variants.js';
+import { PREVIOUS_COMMAND_PLUGINS } from '../../src/core/plugins.js';
 import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { assertTempHome } from '../setup/home-isolation.js';
 
@@ -46,6 +47,8 @@ const SKILL_SOURCE = path.join(ROOT, 'src', 'assets', 'skills', 'apply-decisions
 const SUBPROCESS_TIMEOUT_MS = 120_000;
 /** A scenario that chains several spawns gets a budget of several. */
 const SCENARIO_TIMEOUT_MS = 4 * SUBPROCESS_TIMEOUT_MS;
+
+const ALL_COMMANDS = `--plugin=${PREVIOUS_COMMAND_PLUGINS.join(',')}`;
 
 /** Flags that keep every install down to the prompts, skills and manifest this file is about. */
 const QUIET = ['--no-ambient', '--no-memory', '--no-knowledge', '--no-rules'] as const;
@@ -194,7 +197,7 @@ afterEach(async () => {
 
 describe('init follows the machine switch (AC-139, AC-148)', () => {
   it('init --no-curation installs the curation-off prompts and no apply-decisions skill', async () => {
-    init('--recommended', '--no-curation');
+    init('--recommended', ALL_COMMANDS, '--no-curation');
 
     await expectAll('off');
     expect(await exists(skillDir()), 'the skill has no reader on a curation-off machine').toBe(false);
@@ -220,7 +223,7 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
   }, SCENARIO_TIMEOUT_MS);
 
   it('init with curation on installs the curation-on prompts and the skill, byte for byte', async () => {
-    init('--recommended', '--curation');
+    init('--recommended', ALL_COMMANDS, '--curation');
 
     await expectAll('on');
     expect(await fs.readFile(path.join(skillDir(), 'SKILL.md'), 'utf-8')).toBe(await fs.readFile(SKILL_SOURCE, 'utf-8'));
@@ -238,7 +241,7 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
   }, SCENARIO_TIMEOUT_MS);
 
   it('init --no-curation over a full curation-on install converges the prompts it did not copy (--plugin)', async () => {
-    init('--recommended', '--curation');
+    init('--recommended', ALL_COMMANDS, '--curation');
     await expectAll('on');
     expect(await exists(skillDir())).toBe(true);
     expect(await installedTree()).toContain('agents/curate.md');
@@ -254,7 +257,7 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
   }, SCENARIO_TIMEOUT_MS);
 
   it('a re-init on the same switch moves nothing: every installed prompt and the file list are identical', async () => {
-    init('--recommended', '--no-curation');
+    init('--recommended', ALL_COMMANDS, '--no-curation');
     const before = await promptDigest();
     expect(before.size, 'non-vacuity: prompts were installed').toBeGreaterThan(20);
 
@@ -271,7 +274,7 @@ describe('init follows the machine switch (AC-139, AC-148)', () => {
 
 describe('devflow curation --enable/--disable converges the install (AC-140, AC-141)', () => {
   it('--enable restores the curation-on prompts, the skill and Curate, and --disable reverses it', async () => {
-    init('--recommended', '--no-curation');
+    init('--recommended', ALL_COMMANDS, '--no-curation');
     await expectAll('off');
     expect(await installedTree()).not.toContain('agents/curate.md');
 
@@ -292,7 +295,7 @@ describe('devflow curation --enable/--disable converges the install (AC-140, AC-
   }, SCENARIO_TIMEOUT_MS);
 
   it('a toggle to the value already installed prints nothing about prompts and writes nothing', async () => {
-    init('--recommended', '--no-curation');
+    init('--recommended', ALL_COMMANDS, '--no-curation');
     const tree = await installedTree();
     const manifest = await fs.readFile(manifestFile());
 
@@ -362,7 +365,7 @@ describe('devflow curation --enable/--disable converges the install (AC-140, AC-
     await fs.writeFile(path.join(repo, '.devflow', 'project.json'), '{"features":{"learning":false}}\n');
     expect(spawnSync('git', ['init', '-q'], { cwd: repo, env: sandboxEnv(tmpHome) }).status).toBe(0);
 
-    okCli(repo, 'init', ...QUIET, '--recommended', '--curation');
+    okCli(repo, 'init', ...QUIET, '--recommended', ALL_COMMANDS, '--curation');
 
     // Non-vacuity: the repository really does narrow curation off here.
     expect(okCli(repo, 'curation', '--status')).toContain('Effective here: disabled');
@@ -372,7 +375,7 @@ describe('devflow curation --enable/--disable converges the install (AC-140, AC-
   }, SCENARIO_TIMEOUT_MS);
 
   it('a manifest from another version skips the converge with a run-devflow-init message (AC-145)', async () => {
-    init('--recommended', '--curation');
+    init('--recommended', ALL_COMMANDS, '--curation');
     const manifestPath = path.join(devflowDir(), 'manifest.json');
     const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf-8')) as { version: string };
     await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, version: '0.0.1' }, null, 2));
@@ -475,7 +478,7 @@ const labelOf = (m: VariantSwitches): string => `curation ${m.curation ? 'on' : 
 
 /** A fresh init of one machine. Compliance on names one framework, so a bare `--compliance` never prompts. */
 function initMachine(m: VariantSwitches): string {
-  return init('--recommended', m.curation ? '--curation' : '--no-curation', ...(m.compliance ? ['--compliance', 'gdpr'] : ['--no-compliance']));
+  return init('--recommended', ALL_COMMANDS, m.curation ? '--curation' : '--no-curation', ...(m.compliance ? ['--compliance', 'gdpr'] : ['--no-compliance']));
 }
 
 /** Toggle an installed machine to another with the real `curation` and `compliance` commands, one axis at a time. */
@@ -563,7 +566,7 @@ describe('a toggled install equals a fresh init of the same machine (TP-40, AC-2
 
 describe('devflow compliance converges the install (AC-27, AC-28, AC-31)', () => {
   it('a compliance-off install records the fixed degraded line once in plan and release, and --set takes it away', async () => {
-    init('--recommended', '--no-compliance');
+    init('--recommended', '--plugin=plan,release', '--no-compliance');
     const readCommand = (name: string): Promise<string> => fs.readFile(installedPrompt('commands', `${name}.md`), 'utf-8');
     for (const name of ['plan', 'release']) {
       const text = await readCommand(name);

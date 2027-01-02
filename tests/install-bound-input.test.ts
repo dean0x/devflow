@@ -24,7 +24,7 @@ requireBuiltCli()
 
 /** The most placeholders one installed command may carry: the figure the compiled-command guard holds, applied to the installed copy. */
 const MAX_PER_COMMAND = 1
-const INSTALL_ARGS = ['init', '--recommended', '--security', 'user'] as const
+const INSTALL_ARGS = ['init', '--recommended', '--plugin=implement,plan,debug,explore', '--security', 'user'] as const
 
 let sandbox: Sandbox | undefined
 

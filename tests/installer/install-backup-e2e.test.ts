@@ -69,8 +69,8 @@ afterEach(async () => {
   await fs.rm(base, { recursive: true, force: true });
 });
 
-function runInit(): string {
-  const result = spawnSync('node', managedCliArgs([CLI, ...INIT_ARGS]), {
+function runInit(...args: string[]): string {
+  const result = spawnSync('node', managedCliArgs([CLI, ...INIT_ARGS, ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd: repo,
@@ -84,7 +84,7 @@ function runInit(): string {
 
 describe('devflow init on a clean home', () => {
   it('makes no backup folder and prints no backup line, in two runs', { timeout: MULTI_RUN_TIMEOUT_MS }, async () => {
-    for (const run of ['first', 'second']) {
+    for (const [run, args] of [['first', []], ['second', ['--verbose']]] as const) {
       const out = runInit();
       expect(await exists(backupRoot()), `the ${run} run made a backup folder`).toBe(false);
       for (const line of BACKUP_LINES) {
@@ -330,13 +330,13 @@ describe('devflow init over a bare skill folder with a legacy name', () => {
     expect(out).not.toContain('could not tell if it made this folder');
   });
 
-  it('keeps a folder with no SKILL.md, with its bytes, and names it on every init', { timeout: MULTI_RUN_TIMEOUT_MS }, async () => {
+  it('keeps a folder with no SKILL.md, with its bytes, and names it at the first init and with --verbose', { timeout: MULTI_RUN_TIMEOUT_MS }, async () => {
     const unjudged = path.join(skillsFolder(), 'java');
     await fs.mkdir(unjudged, { recursive: true });
     await fs.writeFile(path.join(unjudged, 'notes.md'), 'no skill file here\n', 'utf-8');
 
-    for (const run of ['first', 'second']) {
-      const out = runInit();
+    for (const [run, args] of [['first', []], ['second', ['--verbose']]] as const) {
+      const out = runInit(...args);
       expect(out, `the ${run} init names the folder`).toContain(`Kept ${unjudged}: devflow could not tell if it made this folder`);
       expect(await fs.readFile(path.join(unjudged, 'notes.md'), 'utf-8')).toBe('no skill file here\n');
       expect(await exists(backupRoot()), `the ${run} init moved nothing`).toBe(false);

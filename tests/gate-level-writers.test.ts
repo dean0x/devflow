@@ -11,7 +11,7 @@
  * `full`, and a JSON `null`.
  *
  * `init` is the one writer that can change the key. `--gate-level <level>` and the
- * interactive prompt set it, and `init --reset` removes it. No row here passes the
+ * interactive prompt set it. A recommended reset replaces it with lean. No row passes the
  * flag, and a spawned init has no TTY, so every init row is a promptless init that
  * keeps the value; init-gate-level-e2e.test.ts covers the init runs that set it.
  * After each chain one spawn of the installed settings resolver checks the level the
@@ -128,7 +128,7 @@ afterEach(async () => {
 });
 
 describe.each(STORED)('a stored gate level of $label', ({ value, level }) => {
-  it('survives every manifest writer, byte for byte, and init --reset removes it', async () => {
+  it('survives every manifest writer until a recommended reset records lean', async () => {
     // Start with ambient on so its disable command must rewrite the manifest.
     const setup = runCli('init', '--recommended', '--ambient');
     expect(setup.status, `setup init failed:\n${setup.out}`).toBe(0);
@@ -151,8 +151,8 @@ describe.each(STORED)('a stored gate level of $label', ({ value, level }) => {
     const reset = runCli('init', '--reset', '--recommended');
     expect(reset.status, `init --reset failed:\n${reset.out}`).toBe(0);
     const afterReset = await readRaw();
-    expect(Object.hasOwn(afterReset.features, 'gateLevel'), 'init --reset kept the key').toBe(false);
-    expect(settingsGateLevel(), 'the settings line after init --reset').toBe('standard');
+    expect(afterReset.features.gateLevel, 'the recorded level after init --reset').toBe('lean');
+    expect(settingsGateLevel(), 'the settings line after init --reset').toBe('lean');
   }, WRITER_TABLE_TIMEOUT_MS);
 });
 
@@ -163,25 +163,25 @@ describe('a hand-written personal gate level', () => {
     await storeGateLevel('full');
     const personal = path.join(repo, '.devflow', 'config.json');
     // init owns `reviewPublication` and carries every other key, so the file starts with init's own key already set.
-    const bytes = JSON.stringify({ gateLevel: 'lean', reviewPublication: 'auto' }, null, 2) + '\n';
+    const bytes = JSON.stringify({ gateLevel: 'standard', reviewPublication: 'auto' }, null, 2) + '\n';
     await fs.mkdir(path.dirname(personal), { recursive: true });
     await fs.writeFile(personal, bytes, 'utf-8');
-    // Non-vacuity: the personal level decides over the machine's stored full.
-    expect(settingsGateLevel(), 'the settings line before init --reset').toBe('lean');
+    expect(settingsGateLevel(), 'the personal level overrides full before init --reset').toBe('standard');
 
     const reset = runCli('init', '--reset', '--recommended');
     expect(reset.status, `init --reset failed:\n${reset.out}`).toBe(0);
-    expect(Object.hasOwn((await readRaw()).features, 'gateLevel'), 'init --reset kept the machine key').toBe(false);
+    expect((await readRaw()).features.gateLevel, 'the recorded level after init --reset').toBe('lean');
     expect(await fs.readFile(personal, 'utf-8'), 'init --reset changed config.json').toBe(bytes);
-    expect(settingsGateLevel(), 'the settings line after init --reset').toBe('lean');
+    expect(settingsGateLevel(), 'the personal level overrides lean after init --reset').toBe('standard');
   }, WRITER_TABLE_TIMEOUT_MS);
 });
 
 describe('a manifest with no stored gate level', () => {
   it('stays without the key after every writer', async () => {
-    const setup = runCli('init', '--recommended', '--ambient');
+    const setup = runCli('init', '--ambient');
     expect(setup.status, `setup init failed:\n${setup.out}`).toBe(0);
     expect(Object.hasOwn((await readRaw()).features, 'gateLevel')).toBe(false);
+    expect(settingsGateLevel(), 'the effective level on a non-recommended install').toBe('standard');
 
     for (const writer of WRITERS) {
       const run = runCli(...writer.args);

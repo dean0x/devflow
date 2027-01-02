@@ -11,15 +11,15 @@ const CLI = requireBuiltCli();
 const writeFakeExecutable = useWarmFakeExecutables();
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const SCENARIO_TIMEOUT_MS = 4 * SUBPROCESS_TIMEOUT_MS;
-const OFF_DEFAULTS = { ambient: false, curation: false, learning: false, knowledge: true, memory: false };
+const OFF_DEFAULTS = { ambient: false, curation: false, learning: false, memory: false };
 const ALL_ON_FLAGS = [
   '--recommended', '--ambient', '--curation', '--memory', '--hud', '--knowledge',
   '--rules', '--behavior', '--compliance', 'gdpr', '--no-proxy',
 ] as const;
 
-const AMBIENT_NOTE = 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable';
-const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable';
-const UNREADABLE_NOTE = 'Could not read the saved settings, so init started from the defaults for new installs, where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable';
+const AMBIENT_NOTE = 'Ambient mode is on. New installs now start with it off. To turn it off: npx devflow-kit ambient --disable';
+const CURATION_NOTE = 'Curation is on. New installs now start with it off. To turn it off: npx devflow-kit curation --disable';
+const UNREADABLE_NOTE = 'Could not read the saved settings. Init uses start values when no saved value is available. Feature knowledge starts off.';
 
 let home: string;
 let repo: string;
@@ -107,10 +107,10 @@ describe('init defaults and saved choices', () => {
     expect(existsSync(agentFile('curate'))).toBe(false);
     expect(existsSync(path.join(claudeDir(), 'skills', 'devflow:apply-decisions'))).toBe(false);
     await expectAmbientHooks(false);
-    const installed = await fs.readFile(path.join(claudeDir(), 'commands', 'devflow', 'debug.md'));
-    const built = (variant: string): Promise<Buffer> => fs.readFile(path.join(ROOT, 'dist', variant, 'commands', 'debug.md'));
-    expect(installed.equals(await built('curation-off'))).toBe(true);
-    expect(installed.equals(await built(''))).toBe(false);
+    const installed = await fs.readFile(path.join(claudeDir(), 'commands', 'devflow', 'plan.md'));
+    const built = (variant: string): Promise<Buffer> => fs.readFile(path.join(ROOT, 'dist', variant, 'commands', 'plan.md'));
+    expect(installed.equals(await built('curation-compliance-off'))).toBe(true);
+    expect(installed.equals(await built('compliance-off'))).toBe(false);
   }, SCENARIO_TIMEOUT_MS);
 
   it.each([
@@ -151,7 +151,7 @@ describe('init defaults and saved choices', () => {
 
     const out = runInit(repo);
 
-    expect(defaultNotes(out)).toEqual([AMBIENT_NOTE, CURATION_NOTE]);
+    expect(defaultNotes(out)).toEqual([]);
     expect(out).not.toMatch(/Setup mode|Step [12] — .*plugins|press Enter through prompts/i);
     expect(await readJson(manifestFile())).toMatchObject({
       ...savedFeatures(prior),
@@ -171,16 +171,10 @@ describe('init defaults and saved choices', () => {
     expect(out).not.toContain('New installs now start with');
   }, SCENARIO_TIMEOUT_MS);
 
-  it('prints both disabled rows with complete turn-on commands within 72 characters', () => {
+  it('omits the retired questions and their rows from the Recommended result', () => {
     const out = runInit(repo, '--recommended');
-    const rows = out.split('\n').map(line => line.replace(/^[│ ]+|[│ ]+$/g, ''))
-      .filter(line => /^(Ambient mode|Curation):/.test(line));
-
-    expect(rows).toEqual([
-      'Ambient mode:    disabled (turn on: devflow init --ambient)',
-      'Curation:        disabled (turn on: devflow curation --enable)',
-    ]);
-    for (const row of rows) expect(row.length).toBeLessThanOrEqual(72);
+    expect(out).toContain('Quality gate level: lean.');
+    expect(out).not.toMatch(/(?:Ambient mode|Curation):/);
   }, SCENARIO_TIMEOUT_MS);
 });
 
@@ -191,16 +185,18 @@ function defaultNotes(out: string): string[] {
 
 describe('init default notices', () => {
   it('only reports curation when re-init turns ambient mode off', async () => {
-    runInit(repo, '--ambient', '--curation');
+    await fs.mkdir(devflowDir());
+    await fs.writeFile(manifestFile(), JSON.stringify(makeManifest({ version: '3.29.0' })));
 
     expect(defaultNotes(runInit(repo, '--no-ambient'))).toEqual([CURATION_NOTE]);
     await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: false, curation: true } });
   }, SCENARIO_TIMEOUT_MS);
 
-  it('reports ambient mode on each opt-in re-init, but not on reset', async () => {
-    expect(defaultNotes(runInit(repo))).toEqual([]);
-    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([AMBIENT_NOTE]);
-    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([AMBIENT_NOTE]);
+  it('reports a moved default once, but not on reset', async () => {
+    await fs.mkdir(devflowDir());
+    await fs.writeFile(manifestFile(), JSON.stringify(makeManifest({ version: '3.29.0' })));
+    expect(defaultNotes(runInit(repo, '--no-curation'))).toEqual([AMBIENT_NOTE]);
+    expect(defaultNotes(runInit(repo, '--ambient'))).toEqual([]);
     expect(defaultNotes(runInit(repo, '--reset', '--ambient'))).toEqual([]);
     await expect(readJson(manifestFile())).resolves.toMatchObject({ features: { ambient: true } });
   }, SCENARIO_TIMEOUT_MS);
@@ -251,7 +247,7 @@ async function dispatchCommands(event: CaptureEvent, input: object): Promise<voi
   }
 }
 
-it('keeps the user hook but captures no turns after a failed fresh write, then restores capture on retry', async () => {
+it('keeps the user hook but captures no turns after a failed first write, then restores capture on retry', async () => {
   const userHook = path.join(home, 'bin', 'mark-prompt');
   const mark = path.join(repo, 'prompt-mark');
   const queue = (feature: 'memory' | 'curation'): string => path.join(repo, '.devflow', feature, '.pending-turns.jsonl');
@@ -268,7 +264,7 @@ it('keeps the user hook but captures no turns after a failed fresh write, then r
   expect(out.match(/Failed to write installation manifest/g)).toHaveLength(1);
   expect(out.match(/Tracker selection \(github\) was not persisted/g)).toHaveLength(1);
   expect(out).not.toContain('Settings were not saved');
-  expect(defaultNotes(out)).toEqual([]);
+  expect(defaultNotes(out)).toEqual([UNREADABLE_NOTE]);
   const settings = await fs.readFile(settingsFile(), 'utf-8');
   expect(/run-hook capture-(?:prompt|turn|question)/.test(settings)).toBe(false);
   await dispatchCommands('UserPromptSubmit', prompt);

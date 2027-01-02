@@ -2329,7 +2329,7 @@ describe('bug-analysis.md — resolve compatibility', () => {
   function checksResolveGate(body: string): boolean {
     const phase7 = sectionBetween(body, '### Phase 7:', '## Architecture') ?? '';
     const suggestions = phase7.split('\n').filter(line => line.includes('`/devflow:resolve`'));
-    return suggestions.length === 1 && /^\s*- Only if Passed and\b[^.\n]*saved summary\b[^.\n]*CRITICAL or HIGH\b[^.\n]*, suggest `\/devflow:resolve`\.$/.test(suggestions[0]);
+    return suggestions.length === 1 && /^\s*- Only if Passed and\b[^.\n]*saved summary\b[^.\n]*CRITICAL or HIGH\b[^.\n]*: if installed, suggest `\/devflow:resolve`\.$/.test(suggestions[0]);
   }
 
   it.each(compiledBuilds('commands', 'bug-analysis'))('suggests /devflow:resolve only for a passed run with blocking bugs ($label)', ({ text }) => {

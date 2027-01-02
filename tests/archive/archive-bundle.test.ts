@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle } from '../../src/core/archive-bundle.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 
-const V1 = '1.0.0';
-const V2 = '2.0.0';
-const V3 = '3.0.0';
+const V1 = '0.2.3';
+const V2 = '0.2.5';
+const V3 = '0.3.0';
 let home: string;
 let devflow: string;
 let archive: string;
@@ -51,7 +51,40 @@ function snapshot(version: string) {
   return Object.fromEntries(readdirSync(dir).map(name => [name, readFileSync(join(dir, name), 'utf8')]));
 }
 
+const versionTerms = [
+  ['0.2.0', 1], ['0.2.2', 1], [V1, 1], [V2, 1], ['0.4.0', 2], ['0.5.0', 2], [V3, undefined],
+] as const;
+
+it('assigns a terms number to the pinned archive package', () => {
+  const manifest: { optionalDependencies: Record<string, string> } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const pin = manifest.optionalDependencies['@dean0x/archive'] ?? '';
+  const runtime = loadArchiveRuntime();
+  if (!runtime.ok) throw new Error('Cannot load the archive runtime');
+  expect(runtime.value.archiveTermsNumber?.(pin)).toBeTypeOf('number');
+});
+
 const supported = process.platform === 'darwin' || process.platform === 'linux';
+const versionPairs = versionTerms.flatMap(([saved, savedTerms]) =>
+  versionTerms.map(([packaged, packagedTerms]) => ({ saved, savedTerms, packaged, packagedTerms })),
+);
+
+it.each(versionPairs)('compares and updates Archive from $saved to $packaged by terms number', async ({ saved, savedTerms, packaged, packagedTerms }) => {
+  const runtime = loadArchiveRuntime();
+  if (!runtime.ok) throw new Error('Cannot load the archive runtime');
+  expect(runtime.value.archiveTermsNumber?.(saved)).toBe(savedTerms);
+  let comparison = 'unknown';
+  if (saved === packaged || (savedTerms !== undefined && savedTerms === packagedTerms)) comparison = 'same';
+  else if (savedTerms !== undefined && packagedTerms !== undefined) comparison = packagedTerms > savedTerms ? 'higher' : 'lower';
+  expect(runtime.value.compareArchiveTerms?.(saved, packaged)).toBe(comparison);
+  if (!supported) return;
+
+  await seed(saved);
+  const result = await updateArchiveBundle(devflow, { packageDir: fixture(packaged) });
+  const expected = comparison === 'same' || comparison === 'higher' ? packaged : saved;
+  expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { bundle: expected } } });
+  expect(result).toMatchObject({ ok: true, value: { updated: expected !== saved } });
+});
+
 describe.skipIf(!supported)('archive bundle', () => {
   it('checks the platform, minimum Node version, and regular bin with one function', () => {
     const loaded = loadArchiveRuntime();
@@ -84,7 +117,73 @@ describe.skipIf(!supported)('archive bundle', () => {
     expect(readdirSync(archive).sort()).toEqual([V1, 'consent.json']);
   });
 
-  it('retains each older bundle and does not overwrite an installed version', async () => {
+  it.each(['0.2.0', '0.2.2'])('updates released pin %s without a new project yes', async version => {
+    await seed(version);
+    const before = consent().readConsent(devflow);
+    if (!before.ok || before.value.kind !== 'valid') throw new Error('Could not read the consent fixture');
+    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V2) })).toEqual({ ok: true, value: { updated: true } });
+    expect(consent().readConsent(devflow)).toEqual({ ok: true, value: { kind: 'valid', consent: { ...before.value.consent, bundle: V2 } } });
+  });
+
+  it('keeps the file and does not copy when the machine and projects are off', async () => {
+    await seed(V1);
+    const api = consent();
+    expect(api.machineOff(devflow).ok).toBe(true);
+    const file = api.consentPath(devflow);
+    const before = readFileSync(file);
+    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V2) })).toEqual({ ok: true, value: { updated: false } });
+    expect(readFileSync(file).equals(before)).toBe(true);
+    expect(existsSync(join(archive, V2))).toBe(false);
+  });
+
+  it('keeps the off when consent changes during the copy', async () => {
+    await seed(V1);
+    const api = consent();
+    const file = api.consentPath(devflow);
+    let stopped: Buffer | undefined;
+    const copyFile: typeof copyFileSync = (from, to, flags) => {
+      if (stopped === undefined) {
+        expect(api.machineOff(devflow).ok).toBe(true);
+        stopped = readFileSync(file);
+      }
+      copyFileSync(from, to, flags);
+    };
+    const result = await updateArchiveBundle(devflow, { packageDir: fixture(V2), copyFile });
+    expect(api.readConsent(devflow)).toMatchObject({
+      ok: true, value: { consent: { bundle: V1, projects: { '/example/.git': { state: 'off' } } } },
+    });
+    expect(result).toEqual({ ok: true, value: { updated: false } });
+    expect(stopped !== undefined && readFileSync(file).equals(stopped)).toBe(true);
+  });
+
+  it.each([[V1, V3, 'unknown'], [V3, V2, 'unknown'], ['0.4.0', V2, 'lower']])(
+    'keeps saved %s when packaged %s has %s terms', async (saved, packaged, comparison) => {
+      await seed(saved);
+      const file = consent().consentPath(devflow);
+      const before = readFileSync(file);
+      expect(await updateArchiveBundle(devflow, { packageDir: fixture(packaged) })).toEqual({
+        ok: true, value: { updated: false, kept: { saved, packaged, comparison } },
+      });
+      expect(readFileSync(file).equals(before)).toBe(true);
+      expect(existsSync(join(archive, packaged))).toBe(false);
+    },
+  );
+
+  it('changes only the bundle when the packaged terms are higher', async () => {
+    await seed(V1);
+    const api = consent();
+    expect(api.machineYes(devflow, V1).ok).toBe(true);
+    expect(api.projectYes(devflow, '/stopped/.git', V1).ok).toBe(true);
+    expect(api.machineOff(devflow).ok).toBe(true);
+    const file = api.consentPath(devflow);
+    const prior = JSON.parse(readFileSync(file, 'utf8'));
+    const on = { ...prior, all: true, projects: { ...prior.projects, '/example/.git': { ...prior.projects['/example/.git'], state: 'on' } } };
+    writeFileSync(file, JSON.stringify(on));
+    expect(await updateArchiveBundle(devflow, { packageDir: fixture('0.4.0') })).toEqual({ ok: true, value: { updated: true } });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...on, bundle: '0.4.0' });
+  });
+
+  it('retains the older bundle and does not overwrite an installed version', async () => {
     await seed(V1);
     const first = snapshot(V1);
     const v2 = fixture(V2);
@@ -92,11 +191,9 @@ describe.skipIf(!supported)('archive bundle', () => {
     const second = snapshot(V2);
     writeFileSync(join(v2, 'dist', 'chunk.js'), 'export const value = "replacement";');
     expect(await updateArchiveBundle(devflow, { packageDir: v2 })).toEqual({ ok: true, value: { updated: false } });
-    expect(await updateArchiveBundle(devflow, { packageDir: fixture(V3) })).toEqual({ ok: true, value: { updated: true } });
     expect(snapshot(V1)).toEqual(first);
     expect(snapshot(V2)).toEqual(second);
-    expect(JSON.parse(snapshot(V3)['package.json'])).toMatchObject({ type: 'module' });
-    expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { all: false, bundle: V3, projects: { '/example/.git': { state: 'on' } } } } });
+    expect(consent().readConsent(devflow)).toMatchObject({ ok: true, value: { consent: { all: false, bundle: V2, projects: { '/example/.git': { state: 'on' } } } } });
   });
 
   it('keeps a repair that another install publishes while this copy is in its stage', async () => {

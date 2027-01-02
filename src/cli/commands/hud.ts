@@ -6,7 +6,9 @@ import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { matchesScriptCommand, scriptCommand } from '../../targets/claude-code/hooks.js';
 import { syncManifestFeature } from '../../core/manifest.js';
+import { escapeName } from '../../targets/claude-code/install-backup.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
+import { readUserDenySettings } from '../../targets/claude-code/post-install.js';
 import {
   HUD_COMPONENTS,
   loadConfig,
@@ -217,12 +219,14 @@ export function createHudCommand(): Command {
     if (options.enable) {
       const { settingsPath } = getInstallTarget();
       const devflowDir = getDevFlowDirectory();
-      let settingsContent: string;
-      try {
-        settingsContent = await fs.readFile(settingsPath, 'utf-8');
-      } catch {
-        settingsContent = '{}';
+      const checked = await readUserDenySettings(settingsPath);
+      const error = checked.ok ? undefined : checked.error;
+      if (error !== undefined && error.kind !== 'invalid-settings') {
+        p.log.error(`Cannot check ${escapeName(settingsPath)}. HUD not enabled.`);
+        process.exitCode = 1;
+        return;
       }
+      let settingsContent = (checked.ok ? checked.value?.json : error?.json) ?? '{}';
 
       // Ensure statusLine is registered (idempotent — adds only if missing).
       // This runs unconditionally so a missing statusLine is repaired even when

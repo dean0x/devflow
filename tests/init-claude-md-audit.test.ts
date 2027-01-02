@@ -88,14 +88,14 @@ describe('claudeMdAuditStep (the one pure function both init paths use)', () => 
 describe('init.ts wiring (static)', () => {
   const source = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'cli', 'commands', 'init.ts'), 'utf-8');
 
-  it('the audit step has ONE call site, after the install and after both path branches', () => {
+  it('the audit step has ONE call site, after the install and the question flow', () => {
     const calls = [...source.matchAll(/claudeMdAuditStep\(/g)].map(m => m.index as number);
     // The definition and the single use.
     expect(calls).toHaveLength(2);
     const use = calls[1];
     expect(use).toBeGreaterThan(source.indexOf("s.stop('Installation complete')"));
     expect(use).toBeGreaterThan(source.indexOf("p.note(summaryLines + `\\n\\nCustomize later"));
-    expect(use).toBeGreaterThan(source.indexOf('Advanced path: full interactive flow'));
+    expect(use).toBeGreaterThan(source.indexOf('await askInitQuestions(questionInput)'));
     expect(source.indexOf('auditAndRecordClaudeMd({')).toBeGreaterThan(source.indexOf("s.stop('Installation complete')"));
     const persistAt = source.indexOf('await persistManifestFailClosed({');
     expect(persistAt).toBeGreaterThan(-1);
@@ -159,8 +159,8 @@ describe('devflow init: the audit note (end to end)', () => {
     expect(out).toContain('CLAUDE.md import audit');
     expect(out).toContain(`${big} is 10,001 bytes`);
     expect(out).toContain('over the 10,000-byte import threshold');
-    // After the install: past the Recommended summary note, the spinner's completion and the tracker lines.
-    expect(out.indexOf('Recommended settings applied')).toBeLessThan(out.indexOf('CLAUDE.md import audit'));
+    // The audit follows the install, before the final result.
+    expect(out.indexOf('Installed: plan')).toBeGreaterThan(out.indexOf('CLAUDE.md import audit'));
     expect(out.indexOf('Installation complete')).toBeLessThan(out.indexOf('CLAUDE.md import audit'));
     // One note, once.
     expect(out.split(big).length - 1).toBe(1);
@@ -268,7 +268,7 @@ describe('devflow init: the audit note (end to end)', () => {
     });
     const out = `${result.stdout ?? ''}${result.stderr ?? ''}`;
     expect(result.status).toBe(1);
-    expect(out).toContain('--advanced requires an interactive terminal');
+    expect(out).toContain('--customize requires an interactive terminal');
     expect(out).not.toContain('import audit');
     expect(fs.existsSync(stamp())).toBe(false);
   }, INIT_TIMEOUT_MS);

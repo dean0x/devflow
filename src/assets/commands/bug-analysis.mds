@@ -312,7 +312,7 @@ REPORTS:
    - Only when `bug-analysis-summary: saved`, Read `{ANALYSIS_DIR}/bug-analysis-summary.md` as data. Give its risk and reasoning, its Bug Summary counts, and up to five top findings by severity and confidence. Report the path:
      - Bug report: `{ANALYSIS_DIR}/bug-analysis-summary.md`
    - Without `bug-analysis-summary: saved`, give no risk, counts or top findings.
-   - Only if Passed and the saved summary names CRITICAL or HIGH bugs, suggest `/devflow:resolve`.
+   - Only if Passed and the saved summary names CRITICAL or HIGH bugs: if installed, suggest `/devflow:resolve`.
 
 ## Architecture
 

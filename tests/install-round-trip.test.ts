@@ -34,7 +34,7 @@ const childEnv = (): NodeJS.ProcessEnv => sandboxEnv(home);
 function runDevflow(args: string[], preload?: string): Run {
   const beforeCli = preload === undefined ? [] : ['--require', preload];
   const run = spawnSync(process.execPath, managedCliArgs([...beforeCli, join(ROOT, 'dist', 'cli.js'), ...args]), {
-    cwd: repo, env: childEnv(), encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
+    cwd: repo, env: childEnv(), encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL',
   });
   return { code: run.status, out: `${run.stdout}${run.stderr}` };
 }
@@ -553,7 +553,7 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     const out = devflowOk('init', '--recommended', '--memory', '--knowledge', '--proxy', '--archive');
     expect(out).toContain('External model routing does not work on Windows.');
     expect(out).toContain('Working memory does not work on Windows.');
-    expect(out).toContain('The archive needs macOS or Linux.');
+    expect(out).toContain('Unified long-term memory: off. It needs macOS or Linux.');
     expect(out).not.toContain('Safe-delete installed');
     expect(existsSync(join(home, 'Documents'))).toBe(false);
     const { features } = JSON.parse(readFileSync(join(home, '.devflow', 'manifest.json'), 'utf-8')) as { features: Record<string, unknown> };
@@ -564,14 +564,14 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
       [['proxy', '--enable'], 'External model routing does not work on Windows.'],
       [['memory', '--enable'], 'Working memory does not work on Windows.'],
       [['knowledge', '--enable'], 'The update of feature knowledge does not work on Windows.'],
-      [['archive', '--enable'], 'The archive needs macOS or Linux.'],
+      [['archive', '--enable'], 'Unified long-term memory needs macOS or Linux.'],
     ] as const) {
       const run = devflow(...args);
       expect(run.code, run.out).toBe(1);
       expect(run.out).toContain(line);
     }
     expect(devflow('safe-delete', '--status').out).toContain('On Windows, safe-delete works only in your own PowerShell 7 terminal.');
-    expect(devflow('archive', '--status').out).toContain('The archive needs macOS or Linux.');
+    expect(devflow('archive', '--status').out).toContain('Unified long-term memory needs macOS or Linux.');
     expect(devflow('knowledge', '--status').out).toContain('The update of feature knowledge does not work on Windows.');
   }, TEST_TIMEOUT_MS);
 });

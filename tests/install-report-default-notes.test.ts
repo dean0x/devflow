@@ -2,29 +2,24 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
-import { formatDefaultSwitchLines, unsavedManifestLines } from '../src/cli/commands/install-report.js';
+import { formatDefaultSwitchLines, otherInitSettingsUnchanged, unsavedManifestLines } from '../src/cli/commands/install-report.js';
 import { readManifest, type ManifestData } from '../src/core/manifest.js';
 import { makeManifest } from './helpers.js';
 
 const AMBIENT_NOTE = {
   level: 'info',
-  message: 'Ambient mode is on. New installs now start with it off. To turn it off: devflow ambient --disable',
+  message: 'Ambient mode is on. New installs now start with it off. To turn it off: npx devflow-kit ambient --disable',
 };
 const CURATION_NOTE = {
   level: 'info',
-  message: 'Curation is on. New installs now start with it off. To turn it off: devflow curation --disable',
+  message: 'Curation is on. New installs now start with it off. To turn it off: npx devflow-kit curation --disable',
 };
-const UNREADABLE_WARNING = {
-  level: 'warn',
-  message: 'Could not read the saved settings, so init started from the defaults for new installs, where ambient mode and curation are off. To turn them on: devflow init --ambient and devflow curation --enable',
-};
-
 const REINIT = {
-  priorReadable: true,
+  prior: '3.29.0',
+  running: '3.30.0',
   reset: false,
   manifestWritten: true,
   saved: makeManifest().features,
-  rawKind: null,
 };
 
 async function roundTripFeatures(features: ManifestData['features']): Promise<ManifestData['features']> {
@@ -45,7 +40,9 @@ describe('formatDefaultSwitchLines', () => {
   });
 
   it.each([
-    { title: 'a fresh install', changes: { priorReadable: false, rawKind: 'absent' } },
+    { title: 'a fresh install', changes: { prior: null } },
+    { title: 'an update before 3.30.0', changes: { prior: '3.28.0', running: '3.29.0' } },
+    { title: 'an update from 3.30.0', changes: { prior: '3.30.0', running: '3.40.0' } },
     { title: 'a reset', changes: { reset: true } },
     { title: 'a failed manifest write', changes: { manifestWritten: false } },
   ] as const)('omits both notes after $title even if both switches were selected', ({ changes }) => {
@@ -76,19 +73,44 @@ describe('formatDefaultSwitchLines', () => {
     });
     expect(formatDefaultSwitchLines({ ...REINIT, saved })).toEqual([]);
   });
+});
 
-  it.each(['rejected', 'corrupt'] as const)('warns once after a %s prior manifest, even when both switches were selected', rawKind => {
-    expect(formatDefaultSwitchLines({ ...REINIT, priorReadable: false, rawKind })).toEqual([UNREADABLE_WARNING]);
+describe('otherInitSettingsUnchanged', () => {
+  const prior = { ...REINIT.saved, rules: true };
+  const input = {
+    ask: 'new', askedSetting: true, prior, saved: { ...prior, rules: false },
+    writesSucceeded: true, answeredSettings: new Set(['rules']), answeredFlags: false,
+    askedCommands: false, pluginsUnchanged: true, denyListChanged: false, safeDeleteChanged: false,
+  } as const;
+
+  it('allows a change to an answered setting', () => {
+    expect(otherInitSettingsUnchanged(input)).toBe(true);
   });
 
-  it.each(['rejected', 'corrupt'] as const)('does not warn about a %s prior manifest on reset', rawKind => {
-    expect(formatDefaultSwitchLines({ ...REINIT, priorReadable: false, rawKind, reset: true })).toEqual([]);
+  it('rejects a change to a setting without an answer', () => {
+    expect(otherInitSettingsUnchanged({ ...input, saved: { ...input.saved, hud: !prior.hud } })).toBe(false);
   });
 
-  it('does not warn about a corrupt prior manifest when the write fails', () => {
-    expect(formatDefaultSwitchLines({
-      ...REINIT, priorReadable: false, rawKind: 'corrupt', manifestWritten: false,
-    })).toEqual([]);
+  it('rejects a failed write', () => {
+    expect(otherInitSettingsUnchanged({ ...input, writesSucceeded: false })).toBe(false);
+  });
+
+  it('allows a change to the flag record after the new flags question', () => {
+    const saved = { ...prior, flags: { ...prior.flags, 'tool-search': false } };
+    const flagsOnly = { ...input, saved, askedSetting: false, answeredFlags: true };
+    expect(otherInitSettingsUnchanged(flagsOnly)).toBe(true);
+    expect(otherInitSettingsUnchanged({ ...flagsOnly, askedSetting: true, answeredFlags: false })).toBe(false);
+  });
+
+  it('allows a change to the plugin selection only after the new commands question', () => {
+    const commandsOnly = { ...input, saved: prior, askedSetting: false, pluginsUnchanged: false, askedCommands: true };
+    expect(otherInitSettingsUnchanged(commandsOnly)).toBe(true);
+    expect(otherInitSettingsUnchanged({ ...commandsOnly, askedSetting: true, askedCommands: false })).toBe(false);
+  });
+
+  it('uses the setting ID for a manifest key with a different name', () => {
+    const saved = { ...prior, gateLevel: 'full' };
+    expect(otherInitSettingsUnchanged({ ...input, saved, answeredSettings: new Set(['gate-level']) })).toBe(true);
   });
 });
 

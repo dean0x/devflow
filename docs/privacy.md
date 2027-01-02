@@ -11,12 +11,21 @@
 | Install backups | `~/.devflow/install-backups/` | Delete the backup run folders that you no longer need. A confirmed full wipe also removes them. |
 | Saved choices | `~/.devflow/uninstall-copy/` | With a valid manifest, a full user uninstall saves it and any Claude Code settings file here. A confirmed wipe keeps no copy. Delete the folder if you do not need it. |
 | Hooks and status line | Entries in `~/.claude/settings.json`. A status line of your own stays. | `devflow hud --disable` for the status line |
-| Deny list | 170 entries in `permissions.deny`: 145 `Bash` operations and 25 `Read` patterns for files that can hold secrets. See [Security](cli-reference.md#security-deny-list). | `devflow security --disable` |
-| Safe-delete | An `rm` function that moves files to the trash, in the startup file of your login shell and in the one that Claude Code reads (`~/.zshrc` or `~/.bashrc`). Init installs it if your computer has a trash command. | `devflow safe-delete --disable` |
-| `.claudeignore` | A new file in each Git repository of your Claude Code history that has none. Init shows each path. | Delete the files that init listed |
+| Deny list | Off on a new install with Recommended. The start choice is user settings. An existing list stays in place unless you choose a change. Run `devflow security --enable` to add 170 entries to `permissions.deny`: 145 `Bash` operations and 25 `Read` patterns. See [Security](cli-reference.md#security-deny-list). | `devflow security --disable` |
+| Safe-delete | An `rm` function that moves files to the trash. On a new install, Recommended adds it to your shell startup files if Devflow finds a supported trash command. Without a terminal and without `--recommended`, a new install does not add it. | `devflow safe-delete --disable` |
 | Claude Code flags | Settings such as the 1-hour prompt cache. See [Feature Flags](cli-reference.md#feature-flags). | `devflow flags --disable <name>` |
 
-Ambient mode, curation, working memory, the session archive, compliance and the model proxy are off until you turn them on.
+Ambient mode, curation, working memory (`devflow memory`), Unified long-term memory (`devflow archive`), compliance and the model proxy are off until you turn them on.
+
+The shipped `Read` rules do not cover these files and folders:
+
+- `*.env` with a name before the dot, and `.envrc`.
+- `*.cer`, `*.crt`, `*.der`, `*.ppk`, `*_rsa` and `*_dsa`. The rules do cover `id_rsa` and `id_dsa`.
+- Names that contain `secret`, `password` or `credential` by name alone. The rules do cover files in `secrets/` and `credentials/` folders.
+- `.aws`, `.gcp` and `.azure` folders in a project.
+- `.npmrc`, `.pypirc`, `.gem/credentials`, `pip.conf` and database files.
+
+Add `Read` rules for the paths that you want to block. Claude Code does not read `.claudeignore`.
 
 ## Your data
 
@@ -48,13 +57,15 @@ To keep the knowledge bases or conventions local, add `.devflow/features/` or `.
 
 If Git ignores the folder `.devflow` already, Devflow changes no ignore file. This applies to each way: a line such as `.devflow/` in your `.gitignore`, `.git/info/exclude` or a global excludes file. Devflow then adds no `.claudeignore` line. Git also ignores the shared files: the knowledge bases, `conventions.md`, `policy.json` and `project.json`. To share one of them, use `git add -f`. Devflow cannot commit a new knowledge base there. If you remove the ignore line, the next session adds the block.
 
-**Session archive.** If you turn on the archive, it keeps its store outside `.devflow/`, in the `.git` folder of each project. Git does not add or share the store. Known secrets are removed; others can stay. Parts of the copies go to Claude to write the lessons. The copies stay until you delete them. Deletion of a clone deletes its store. Claude Code's own memory stays as you set it.
+**Unified long-term memory.** Its store is outside `.devflow/`, in the `.git` folder of each project. Git does not add or share the store. Known secrets are removed; others can stay. Parts of the copies go to Claude to write the lessons. The copies stay until you delete them. Deletion of a clone deletes its store. Claude Code's own memory stays as you set it.
 
-## Session archive
+## Unified long-term memory
 
-**Session archive, opt-in.** It is off by default. On supported systems, `devflow init` asks if you want the archive. `devflow init --recommended` asks nothing and keeps your saved choice. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task. The archive needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons. See [Session Archive](cli-reference.md#session-archive).
+**Unified long-term memory, opt-in only.** It is off by default. On supported systems, init asks for consent when you choose each setting. Run `devflow archive --enable` to keep a private copy of your Claude Code sessions on this computer and learn from it. A yes sets up the current project if its settings permit it. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and ten commands search them for notes that fit the task.
 
-**Version 4.0.0 removes working memory, curation and ambient mode.** To keep the lessons, turn on the session archive. The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, the commands find them by search.
+Unified long-term memory needs macOS or Linux and Node.js 22.22 or later. It needs Claude Code 2.1.286 or later, with `claude` on PATH. It does not support Windows or folders without Git. The lessons need a signed-in Claude Code. With only an API key, the archive writes no lessons. See [Unified long-term memory](cli-reference.md#unified-long-term-memory).
+
+**Version 4.0.0 removes working memory, curation and ambient mode.** The old working memory command is `devflow memory`. For Unified long-term memory, run `devflow archive --enable`. The archive never deletes your old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, the commands find them by search.
 
 ## Network
 
@@ -68,7 +79,7 @@ These parts use the network by default:
 - The Skim agent runs `npx rskim` if `skim` is not installed. This can download the package.
 - `/devflow:research` can use the web. `/devflow:bug-analysis` runs Semgrep and Snyk if you have them.
 
-These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of the session archive, working memory and curation.
+These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of Unified long-term memory (`devflow archive`), working memory (`devflow memory`) and curation.
 
 With compliance on, the review commands can post a comment on the pull request. In a public repository, it shows only counts by default. There, `/devflow:resolve` also keeps postponed security and compliance findings out of the GitHub backlog issue by default. See [PR-comment publication](commands.md#pr-comment-publication).
 

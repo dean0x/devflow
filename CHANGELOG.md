@@ -8,10 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Settings files stay intact.** If `init`, `devflow security` or `devflow hud --enable` cannot read a settings file or finish a write, that file stays as it was.
+- **Shell startup files get complete updates.** If init cannot finish the update to a file, that file stays as it was.
+- **Cancel stops init at every question.**
+- **The uninstall preview names each part that uninstall asks about.** It now also lists the full removal of `~/.devflow/`, the session stores, `.claudeignore`, the deny list and the safe-delete function. With `--keep-docs`, it lists project data as kept.
 - **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report with an extra section after its end line.** The saved report ends at that line. A note names the extra section, and a `.md.cut` file keeps the full reply.
+- **Devflow keeps a newer saved Archive version.** `npx devflow-kit archive --status` shows the saved and packaged versions. Devflow saves the off choice before cleanup. If neither Archive copy can clean up the store, Devflow shows manual steps. A purge deletes only the store you confirm and deletes nothing if the store changes during the prompt. ([#1013](https://github.com/dean0x/devflow/issues/1013))
 - **Devflow sets up the session archive in a linked worktree only if its project lists it.** If you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
+
+### Changed
+- **A second init asks only what is new.** A first init asks for commands, languages and “Use the recommended settings?”. Yes skips the settings questions. No asks about each available setting. Use `--customize` to answer all applicable settings questions again.
+- **Recommended on a new install** adds four commands: Plan, Implement, Code Review and Resolve. It turns on feature knowledge and safe-delete where available. It sets the gate level to `lean`. The deny list is off on a new install with Recommended. An existing list stays in place. To turn it on, run `npx devflow-kit security --enable`. A later init does not repeat that the list is off.
+- **Init keeps Claude Code settings that you set by hand.** Use `--reset` to restore the factory defaults.
+- **`--customize` is the new name for `--advanced`.** The old name still works.
+- **Init leaves `.claudeignore` alone.** Existing files stay. If you wrote your own entries in `.claudeignore`, move them to `permissions.deny` in your Claude Code settings as `Read` rules, for example `Read(./private/**)`. Claude Code does not read `.claudeignore`.
+- **Unified long-term memory** is the new name for the session archive. The command stays `devflow archive`.
+
+### Changes for scripts
+
+- On a new machine with no terminal, init installs four workflow commands instead of ten. Without `--recommended`, it uses the start values. The gate level is `standard`, feature knowledge and safe-delete are off, and the deny list goes in user settings.
+- After an update, init with no terminal names each new command or setting that needs a choice. It leaves that command or setting off. To restore a choice, use `--plugin` or the flag for the setting. To keep the earlier setup behavior, use the older Devflow version.
+- Init stops with exit code 1 if `--security` is not `user`, `managed` or `none`, or if `--plugin` is empty. It changes nothing then.
 
 ---
 

@@ -1,9 +1,12 @@
-import { promises as fs } from 'fs';
+import { constants, promises as fs } from 'fs';
 import * as path from 'path';
+import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { readRegularFileBytes } from './read-file-bytes.js';
 import type { SafeDeleteTarget, Shell } from './safe-delete.js';
 
 const START_MARKER = '# >>> Devflow safe-delete >>>';
 const END_MARKER = '# <<< Devflow safe-delete <<<';
+const MAX_PROFILE_BYTES = 16 * 1024 * 1024;
 
 /** Bump this when the safe-delete block, or its place in the file, changes. */
 export const SAFE_DELETE_BLOCK_VERSION = 3;
@@ -142,55 +145,90 @@ export function generateSafeDeleteBlock(
  * Check if the safe-delete block is already installed in a profile file.
  */
 export async function isAlreadyInstalled(profilePath: string): Promise<boolean> {
-  try {
-    const content = await fs.readFile(profilePath, 'utf-8');
-    return content.includes(START_MARKER) && content.includes(END_MARKER);
-  } catch {
-    return false;
-  }
+  return (await readProfileBlock(profilePath))?.withoutBlock !== undefined;
 }
 
-/**
- * Add the safe-delete block to a profile file, by default at its end.
- * Creates parent directories and the file if they don't exist.
- * Throws, and changes nothing, if the file exists but cannot be read.
- */
-export async function installToProfile(
-  profilePath: string,
-  block: string,
-  place: 'start' | 'end' = 'end',
-): Promise<void> {
-  await fs.mkdir(path.dirname(profilePath), { recursive: true });
+interface Profile {
+  readonly file: string;
+  readonly content: string;
+  readonly metadata?: { readonly mode: number; readonly uid: number; readonly gid: number };
+}
 
-  let existing: Buffer = Buffer.alloc(0);
+async function readProfile(profilePath: string): Promise<Profile> {
+  let file = profilePath;
+  for (let links = 0; links <= 40; links++) {
+    const stat = await fs.lstat(file).catch((error: unknown) => {
+      if (!isMissingFile(error)) throw error;
+      return undefined;
+    });
+    if (stat === undefined) return { file, content: '' };
+    if (!stat.isSymbolicLink()) {
+      if (!stat.isFile()) throw new Error('not a regular file');
+      const result = await readRegularFileBytes(file, MAX_PROFILE_BYTES);
+      if (!result.ok) throw new Error(result.code === 'EFBIG' ? 'profile exceeds 16 MiB' : `cannot read profile (${result.code})`);
+      // Map each byte to one code unit. The markers and line breaks use ASCII.
+      return { file, content: result.bytes.toString('latin1'), metadata: { mode: stat.mode & 0o7777, uid: stat.uid, gid: stat.gid } };
+    }
+    file = await fs.realpath(file).catch(async (error: unknown) => {
+      if (!isMissingFile(error)) throw error;
+      return path.resolve(await fs.realpath(path.dirname(file)), await fs.readlink(file));
+    });
+  }
+  throw new Error('too many symbolic links');
+}
+
+async function writeProfile(profilePath: string, profile: Profile, content: string): Promise<void> {
+  const { metadata } = profile;
+  // Devflow could not read a larger file again to remove the block. Each code unit is one byte.
+  if (content.length > MAX_PROFILE_BYTES) throw new Error('profile exceeds 16 MiB');
+  if (metadata === undefined) await fs.mkdir(path.dirname(profilePath), { recursive: true });
+  // A rename needs directory access, but must not override a read-only profile.
+  else await fs.access(profile.file, constants.W_OK);
+  const mode = metadata === undefined ? undefined : { exactMode: metadata.mode, owner: metadata };
+  await writeFileAtomicExclusive(profile.file, Buffer.from(content, 'latin1'), mode);
+}
+
+function addBlock(content: string, block: string, place: 'start' | 'end'): string {
+  const encoded = Buffer.from(block, 'utf8').toString('latin1');
+  if (place === 'start') return `${encoded}\n${content}`;
+  const separator = content.length > 0 && !content.endsWith('\n') ? '\n' : '';
+  return `${content}${separator}${encoded}\n`;
+}
+
+interface StoredBlock {
+  readonly version: number;
+  readonly withoutBlock?: string;
+}
+
+function findBlock(content: string): StoredBlock | undefined {
+  const lines = content.split('\n');
+  const isMarker = (line: string, marker: string) => line === marker || line === `${marker}\r`;
+  const start = lines.findIndex(line => isMarker(line, START_MARKER));
+  if (start === -1) return undefined;
+  const version = Number(/^# v(\d+)\r?$/.exec(lines[start + 1] ?? '')?.[1] ?? 1);
+  const end = lines.findIndex((line, index) => index > start &&
+    (isMarker(line, END_MARKER) || isMarker(line, START_MARKER)));
+  if (end === -1 || isMarker(lines[end], START_MARKER)) return { version };
+  const prefix = start === 0 ? '' : `${lines.slice(0, start).join('\n')}\n`;
+  return { version, withoutBlock: prefix + lines.slice(end + 1).join('\n') };
+}
+
+async function readProfileBlock(profilePath: string): Promise<StoredBlock | undefined> {
   try {
-    existing = await fs.readFile(profilePath);
-  } catch (error) {
-    if (!isMissingFile(error)) throw error;
+    return findBlock((await readProfile(profilePath)).content);
+  } catch {
+    return undefined;
   }
-
-  if (place === 'start') {
-    const separator = existing.length > 0 ? '\n' : '';
-    await fs.writeFile(profilePath, Buffer.concat([Buffer.from(block + '\n' + separator), existing]));
-    return;
-  }
-
-  let separator = '';
-  if (existing.length > 0) separator = existing.at(-1) === 0x0a ? '\n' : '\n\n';
-  await fs.appendFile(profilePath, separator + block + '\n');
 }
 
 export async function readSafeDeleteState(profilePath: string): Promise<SafeDeleteState> {
   try {
-    await fs.readFile(profilePath);
-  } catch (error) {
-    return isMissingFile(error) ? 'missing' : 'unreadable';
+    const block = findBlock((await readProfile(profilePath)).content);
+    if (block === undefined) return 'missing';
+    return block.withoutBlock !== undefined && block.version === SAFE_DELETE_BLOCK_VERSION ? 'current' : 'outdated';
+  } catch {
+    return 'unreadable';
   }
-  const version = await getInstalledVersion(profilePath);
-  if (version === 0) return 'missing';
-  // A block with no end line needs work too, whatever its version is.
-  const complete = await isAlreadyInstalled(profilePath);
-  return complete && version === SAFE_DELETE_BLOCK_VERSION ? 'current' : 'outdated';
 }
 
 function isMissingFile(error: unknown): boolean {
@@ -211,29 +249,35 @@ export function combineSafeDeleteStates(states: readonly SafeDeleteState[]): Saf
 export async function setUpSafeDelete(
   targets: readonly SafeDeleteTarget[],
   trashCommand: string | null,
+  action: 'install' | 'upgrade' = 'install',
 ): Promise<ProfileChange[]> {
   const changes: ProfileChange[] = [];
   for (const target of targets) {
-    changes.push(await setUpProfile(target, trashCommand));
+    const change = await setUpProfile(target, trashCommand, action);
+    if (change !== null) changes.push(change);
   }
   return changes;
 }
 
-async function setUpProfile(target: SafeDeleteTarget, trashCommand: string | null): Promise<ProfileChange> {
+async function setUpProfile(
+  target: SafeDeleteTarget, trashCommand: string | null, action: 'install' | 'upgrade',
+): Promise<ProfileChange | null> {
   const { shell, profilePath } = target;
   const block = generateSafeDeleteBlock(shell, process.platform, trashCommand);
   if (block === null) return { ...target, kind: 'failed', reason: `no safe-delete function for ${shell}` };
 
   try {
-    const state = await readSafeDeleteState(profilePath);
-    if (state === 'current') return { ...target, kind: 'current' };
-    if (state === 'outdated' && !await removeFromProfile(profilePath)) {
+    const profile = await readProfile(profilePath);
+    const old = findBlock(profile.content);
+    if (old === undefined && action === 'upgrade') return null;
+    if (old !== undefined && old.withoutBlock === undefined) {
       return { ...target, kind: 'failed', reason: 'the safe-delete block in it has no end line' };
     }
-    // Debian and Ubuntu start ~/.bashrc with a return for a non-interactive shell, and
-    // Claude Code uses such a shell. Only a block above that line reaches it.
-    await installToProfile(profilePath, block, shell === 'bash' || shell === 'zsh' ? 'start' : 'end');
-    return { ...target, kind: state === 'outdated' ? 'upgraded' : 'installed' };
+    if (old?.version === SAFE_DELETE_BLOCK_VERSION) return { ...target, kind: 'current' };
+    // Put the block before any early return in a non-interactive shell.
+    const place = shell === 'bash' || shell === 'zsh' ? 'start' : 'end';
+    await writeProfile(profilePath, profile, addBlock(old?.withoutBlock ?? profile.content, block, place));
+    return { ...target, kind: old === undefined ? 'installed' : 'upgraded' };
   } catch (error) {
     return { ...target, kind: 'failed', reason: reasonOf(error) };
   }
@@ -257,58 +301,17 @@ function reasonOf(error: unknown): string {
 }
 
 /**
- * Extract the installed safe-delete block version from a profile file.
- * Returns 0 (not installed), 1 (legacy block without version stamp), or N (versioned block).
- */
-export async function getInstalledVersion(profilePath: string): Promise<number> {
-  try {
-    const content = await fs.readFile(profilePath, 'utf-8');
-    const startIdx = content.indexOf(START_MARKER);
-    if (startIdx === -1) return 0;
-    const afterMarker = content.slice(startIdx + START_MARKER.length);
-    const match = afterMarker.match(/^\n# v(\d+)/);
-    return match ? parseInt(match[1], 10) : 1;
-  } catch {
-    return 0;
-  }
-}
-
-/**
  * Remove the safe-delete block from a profile file.
  * Returns true if the block was found and removed, false otherwise.
  * Throws, and changes nothing, if the file exists but cannot be read or written.
  * Deletes the file if it becomes empty. A link stays, and its target becomes empty.
  */
 export async function removeFromProfile(profilePath: string): Promise<boolean> {
-  let content: string;
-  try {
-    // Map each byte to one code unit. The markers and line breaks use ASCII.
-    content = await fs.readFile(profilePath, 'latin1');
-  } catch (error) {
-    if (isMissingFile(error)) return false;
-    throw error;
-  }
-
-  const lines = content.split('\n');
-  const start = lines.findIndex(line => line === START_MARKER || line === `${START_MARKER}\r`);
-  if (start === -1) return false;
-  const end = lines.findIndex((line, index) => index > start && (line === END_MARKER || line === `${END_MARKER}\r`));
-  if (end === -1) return false;
-
-  // Remove only blank lines next to the block. Keep CR and spaces on user lines.
-  const blank = /^[\t ]*\r?$/;
-  let before = start;
-  while (before > 0 && blank.test(lines[before - 1])) before--;
-  let after = end + 1;
-  while (after < lines.length && blank.test(lines[after])) after++;
-
-  if (before === 0 && after === lines.length) {
-    const isLink = (await fs.lstat(profilePath)).isSymbolicLink();
-    await (isLink ? fs.writeFile(profilePath, '') : fs.unlink(profilePath));
-  } else {
-    const prefix = before === 0 ? '' : lines.slice(0, before).join('\n') + '\n';
-    await fs.writeFile(profilePath, prefix + lines.slice(after).join('\n'), 'latin1');
-  }
-
+  const profile = await readProfile(profilePath);
+  const block = findBlock(profile.content);
+  if (block === undefined) return false;
+  if (block.withoutBlock === undefined) throw new Error('the safe-delete block in it has no end line');
+  if (block.withoutBlock === '' && profile.file === profilePath) await fs.unlink(profilePath);
+  else await writeProfile(profilePath, profile, block.withoutBlock);
   return true;
 }

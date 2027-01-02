@@ -15,7 +15,11 @@ const IF_ABSENT = { throwIfNoEntry: false } as const;
 type PlatformError = 'UNSUPPORTED_PLATFORM' | 'UNSUPPORTED_NODE';
 type RuntimeError = PlatformError | 'MISSING_BIN';
 export interface ArchiveLinkError { readonly code: 'SYMBOLIC_LINK'; readonly path: string }
+export type ArchiveTermsComparison = 'same' | 'higher' | 'lower' | 'unknown';
+
 export interface ArchiveRuntimeModule {
+  archiveTermsNumber(version: string): number | undefined;
+  compareArchiveTerms(saved: string, packaged: string): ArchiveTermsComparison;
   isArchiveVersion(value: unknown): value is string;
   checkArchivePlatform(): Result<undefined, PlatformError>;
   checkArchiveRuntime(binPath: string | undefined, runtime?: { platform: string; nodeVersion: string }): Result<string, RuntimeError>;
@@ -24,6 +28,7 @@ export interface ArchiveRuntimeModule {
 }
 
 const RUNTIME_SURFACE = {
+  archiveTermsNumber: 'function', compareArchiveTerms: 'function',
   isArchiveVersion: 'function', checkArchivePlatform: 'function', checkArchiveRuntime: 'function',
   inspectBundlePath: 'function', checkInstalledArchive: 'function',
 } as const satisfies Record<keyof ArchiveRuntimeModule, SurfaceKind>;
@@ -173,21 +178,40 @@ export function installArchiveBundle(
 export interface ArchiveBundleOptions {
   readonly packageDir?: string;
   readonly copyFile?: typeof copyFileSync;
+  readonly source?: ArchivePackage;
 }
 
-/** Re-init can select a new bundle, but only for an existing valid consent file. */
+export interface KeptArchiveBundle {
+  readonly saved: string;
+  readonly packaged: string;
+  readonly comparison: Extract<ArchiveTermsComparison, 'lower' | 'unknown'>;
+}
+
+export function archiveBundleHold(runtime: ArchiveRuntimeModule, saved: string, packaged: string): KeptArchiveBundle | undefined {
+  const comparison = runtime.compareArchiveTerms(saved, packaged);
+  return comparison === 'lower' || comparison === 'unknown' ? { saved, packaged, comparison } : undefined;
+}
+
+/** Refresh only a bundle that the saved consent covers. */
 export async function updateArchiveBundle(
   devflowDir: string, options: ArchiveBundleOptions = {},
-): Promise<Result<{ readonly updated: boolean }, ArchiveBundleUpdateError>> {
+): Promise<Result<{ readonly updated: boolean; readonly kept?: KeptArchiveBundle }, ArchiveBundleUpdateError>> {
   const consent = loadArchiveConsent();
   if (!consent.ok) return { ok: false, error: 'ARCHIVE_CONSENT_UNAVAILABLE' };
   const previous = consent.value.readConsent(devflowDir);
   if (!previous.ok || previous.value.kind !== 'valid') return { ok: true, value: { updated: false } };
-  const source = await resolveArchivePackage(options.packageDir);
-  if (!source.ok) return source;
-  const install = installArchiveBundle(devflowDir, source.value, options.copyFile);
+  const prior = previous.value.consent;
+  if (!consent.value.archiveConsentIsOn(prior)) return { ok: true, value: { updated: false } };
+  const source = options.source ?? (await resolveArchivePackage(options.packageDir));
+  if ('ok' in source && !source.ok) return source;
+  const candidate = 'ok' in source ? source.value : source;
+  const runtime = loadArchiveRuntime();
+  if (!runtime.ok) return { ok: false, error: 'ARCHIVE_RUNTIME_UNAVAILABLE' };
+  const kept = archiveBundleHold(runtime.value, prior.bundle, candidate.version);
+  if (kept !== undefined) return { ok: true, value: { updated: false, kept } };
+  const install = installArchiveBundle(devflowDir, candidate, options.copyFile);
   if (!install.ok) return install;
-  const saved = consent.value.setBundleVersion(devflowDir, install.value, previous.value.consent.bundle);
+  const saved = consent.value.setBundleVersion(devflowDir, install.value, prior.bundle);
   return saved.ok
     ? { ok: true, value: { updated: saved.value.changed } }
     : { ok: false, error: 'ARCHIVE_CONSENT_UPDATE_FAILED' };

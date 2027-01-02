@@ -186,8 +186,8 @@ describe('skillsOf', () => {
     expect([...skillsOf(DEVFLOW_PLUGINS)].sort()).toEqual([...getAllSkillNames()].sort());
   });
 
-  it('scoping is real: the default (non-optional) selection is a strict subset', () => {
-    const scoped = skillsOf(DEVFLOW_PLUGINS.filter(p => !p.optional));
+  it('the starter selection installs a subset of registry skills', () => {
+    const scoped = skillsOf(resolvePluginsToInstall(null, false, DEVFLOW_PLUGINS));
     expect(scoped.size).toBeLessThan(getAllSkillNames().length);
     for (const gated of PRESENCE_GATED_SKILLS) {
       expect(scoped.has(gated), `${gated} must not install by default`).toBe(false);
@@ -209,7 +209,7 @@ describe('docs-framework stays installed under every selection (AC-502)', () => 
     }
   });
 
-  it('the default selection installs it, and devflow-core-skills owns it', () => {
+  it('installs it with no commands selected, and devflow-core-skills owns it', () => {
     expect(skillsOf(resolvePluginsToInstall([], false, DEVFLOW_PLUGINS)).has('docs-framework')).toBe(true);
     expect(skillOwners('docs-framework')).toContain('devflow-core-skills');
   });

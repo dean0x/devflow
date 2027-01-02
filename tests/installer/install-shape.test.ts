@@ -149,7 +149,17 @@ describe('install set: a selection installs its closure and nothing else', () =>
     expect(await installedSkillDirs()).toContain(prefixSkillName('typescript'));
   });
 
-  it('the default (non-optional) selection is a strict subset of the registry', async () => {
+  it('installs all ten commands when their plugins are selected', async () => {
+    await run({ plugins: DEVFLOW_PLUGINS.filter(p => p.commands.length > 0), isPartialInstall: false });
+
+    const installed = await fs.readdir(path.join(claudeDir, 'commands', 'devflow'));
+    expect(installed.sort()).toEqual([
+      'bug-analysis.md', 'code-review.md', 'debug.md', 'explore.md', 'implement.md',
+      'plan.md', 'release.md', 'research.md', 'resolve.md', 'self-review.md',
+    ]);
+  });
+
+  it('the non-optional selection is a strict subset of the registry', async () => {
     const nonOptional = DEVFLOW_PLUGINS.filter(p => !p.optional);
     await run({ plugins: nonOptional, isPartialInstall: false });
     const installed = await installedSkillDirs();

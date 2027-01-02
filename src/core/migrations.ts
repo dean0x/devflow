@@ -416,10 +416,8 @@ export function reportMigrationResult(
   for (const warn of result.warnings) {
     logger.warn(warn);
   }
-  if (result.newlyApplied.length > 0) {
+  if (verbose && result.newlyApplied.length > 0) {
     logger.success(`Applied ${result.newlyApplied.length} migration(s)`);
-  }
-  if (verbose) {
     for (const id of result.newlyApplied) logger.info(`  ✓ ${id}`);
   }
 }
@@ -464,10 +462,7 @@ async function runGlobalMigration(
  *
  * D35: Per-project migrations run across all discovered projects with a
  * concurrency cap of 16 to avoid EMFILE on machines with 50–200 projects.
- * This matches the pattern used by `installClaudeignore` in init.ts for
- * multi-project install — each project has its own `.memory/.decisions.lock`
- * so there is no cross-project contention. Promise.allSettled collects all
- * outcomes without short-circuiting on partial failures.
+ * Each project has its own lock. The pool collects all outcomes.
  *
  * Marking strategy: the migration is considered applied globally only when
  * ALL projects succeed. Any per-project failure causes the ID to remain

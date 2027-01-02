@@ -14,15 +14,12 @@ import {
   persistManifestThenConvergeTracker,
   buildTrackerLifecycleIO,
   projectRoots,
-  resolveClaudeignoreOutcome,
-  formatClaudeignoreStatus,
-  formatSafeDeleteStatus,
   initCommand,
   type TrackerLifecycleIO,
 } from '../src/cli/commands/init.js';
 import { formatTrackerSummary } from '../src/cli/commands/tracker-prompts.js';
 import { combineSelection, shouldRetry, trackerOverrideMessage } from '../src/cli/commands/init-questions.js';
-import type { SummaryLine } from '../src/cli/commands/install-report.js';
+import { formatSafeDeleteStatus, type SummaryLine } from '../src/cli/commands/install-report.js';
 import { stripAnsi } from '../src/core/ansi.js';
 import * as archiveBundle from '../src/core/archive-bundle.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, TRACKER_PROVIDER_IDS } from '../src/core/tracker.js';
@@ -45,8 +42,6 @@ import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 import {
   installManagedSettings,
-  installClaudeignore,
-  hasClaudeignore,
   stripUserDenyList,
   detectDenyState,
   resolveSecurityAction,
@@ -71,7 +66,7 @@ import * as trackerInstall from '../src/targets/claude-code/tracker-install.js';
 
 vi.mock('@clack/prompts', async importOriginal => {
   const prompts = await importOriginal<typeof p>();
-  return { ...prompts, select: vi.fn(prompts.select), confirm: vi.fn(prompts.confirm), spinner: vi.fn(prompts.spinner) };
+  return { ...prompts, select: vi.fn(prompts.select), multiselect: vi.fn(prompts.multiselect), confirm: vi.fn(prompts.confirm), spinner: vi.fn(prompts.spinner) };
 });
 
 // Measured on 2026-12-24: 457 ms max for one init at load 24. Allow for the 7 s macOS node exec stall and more load.
@@ -225,20 +220,28 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
       ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE',
     });
     const select = vi.mocked(p.select).mockImplementation(async ({ message }) => {
-      if (message === 'Issue tracker for this machine') return 'linear';
-      if (message === 'How should Devflow install the deny list?') return 'user';
-      if (message === 'Suppress AI attribution in commits and PRs?') return false;
+      if (message === 'Which issue tracker?') return 'linear';
+      if (message === 'Turn on the new settings?') return false;
+      if (message === 'Turn on safe-delete?') return false;
+      if (message === 'Turn on the deny list?') return 'user';
+      throw new Error(`Unexpected init prompt: ${message}`);
+    });
+    const multiselect = vi.mocked(p.multiselect).mockImplementation(async ({ message }) => {
+      if (message === 'Which commands?') return ['devflow-implement'];
+      if (message === 'Which languages?') return [];
       throw new Error(`Unexpected init prompt: ${message}`);
     });
     const confirm = vi.mocked(p.confirm).mockResolvedValue(false);
     const spinner = vi.mocked(p.spinner).mockReturnValue({ start: vi.fn(), stop: vi.fn(), message: vi.fn() });
     const exit = vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error(`init exited with ${code}`); });
+    const managedPath = vi.spyOn(await import('../src/targets/claude-code/claude-paths.js'), 'getManagedSettingsPath')
+      .mockReturnValue(path.join(home, 'managed-settings.json'));
     try {
       process.env = sandboxEnv(home);
       process.chdir(home);
       Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
       await initCommand.parseAsync([
-        '--advanced', ...PARTIAL_INSTALL, ...SANDBOX_INIT_FLAGS, '--no-compliance', '--gate-level', 'standard',
+        '--customize', ...SANDBOX_INIT_FLAGS, '--no-compliance', '--gate-level', 'standard',
       ], { from: 'user' });
     } finally {
       if (isTTY) Object.defineProperty(process.stdin, 'isTTY', isTTY);
@@ -251,8 +254,10 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
         else initCommand.setOptionValueWithSource(key, value, source);
       }
       exit.mockRestore();
+      managedPath.mockRestore();
       spinner.mockReset();
       confirm.mockReset();
+      multiselect.mockReset();
       select.mockReset();
       archivePackage.mockRestore();
     }
@@ -1535,8 +1540,6 @@ describe('stripUserDenyList', () => {
 });
 
 describe('detectDenyState', () => {
-  const smallHistorical = new Set(['Bash(rm -rf /*)', 'Bash(sudo *)']);
-
   it('returns user=true when user settings has a historical entry', () => {
     const userJson = JSON.stringify({ permissions: { deny: ['Bash(rm -rf /*)'] } });
     const state = detectDenyState(userJson, false, null);
@@ -1578,10 +1581,9 @@ describe('detectDenyState', () => {
     expect(state.managed).toBe(false);
   });
 
-  it('treats unparseable managed file as managed=false (never throws)', () => {
+  it('reports unparseable managed settings as unknown', () => {
     expect(() => detectDenyState(null, true, 'bad-json')).not.toThrow();
-    const state = detectDenyState(null, true, 'bad-json');
-    expect(state.managed).toBe(false);
+    expect(detectDenyState(null, true, 'bad-json')).toEqual({ user: false, managed: false, unknown: true });
   });
 
   it('returns none when user settings is null', () => {
@@ -1602,94 +1604,28 @@ describe('detectDenyState', () => {
 });
 
 describe('resolveSecurityAction', () => {
-  const noneDetected = { user: false, managed: false, unknown: false };
-  const userDetected = { user: true, managed: false, unknown: false };
-  const managedDetected = { user: false, managed: true, unknown: false };
-  const bothDetected = { user: true, managed: true, unknown: false };
-  const unknownDetected = { user: false, managed: false, unknown: true };
-
-  it('explicit flag=user always wins', () => {
-    const r = resolveSecurityAction('user', 'none', noneDetected, false);
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('explicit flag=managed always wins', () => {
-    const r = resolveSecurityAction('managed', 'user', userDetected, false);
-    expect(r.target).toBe('managed');
-    expect(r.action).toBe('merge');
-  });
-
-  it('explicit flag=none strips', () => {
-    const r = resolveSecurityAction('none', 'user', userDetected, false);
-    expect(r.target).toBe('none');
-    expect(r.action).toBe('strip');
-  });
-
-  it('manifest agrees with detected (both enabled) → merge', () => {
-    const r = resolveSecurityAction(undefined, 'user', userDetected, false);
-    expect(r.action).toBe('merge');
-  });
-
-  it('manifest=none and detected=none → noop', () => {
-    const r = resolveSecurityAction(undefined, 'none', noneDetected, false);
-    expect(r.target).toBe('none');
-    expect(r.action).toBe('noop');
-  });
-
-  it('CONFLICT: manifest=none but detected user is present (TTY) → returns prompt', () => {
-    const r = resolveSecurityAction(undefined, 'none', userDetected, true);
-    expect(r.prompt).toBeTruthy();
-  });
-
-  it('CONFLICT: manifest=none but detected user is present (non-TTY) → keeps reality + warn', () => {
-    const r = resolveSecurityAction(undefined, 'none', userDetected, false);
-    expect(r.warn).toBeTruthy();
-    // Keeps detected reality
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('fresh install (no manifest, no detected) → default user + merge', () => {
-    const r = resolveSecurityAction(undefined, undefined, noneDetected, false);
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('fresh install (no manifest, user detected) → keeps user + merge', () => {
-    const r = resolveSecurityAction(undefined, undefined, userDetected, false);
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('fresh install (no manifest, managed detected) → keeps managed + merge', () => {
-    const r = resolveSecurityAction(undefined, undefined, managedDetected, false);
-    expect(r.target).toBe('managed');
-    expect(r.action).toBe('merge');
-  });
-
-  it('both detected → target=user (user-settings-first preference)', () => {
-    const r = resolveSecurityAction(undefined, undefined, bothDetected, false);
-    expect(r.target).toBe('user');
-  });
-
-  it('unknown does not perturb explicit flag resolution', () => {
-    // unknownDetected should not block an explicit flag from winning
-    const r = resolveSecurityAction('user', undefined, unknownDetected, false);
-    expect(r.target).toBe('user');
-    expect(r.action).toBe('merge');
-  });
-
-  it('CONFLICT: manifest=user but nothing detected (non-TTY) → strip + warn', () => {
-    const r = resolveSecurityAction(undefined, 'user', noneDetected, false);
-    expect(r.warn).toBeTruthy();
-    expect(r.action).toBe('strip');
-  });
-
-  it('CONFLICT: manifest=none but managed is present (non-TTY) → keeps managed + warn', () => {
-    const r = resolveSecurityAction(undefined, 'none', managedDetected, false);
-    expect(r.warn).toBeTruthy();
-    expect(r.target).toBe('managed');
+  const base = { disk: 'none', userFile: false, start: 'user', uninstallCopy: false } as const;
+  it.each([
+    { name: 'starts in user settings without a list', input: {}, target: 'user', action: 'merge' },
+    { name: 'starts off with Recommended', input: { start: 'none' }, target: 'none', action: 'keep' },
+    { name: 'adds entries to a saved user list', input: { saved: 'user', disk: 'user' }, target: 'user', action: 'merge' },
+    { name: 'keeps a saved managed list', input: { saved: 'managed', disk: 'managed' }, target: 'managed', action: 'keep' },
+    { name: 'keeps a list that moved to managed settings', input: { saved: 'user', disk: 'managed' }, target: 'managed', action: 'keep', notice: 'kept' },
+    { name: 'adds entries to a list that moved to user settings', input: { saved: 'managed', disk: 'user' }, target: 'user', action: 'merge', notice: 'kept' },
+    { name: 'keeps both files for saved user settings', input: { saved: 'user', disk: 'both' }, target: 'managed', action: 'keep', notice: 'both' },
+    { name: 'keeps both files for saved managed settings', input: { saved: 'managed', disk: 'both' }, target: 'managed', action: 'keep', notice: 'both' },
+    { name: 'keeps a user list after off was saved', input: { saved: 'none', disk: 'user' }, target: 'user', action: 'keep', notice: 'kept' },
+    { name: 'keeps a managed list after off was saved', input: { saved: 'none', disk: 'managed' }, target: 'managed', action: 'keep', notice: 'kept' },
+    { name: 'keeps both lists after off was saved', input: { saved: 'none', disk: 'both' }, target: 'managed', action: 'keep', notice: 'both' },
+    { name: 'keeps off after off was saved', input: { saved: 'none' }, target: 'none', action: 'keep' },
+    { name: 'keeps off after the person removed their list', input: { saved: 'user', userFile: true }, target: 'none', action: 'keep', notice: 'removed' },
+    { name: 'restores a list if user settings are absent', input: { saved: 'managed' }, target: 'user', action: 'merge' },
+    { name: 'restores a list after uninstall', input: { saved: 'managed', userFile: true, uninstallCopy: true }, target: 'user', action: 'merge' },
+    { name: 'uses a flag over an answer', input: { flag: 'user', answer: 'managed', disk: 'both' }, target: 'user', action: 'merge' },
+    { name: 'uses an answer over saved off', input: { answer: 'managed', saved: 'none' }, target: 'managed', action: 'merge' },
+    { name: 'removes when the answer is off', input: { answer: 'none', disk: 'user' }, target: 'none', action: 'strip' },
+  ] as const)('$name', ({ input, target, action, ...expected }) => {
+    expect(resolveSecurityAction({ ...base, ...input })).toEqual({ target, action, ...('notice' in expected && { notice: expected.notice }) });
   });
 });
 
@@ -2218,6 +2154,84 @@ describe('installManagedSettings', () => {
   });
 });
 
+const MANAGED_CLI_TIMEOUT_MS = 20_000;
+
+describe.skipIf(!['darwin', 'linux'].includes(process.platform))('managed settings from the CLI', { timeout: MANAGED_CLI_TIMEOUT_MS }, () => {
+  let home: string;
+  let managed: string;
+  let user: string;
+  const current = Buffer.from('{ "model": "sonnet", "permissions": { "deny": ["Bash(my-own-rule *)"] } }\n');
+  const devflowDeny = '{ "permissions": { "deny": ["Bash(sudo *)"] } }\n';
+
+  beforeEach(async () => {
+    home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-managed-cli-')));
+    managed = path.join(home, 'managed-settings.json');
+    user = path.join(home, '.claude', 'settings.json');
+    await fs.mkdir(path.dirname(user));
+    await fs.writeFile(user, devflowDeny);
+  });
+
+  afterEach(async () => fs.rm(home, { recursive: true, force: true }));
+
+  function runSecurity(args: string[], fault = ''): string {
+    const preload = path.join(ROOT, 'tests', 'fixtures', 'managed-settings-faults.cjs');
+    const result = spawnSync(process.execPath, managedCliArgs(['--require', preload, requireBuiltCli(), 'security', ...args]), {
+      cwd: home, env: sandboxEnv(home, { DEVFLOW_TEST_MANAGED_FAULT: fault }), encoding: 'utf-8',
+      timeout: MANAGED_CLI_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+    expect(result.status, output).toBe(0);
+    return output;
+  }
+
+  it.each([
+    { reason: 'Devflow cannot read it', bytes: current, fault: 'read' },
+    { reason: 'Devflow cannot parse it', bytes: Buffer.from('{ unfinished\n') },
+    { reason: 'the settings are not an object', bytes: Buffer.from('["value"]\n') },
+    { reason: 'permissions is not an object', bytes: Buffer.from('{"permissions":"value"}\n') },
+    { reason: 'deny is not a list', bytes: Buffer.from('{"permissions":{"deny":"value"}}\n') },
+    { reason: 'a deny entry is not text', bytes: Buffer.from('{"permissions":{"deny":[false]}}\n') },
+    { reason: 'the write stops partway', bytes: current, fault: 'write' },
+    { reason: 'the write is incomplete', bytes: current, fault: 'check' },
+    { reason: 'the file cannot be replaced', bytes: current, fault: 'rename' },
+  ])('keeps the settings file when $reason', async ({ bytes, fault }) => {
+    await fs.writeFile(managed, bytes);
+
+    const output = runSecurity(['--enable', '--managed'], fault);
+
+    expect(await fs.readFile(managed)).toEqual(bytes);
+    expect(await fs.readFile(user, 'utf-8')).toBe(devflowDeny);
+    expect(output).toContain('Managed settings write failed');
+    expect(output).toContain(path.basename(managed));
+    expect((await fs.readdir(home)).sort()).toEqual(['.claude', 'managed-settings.json']);
+  });
+
+  it('checks the managed file before it removes the list from user settings', async () => {
+    await fs.writeFile(managed, current);
+    await fs.chmod(managed, 0o640);
+    const before = await fs.stat(managed);
+
+    const output = runSecurity(['--enable', '--managed']);
+
+    expect(output).toContain('written to managed settings');
+    const written = JSON.parse(await fs.readFile(managed, 'utf-8')) as { model: string; permissions: { deny: string[] } };
+    expect(written.model).toBe('sonnet');
+    expect(written.permissions.deny).toEqual(expect.arrayContaining(['Bash(my-own-rule *)', 'Bash(sudo *)']));
+    expect(await fs.stat(managed)).toMatchObject({ mode: before.mode, uid: before.uid, gid: before.gid });
+    expect(JSON.parse(await fs.readFile(user, 'utf-8'))).not.toHaveProperty('permissions.deny');
+  });
+
+  it('keeps the managed settings file when an update to remove the list cannot replace it', async () => {
+    const bytes = Buffer.from('{ "model": "sonnet", "permissions": { "deny": ["Bash(sudo *)"] } }\n');
+    await fs.writeFile(managed, bytes);
+
+    runSecurity(['--disable'], 'rename');
+
+    expect(await fs.readFile(managed)).toEqual(bytes);
+    expect((await fs.readdir(home)).sort()).toEqual(['.claude', 'managed-settings.json']);
+  });
+});
+
 describe('installViaFileCopy cleanup (isPartialInstall)', () => {
   let tmpDir: string;
   let claudeDir: string;
@@ -2568,100 +2582,6 @@ describe('discoverProjectGitRoots', () => {
   });
 });
 
-describe('installClaudeignore return value', () => {
-  let tmpDir: string;
-  let rootDir: string;
-
-  beforeEach(async () => {
-    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-claudeignore-test-'));
-    rootDir = path.join(tmpDir, 'root');
-    await fs.mkdir(path.join(rootDir, 'src', 'targets', 'claude-code', 'templates'), { recursive: true });
-    await fs.writeFile(
-      path.join(rootDir, 'src', 'targets', 'claude-code', 'templates', 'claudeignore.template'),
-      '# .claudeignore\nnode_modules/\n',
-      'utf-8',
-    );
-  });
-
-  afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
-  });
-
-  it('returns created when it writes a new .claudeignore file', async () => {
-    const gitRoot = path.join(tmpDir, 'project');
-    await fs.mkdir(gitRoot, { recursive: true });
-
-    const result = await installClaudeignore(gitRoot, rootDir, false);
-    expect(result).toBe('created');
-
-    const content = await fs.readFile(path.join(gitRoot, '.claudeignore'), 'utf-8');
-    expect(content).toContain('node_modules/');
-  });
-
-  it('returns present when .claudeignore already exists', async () => {
-    const gitRoot = path.join(tmpDir, 'project');
-    await fs.mkdir(gitRoot, { recursive: true });
-    await fs.writeFile(path.join(gitRoot, '.claudeignore'), '# existing', 'utf-8');
-
-    const result = await installClaudeignore(gitRoot, rootDir, false);
-    expect(result).toBe('present');
-
-    // Should not overwrite existing file
-    const content = await fs.readFile(path.join(gitRoot, '.claudeignore'), 'utf-8');
-    expect(content).toBe('# existing');
-  });
-
-  it('reports a count when all writes fail and shows the reason only in verbose mode', async () => {
-    const missing = [path.join(tmpDir, 'missing-a'), path.join(tmpDir, 'missing-b')];
-    const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => {});
-    try {
-      const results = await Promise.all(missing.map(async root => ({
-        root,
-        outcome: await installClaudeignore(root, rootDir, false),
-      })));
-      expect(warn).not.toHaveBeenCalled();
-      await installClaudeignore(missing[0], rootDir, true);
-      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Could not create \.claudeignore: .*ENOENT/));
-      expect(formatClaudeignoreStatus(results)).toEqual([
-        { level: 'warn', message: 'Could not create 2 .claudeignore files.' },
-      ]);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it('reports a failed write and lists only the file that it created', async () => {
-    const repo = await fs.mkdtemp(path.join(tmpDir, 'project-'));
-    const missing = path.join(tmpDir, 'missing');
-    const results = await Promise.all([repo, missing].map(async root => ({
-      root,
-      outcome: await installClaudeignore(root, rootDir, false),
-    })));
-    expect(formatClaudeignoreStatus(results)).toEqual([
-      { level: 'success', message: '.claudeignore:   created 1 file' },
-      { level: 'info', message: path.join(repo, '.claudeignore') },
-      { level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' },
-      { level: 'warn', message: 'Could not create 1 .claudeignore file.' },
-    ]);
-  });
-
-  // The Recommended summary checks what is present before the install.
-  // The check and the exclusive create both treat a dangling symlink as present.
-  it('hasClaudeignore agrees with installClaudeignore: absent, a file, a dangling symlink', async () => {
-    const shapes: Array<[string, (root: string) => Promise<void>, boolean]> = [
-      ['no file', async () => {}, false],
-      ['a regular file', root => fs.writeFile(path.join(root, '.claudeignore'), '# existing', 'utf-8'), true],
-      ['a dangling symlink', root => fs.symlink(path.join(tmpDir, 'nowhere'), path.join(root, '.claudeignore')), true],
-    ];
-    for (const [label, seed, present] of shapes) {
-      const gitRoot = await fs.mkdtemp(path.join(tmpDir, 'project-'));
-      await seed(gitRoot);
-      expect(await hasClaudeignore(gitRoot), label).toBe(present);
-      expect(await installClaudeignore(gitRoot, rootDir, false), label).toBe(present ? 'present' : 'created');
-    }
-  });
-});
-
 describe('projectRoots', () => {
   it('is every discovered project when there are any', () => {
     expect(projectRoots(['/a', '/b'], '/repo')).toEqual(['/a', '/b']);
@@ -2676,83 +2596,25 @@ describe('projectRoots', () => {
   });
 });
 
-describe('resolveClaudeignoreOutcome', () => {
-  it('defines the rule for what init reports before and after the writes', async () => {
-    const source = await fs.readFile(path.join(ROOT, 'src/cli/commands/init.ts'), 'utf-8');
-    const definition = source.match(/\/\*\*[^*]*(?:\*[^/][^*]*)*\*\/\s*export function resolveClaudeignoreOutcome\(/)?.[0];
-    expect(definition).toContain('D-INIT-REAL-OUTCOME:');
-  });
-
-  it('plans to create a file without claiming success before the write', () => {
-    expect(resolveClaudeignoreOutcome([true, false, true])).toBe('will try to create');
-    expect(resolveClaudeignoreOutcome([false])).toBe('will try to create');
-  });
-
-  it('is "already present" when every targeted project has one — the re-init that changes nothing', () => {
-    expect(resolveClaudeignoreOutcome([true, true])).toBe('already present');
-  });
-
-  it('is "skipped" when the run targets no project', () => {
-    expect(resolveClaudeignoreOutcome([])).toBe('skipped');
-  });
-});
-
-describe('formatClaudeignoreStatus', () => {
-  it('lists the file created in the current repo and gives the undo', () => {
-    const roots = projectRoots([], 'repo');
-    expect(formatClaudeignoreStatus(roots.map(root => ({ root, outcome: 'created' })))).toEqual([
-      { level: 'success', message: '.claudeignore:   created 1 file' },
-      { level: 'info', message: path.join('repo', '.claudeignore') },
-      { level: 'info', message: 'To undo this change, delete the .claudeignore files this run created.' },
-    ]);
-  });
-
-  it('lists every created path and omits existing files', () => {
-    const results = [
-      { root: 'unchanged', outcome: 'present' },
-      ...Array.from({ length: 12 }, (_, i) => ({ root: `repo-${i}`, outcome: 'created' as const })),
-    ] as const;
-    const messages = formatClaudeignoreStatus(results).map(({ message }) => message);
-    expect(messages).toEqual([
-      '.claudeignore:   created 12 files',
-      ...Array.from({ length: 12 }, (_, i) => path.join(`repo-${i}`, '.claudeignore')),
-      'To undo this change, delete the .claudeignore files this run created.',
-    ]);
-  });
-
-  it('reports no new files when all files already exist', () => {
-    expect(formatClaudeignoreStatus([{ root: 'unchanged', outcome: 'present' }])).toEqual([
-      { level: 'info', message: 'No .claudeignore files created. All files already exist.' },
-    ]);
-  });
-
-  it('replaces control characters in paths before display', () => {
-    const messages = formatClaudeignoreStatus([{ root: 'repo\n\x1b\x9b', outcome: 'created' }]).map(({ message }) => message);
-    expect(messages).toContain(path.join('repo???', '.claudeignore'));
-  });
-
-  it('says nothing when there are no target repos', () => {
-    expect(formatClaudeignoreStatus([])).toEqual([]);
-  });
-});
-
 describe('formatSafeDeleteStatus', () => {
   const profilePath = '/home/u/.bashrc';
   const info = { command: 'trash', installHint: 'brew install trash-cli' };
-  const base = { interactive: false, changes: [], state: null, available: true, profilePaths: [profilePath], info } as const;
+  const base = { interactive: false, homeDir: '/home/u', changes: [], states: [], available: true, profilePaths: [profilePath], info } as const;
   const target = { shell: 'bash', profilePath, terminal: true, claudeCode: true } as const;
-  const effect = { level: 'info', message: 'The rm function in your shell profile moves files to the trash.' };
-  const undo = { level: 'info', message: 'To remove the rm function, run: npx devflow-kit safe-delete --disable' };
-  const restartAfterUndo = { level: 'info', message: 'Open shells keep the function until you restart them.' };
-  const restart = { level: 'info', message: 'Restart your shell, and start a new Claude Code session.' };
+  const changed = ' Now rm moves files to the trash.\nIt works in new terminals and new Claude Code sessions.\n' +
+    'To undo: npx devflow-kit safe-delete --disable';
 
-  it('shows safe-delete status once after the profile write and before init can stop on a busy manifest', async () => {
+  it('reports the shell file changes after the write, even when settlement stops', async () => {
     const source = await fs.readFile(path.join(ROOT, 'src/cli/commands/init.ts'), 'utf-8');
-    const statusCall = 'logSummaryLines(formatSafeDeleteStatus(';
-    const status = source.indexOf(statusCall);
-    expect(status).toBe(source.lastIndexOf(statusCall));
+    const status = source.indexOf('const safeDeleteLines = formatSafeDeleteStatus(');
+    const stop = source.indexOf("if (settlement.kind === 'stop') {");
+    const earlyReturn = source.indexOf('return;', stop);
+    const report = 'logSummaryLines(safeDeleteLines);';
     expect(status).toBeGreaterThan(source.lastIndexOf('await setUpSafeDelete('));
-    expect(status).toBeLessThan(source.indexOf("if (settlement.kind === 'stop') return;"));
+    expect(stop).toBeGreaterThan(status);
+    expect(source.slice(stop, earlyReturn)).toContain(report);
+    expect(source.slice(earlyReturn)).toContain(report);
+    expect(source.split(report)).toHaveLength(3);
   });
   // The lines as the terminal shows them. picocolors colours the profile path
   // whenever CI or FORCE_COLOR is set, so a phrase that runs into the path
@@ -2762,65 +2624,67 @@ describe('formatSafeDeleteStatus', () => {
 
   it('reports the block this run installed, interactive or not', () => {
     for (const interactive of [false, true]) {
-      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'installed' }], state: 'missing' })), String(interactive)).toEqual([
-        { level: 'success', message: expect.stringContaining(`Safe-delete installed to ${profilePath}`) },
-        effect,
-        restart,
-        undo,
-        restartAfterUndo,
+      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'installed' }], states: ['current'] })), String(interactive)).toEqual([
+        { level: 'info', message: `Changed outside Claude Code: ~/.bashrc.${changed}` },
       ]);
     }
   });
 
   it('reports the block this run upgraded, interactive or not', () => {
     for (const interactive of [false, true]) {
-      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'upgraded' }], state: 'outdated' })), String(interactive)).toEqual([
-        { level: 'success', message: expect.stringContaining(`Safe-delete upgraded in ${profilePath}`) },
-        effect,
-        restart,
-        undo,
-        restartAfterUndo,
+      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'upgraded' }], states: ['current'] })), String(interactive)).toEqual([
+        { level: 'info', message: `Safe-delete upgraded in ~/.bashrc.${changed}` },
       ]);
     }
   });
 
   it('names each file, and the file it could not change', () => {
     const fish = { shell: 'fish', profilePath: '/home/u/rm.fish', terminal: true, claudeCode: false } as const;
+    const zsh = { shell: 'zsh', profilePath: '/home/user/.zshrc', terminal: true, claudeCode: false } as const;
     const failed = { ...target, kind: 'failed', reason: 'EACCES: permission denied' } as const;
-    const warning = { level: 'warn', message: `Safe-delete: could not change ${profilePath}: EACCES: permission denied` };
-    expect(visible(formatSafeDeleteStatus({ ...base, changes: [{ ...fish, kind: 'installed' }, failed], state: 'missing' }))).toEqual([
-      { level: 'success', message: 'Safe-delete installed to /home/u/rm.fish' },
+    const warning = { level: 'warn', message: 'Safe-delete: could not change ~/.bashrc: EACCES: permission denied' };
+    const changes = [{ ...fish, kind: 'installed' }, { ...zsh, kind: 'installed' }, failed] as const;
+    const partial = {
+      ...base, changes, profilePaths: [fish.profilePath, zsh.profilePath, profilePath],
+      states: ['current', 'current', 'missing'],
+    } as const;
+    expect(visible(formatSafeDeleteStatus(partial))).toEqual([
       warning,
-      effect,
-      restart,
-      undo,
-      restartAfterUndo,
+      { level: 'info', message: 'Changed outside Claude Code: ~/rm.fish, /home/user/.zshrc.\nTo undo: npx devflow-kit safe-delete --disable' },
     ]);
-    expect(visible(formatSafeDeleteStatus({ ...base, changes: [failed], state: 'missing' }))).toEqual([warning]);
+    expect(visible(formatSafeDeleteStatus({ ...base, changes: [failed], states: ['unreadable'] }))).toEqual([warning]);
+  });
+
+  it('names only the current file when another file cannot be read', () => {
+    const partial = { ...base, showCurrent: true, profilePaths: [profilePath, '/home/u/.zshrc'], states: ['current', 'unreadable'] } as const;
+    expect(visible(formatSafeDeleteStatus(partial))).toEqual([
+      { level: 'warn', message: 'Safe-delete: could not check ~/.zshrc.' },
+      { level: 'info', message: 'Safe-delete already configured in ~/.bashrc' },
+    ]);
   });
 
   it('a re-init over the current block says it is already configured, and nothing else', () => {
     for (const interactive of [false, true]) {
-      expect(visible(formatSafeDeleteStatus({ ...base, interactive, state: 'current' })), String(interactive)).toEqual([
-        { level: 'info', message: expect.stringContaining(`Safe-delete already configured in ${profilePath}`) },
+      expect(visible(formatSafeDeleteStatus({ ...base, interactive, showCurrent: true, states: ['current'] })), String(interactive)).toEqual([
+        { level: 'info', message: 'Safe-delete already configured in ~/.bashrc' },
       ]);
     }
   });
 
   it('says nothing after the user declined the prompt, or when the shell has no profile init can write', () => {
-    expect(formatSafeDeleteStatus({ ...base, interactive: true, state: 'missing' })).toEqual([]);
+    expect(formatSafeDeleteStatus({ ...base, interactive: true, states: ['missing'] })).toEqual([]);
     expect(formatSafeDeleteStatus({ ...base, profilePaths: [] })).toEqual([]);
     expect(formatSafeDeleteStatus({ ...base, interactive: true, profilePaths: [] })).toEqual([]);
   });
 
-  it('without the trash command, points at installing it: re-run init when interactive, the install hint when not', () => {
+  it('without the trash command, names it and how to enable safe-delete in a terminal', () => {
     const missing = { ...base, available: false } as const;
     expect(formatSafeDeleteStatus({ ...missing, interactive: true })).toEqual([
       { level: 'info', message: expect.stringContaining('brew install trash-cli') },
-      { level: 'info', message: expect.stringContaining('to auto-configure safe-delete') },
+      { level: 'info', message: expect.stringContaining('npx devflow-kit safe-delete --enable') },
     ]);
-    expect(formatSafeDeleteStatus(missing)).toEqual([
-      { level: 'info', message: expect.stringContaining('brew install trash-cli') },
+    expect(visible(formatSafeDeleteStatus(missing))).toEqual([
+      { level: 'info', message: 'Safe-delete: off. It needs a trash command.\nInstall: brew install trash-cli' },
     ]);
     expect(formatSafeDeleteStatus({ ...missing, profilePaths: [] })).toHaveLength(1);
     expect(formatSafeDeleteStatus({ ...missing, interactive: true, profilePaths: [] })).toEqual([]);
@@ -2942,7 +2806,7 @@ describe('applyUserSecurityDenyList', () => {
 
     const result = await applyUserSecurityDenyList(settingsPath, templateDeny);
 
-    const written = JSON.parse(result);
+    const written = JSON.parse(result.json);
     // Deny entries are present
     for (const entry of templateDeny) {
       expect(written.permissions.deny).toContain(entry);
@@ -2968,7 +2832,7 @@ describe('applyUserSecurityDenyList', () => {
 
     const result = await applyUserSecurityDenyList(settingsPath, templateDeny);
 
-    const written = JSON.parse(result);
+    const written = JSON.parse(result.json);
     for (const entry of templateDeny) {
       expect(written.permissions.deny).toContain(entry);
     }
@@ -2984,11 +2848,12 @@ describe('applyUserSecurityDenyList', () => {
     const first = await applyUserSecurityDenyList(settingsPath, templateDeny);
     const second = await applyUserSecurityDenyList(settingsPath, templateDeny);
 
-    // Returned strings are identical
-    expect(second).toBe(first);
+    expect(second.json).toBe(first.json);
+    expect(first.added).toBe(templateDeny.length);
+    expect(second.added).toBe(0);
 
     // No duplication in the deny array
-    const written = JSON.parse(second);
+    const written = JSON.parse(second.json);
     const uniqueEntries = new Set(written.permissions.deny);
     expect(written.permissions.deny.length).toBe(uniqueEntries.size);
     // All template entries still present exactly once
@@ -3005,7 +2870,8 @@ describe('applyUserSecurityDenyList', () => {
       'utf-8',
     );
 
-    const written = JSON.parse(await applyUserSecurityDenyList(settingsPath, templateDeny));
+    const { json } = await applyUserSecurityDenyList(settingsPath, templateDeny);
+    const written = JSON.parse(json);
 
     expect(written.permissions.deny).toEqual(['Bash(my-own-rule *)', ...templateDeny]);
   });
@@ -3015,7 +2881,8 @@ describe('applyUserSecurityDenyList', () => {
     const own = ['Bash(curl * | zsh*)', 'Bash(wget * | zsh*)'];
     await fs.writeFile(settingsPath, JSON.stringify({ permissions: { deny: own } }, null, 2) + '\n', 'utf-8');
 
-    const written = JSON.parse(await applyUserSecurityDenyList(settingsPath, templateDeny));
+    const { json } = await applyUserSecurityDenyList(settingsPath, templateDeny);
+    const written = JSON.parse(json);
 
     expect(written.permissions.deny).toEqual([...own, ...templateDeny]);
   });

@@ -13,7 +13,7 @@
  *   2. Fresh install (no manifest) + empty settings
  *      → FlagsRecord with all defaults, max-concurrent-subagents env var applied;
  *        init does NOT open the flags TUI (D40); outcome line present in transcript
- *   3. Re-init preserves a modified flag value; adopts defaults only for absent flags
+ *   3. Re-init preserves a modified flag value and defers new active defaults
  *   4. Idempotency — second run produces byte-stable settings (no thrash)
  *
  * D-P6-E2E: These tests are the authoritative acceptance gate for the fold-before-strip
@@ -96,7 +96,40 @@ afterEach(async () => {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('init e2e — flags Phase 6 integration', () => {
-  it('old-format manifest (flags:[]) + viewMode in settings → FlagsRecord + viewMode preserved', async () => {
+  it.each(['--customize', '--advanced'])('refuses %s without a terminal or a file change', async flag => {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI_PATH, 'init', flag]), {
+      cwd: os.tmpdir(), env: sandboxEnv(tmpHome), encoding: 'utf-8',
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout + result.stderr).toContain('--customize requires an interactive terminal');
+    expect(await fs.readdir(path.join(tmpHome, '.claude'))).toEqual([]);
+    expect(await fs.readdir(path.join(tmpHome, '.devflow'))).toEqual([]);
+  }, SUBPROCESS_TIMEOUT_MS);
+
+  it('turns on working memory with --memory only on supported platforms', async () => {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI_PATH, 'init', '--recommended', '--memory']), {
+      cwd: os.tmpdir(), env: sandboxEnv(tmpHome), encoding: 'utf8',
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const supported = process.platform !== 'win32';
+    expect((await readManifest(tmpHome)).features.memory).toBe(supported);
+    const warning = 'Working memory does not work on Windows. Working memory stays off.';
+    expect((result.stdout + result.stderr).includes(warning)).toBe(!supported);
+  }, SUBPROCESS_TIMEOUT_MS);
+
+  it('lists only the current flag name in help', () => {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI_PATH, 'init', '--help']), {
+      cwd: os.tmpdir(), env: sandboxEnv(tmpHome), encoding: 'utf-8',
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('--customize');
+    expect(result.stdout).not.toContain('--advanced');
+  }, SUBPROCESS_TIMEOUT_MS);
+
+  it('keeps the saved view mode and defers active defaults over an old-format manifest', async () => {
     // Seed a REAL old-format manifest (flags as string array) and settings with viewMode.
     // Non-vacuous: if the bridge removal regressed to string[], flags would be [] in the manifest.
     const oldManifest = {
@@ -166,12 +199,11 @@ describe('init e2e — flags Phase 6 integration', () => {
     expect(typeof manifest.features.flags).toBe('object');
     expect(Array.isArray(manifest.features.flags)).toBe(false);
 
-    // All registry flags present (key-presence = known; adoption happened)
     const flagsRecord = manifest.features.flags as Record<string, unknown>;
     expect(flagsRecord).toHaveProperty('tui');
-    expect(flagsRecord).toHaveProperty('tool-search');
-    // New number flag adopted (absent from old manifest → adopt default)
-    expect(flagsRecord).toHaveProperty('max-concurrent-subagents');
+    expect(flagsRecord).not.toHaveProperty('tool-search');
+    expect(flagsRecord).not.toHaveProperty('max-concurrent-subagents');
+    expect(result.stdout).toContain('New and unchanged: Max concurrent subagents.');
 
     // Phase 6 cleanup: no deprecated fields written
     expect(manifest.features).not.toHaveProperty('knownFlags');
@@ -183,7 +215,7 @@ describe('init e2e — flags Phase 6 integration', () => {
 
     // Fold-before-strip: existing viewMode:'focus' in settings MUST be preserved.
     // If the fold-before-strip ordering is wrong, stripFlags runs first and strips
-    // viewMode before resolveExistingViewMode can read it → viewMode disappears.
+    // viewMode before the fold can read it → viewMode disappears.
     expect(settings['viewMode']).toBe('focus');
 
     // Custom env var preserved (Devflow only manages its own keys)
@@ -191,18 +223,10 @@ describe('init e2e — flags Phase 6 integration', () => {
     // The seeded user hook survives the remove-then-add hook passes
     expect(settings['hooks']).toBeDefined();
 
-    // Manifest ↔ settings convergence — the invariant this whole feature exists to hold.
-    // An adopted value in the manifest MUST have its payload materialised in settings.json;
-    // a manifest that says 40 while settings.json says nothing is exactly the desync the
-    // typed-registry work is meant to prevent.
     const env = settings['env'] as Record<string, string>;
-    expect(flagsRecord['max-concurrent-subagents']).toBe(40);
-    expect(env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).toBe('40');
-
-    // Other adopted default-ON flags materialise too (proves applyFlags ran over the
-    // whole adopted record, not just the one flag asserted above).
-    expect(env.ENABLE_TOOL_SEARCH).toBe('true');
-    expect(env.ENABLE_PROMPT_CACHING_1H).toBe('true');
+    expect(env).not.toHaveProperty('CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS');
+    expect(env).not.toHaveProperty('ENABLE_TOOL_SEARCH');
+    expect(env).not.toHaveProperty('ENABLE_PROMPT_CACHING_1H');
 
     // Adopted default-OFF flags write nothing: pin-sonnet-4-6 and disable-bundled-skills
     // are optional (opt-in via `devflow flags --enable`), so a fresh adoption leaves
@@ -230,7 +254,7 @@ describe('init e2e — flags Phase 6 integration', () => {
       JSON.stringify({ env: { EXISTING_VAR: 'keep' } }, null, 2) + '\n',
     );
 
-    const result = runInit(tmpHome);
+    const result = runInit(tmpHome, ['--verbose']);
     expect(result.status, `init failed:\nstdout: ${result.stdout}\nstderr: ${result.stderr}`).toBe(0);
 
     // (c) D40: init must never open the flags TUI — absence of the editor banner confirms this.
@@ -271,10 +295,8 @@ describe('init e2e — flags Phase 6 integration', () => {
     expect((settings['env'] as Record<string, string>)?.EXISTING_VAR).toBe('keep');
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('(b) re-init preserves a modified flag value; adopts defaults only for absent flags', async () => {
-    // Regression guard for D40: re-init must not overwrite a flag value the user
-    // set via `devflow flags`. The manifest already owns the flag; init preserves it and
-    // adopts registry defaults only for flags absent from the manifest record.
+  it('keeps a modified flag value and defers new active flags', async () => {
+    // Re-init must keep both the user's choice and the absence of a new active flag.
 
     // Prior manifest: tui deliberately set to false (user disabled it), lsp present,
     // max-concurrent-subagents absent (new flag added since the manifest was written).
@@ -295,7 +317,7 @@ describe('init e2e — flags Phase 6 integration', () => {
           tui: false,          // deliberately disabled — must survive re-init
           lsp: true,
           'tool-search': true,
-          // max-concurrent-subagents absent → will be adopted with registry default (40)
+          // No max-concurrent-subagents choice is saved.
         },
         security: 'user' as const,
         compliance: { enabled: false, frameworks: [] },
@@ -327,8 +349,7 @@ describe('init e2e — flags Phase 6 integration', () => {
     // (b) Present flag preserved: lsp=true explicitly written, must not change
     expect(flagsRecord['lsp'], 'existing lsp=true preserved').toBe(true);
 
-    // (b) Absent flag adopted: max-concurrent-subagents was absent → adopt registry default 40
-    expect(flagsRecord['max-concurrent-subagents'], 'absent flag adopts registry default').toBe(40);
+    expect(flagsRecord).not.toHaveProperty('max-concurrent-subagents');
 
     // (c) Still no TUI opened
     expect(result.stdout + result.stderr).not.toContain('Opening the flags editor');
@@ -411,7 +432,7 @@ describe('init e2e — flags Phase 6 integration', () => {
     // Whole-post-state: all seven hand-set managed keys must survive
     // concurrency: hand-set '8' must NOT become '40' (core REG-H1 probe)
     expect(env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, 'concurrency hand-set "8" survived').toBe('8');
-    expect(flagsRecord['max-concurrent-subagents'], 'manifest concurrency is 8').toBe(8);
+    expect(flagsRecord).not.toHaveProperty('max-concurrent-subagents');
 
     // default-model preserved
     expect(env.ANTHROPIC_DEFAULT_MODEL, 'default-model "claude-opus-4" survived').toBe('claude-opus-4');
@@ -665,24 +686,21 @@ describe('init e2e — subagent-cache-5m (D-SUBAGENT-CACHE-5M, D-ADOPT-RESPECTS-
     expect(out.flags['prompt-caching-1h']).toBe(true);
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('re-init over a user "1h" keeps it and records the flag off (AC-203)', async () => {
-    // A manifest from before the flag existed: the id is absent, so init would adopt
-    // the default ON - and overwrite the user's value - without the seeding rule.
-    const out = await initOver({ [KEY]: '1h', env: { CUSTOM_USER_VAR: 'preserved' } }, { tui: true });
+  it('keeps a hand-set "1h" and leaves the new flag unrecorded', async () => {
+    const out = await initOver({ [KEY]: '1h' }, { tui: true, 'prompt-caching-1h': true });
 
     expect(out.settings[KEY]).toBe('1h');
-    expect(out.flags['subagent-cache-5m']).toBe(false);
-    // Non-vacuity: the settings pass ran over this file (managed 1h env var written).
-    expect((out.settings.env as Record<string, unknown>).ENABLE_PROMPT_CACHING_1H).toBe('true');
+    expect(out.flags).not.toHaveProperty('subagent-cache-5m');
+    expect(out.settings.env).toHaveProperty('ENABLE_PROMPT_CACHING_1H', 'true');
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('a second init over the kept "1h" is stable (the off record sticks)', async () => {
+  it('a second promptless init leaves the hand value and pending flag unchanged', async () => {
     await initOver({ [KEY]: '1h' }, { tui: true });
     const again = runInit(tmpHome);
     expect(again.status, `re-init failed:\n${again.stdout}\n${again.stderr}`).toBe(0);
 
     expect((await readSettings(tmpHome))[KEY]).toBe('1h');
-    expect(((await readManifest(tmpHome)).features.flags as Record<string, unknown>)['subagent-cache-5m']).toBe(false);
+    expect((await readManifest(tmpHome)).features.flags).not.toHaveProperty('subagent-cache-5m');
   }, SUBPROCESS_TIMEOUT_MS);
 
   it('--reset overwrites a user "1h" with "5m" (factory reset, documented)', async () => {
@@ -692,20 +710,17 @@ describe('init e2e — subagent-cache-5m (D-SUBAGENT-CACHE-5M, D-ADOPT-RESPECTS-
     expect(out.flags['subagent-cache-5m']).toBe(true);
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('a prior "5m" with the flag unrecorded is adopted ON and kept', async () => {
+  it('keeps a matching hand value without recording a flag init did not ask about', async () => {
     const out = await initOver({ [KEY]: '5m' }, { tui: true });
 
     expect(out.settings[KEY]).toBe('5m');
-    expect(out.flags['subagent-cache-5m']).toBe(true);
+    expect(out.flags).not.toHaveProperty('subagent-cache-5m');
   }, SUBPROCESS_TIMEOUT_MS);
 
-  it('a recorded off flag deletes a devflow "5m" and keeps a user "1h"', async () => {
-    const dropsManaged = await initOver({ [KEY]: '5m' }, { 'subagent-cache-5m': false });
-    expect(dropsManaged.settings).not.toHaveProperty(KEY);
-    expect(dropsManaged.flags['subagent-cache-5m']).toBe(false);
-
-    const keepsUser = await initOver({ [KEY]: '1h' }, { 'subagent-cache-5m': false });
-    expect(keepsUser.settings[KEY]).toBe('1h');
+  it.each(['5m', '1h'])('keeps %s on disk when the recorded flag is off', async value => {
+    const out = await initOver({ [KEY]: value }, { 'subagent-cache-5m': false });
+    expect(out.settings[KEY]).toBe(value);
+    expect(out.flags['subagent-cache-5m']).toBe(false);
   }, SUBPROCESS_TIMEOUT_MS);
 });
 

@@ -84,7 +84,7 @@ npm run build:mds
 npm run build
 
 # 3. Reinstall to global context
-node dist/cli.js init # All plugins
+node dist/cli.js init # New install: four commands
 node dist/cli.js init --plugin=code-review # Single plugin
 
 # 4. Test immediately
@@ -153,4 +153,4 @@ For detailed specifications beyond this overview:
 - **Lean prompts**: `docs/reference/lean-prompts.md` — cut rules, never-cut items, skill-folder layout
 - **Hooks & background workers**: `docs/reference/hooks.md` — Working Memory, Ambient Mode, Curation pipeline, Debug Tracing (`devflow debug --enable` or `DEVFLOW_HOOK_DEBUG=1`)
 - **External model routing**: `docs/reference/proxy.md` — Devflow Proxy relay, routing config, enable/disable lifecycle
-- **Init**: `docs/reference/init.md` — Two-Mode Init, wizard-step gating, state-aware re-init and `--reset`
+- **Init**: `docs/reference/init.md` — questions, defaults, saved choices, `--reset`

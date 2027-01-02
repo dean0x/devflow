@@ -131,6 +131,42 @@ describe('init moves the project ledger folder (TP-7, TP-8, TP-14)', () => {
     expect(await fs.readFile(path.join(newDir(), LEDGER_FILE), 'utf-8')).toBe(ledger);
   });
 
+  it.each([
+    ['reads history once and moves the other project on re-init inside a repository', true],
+    ['reads no history and moves no project on re-init outside a repository', false],
+  ])('%s', { timeout: MULTI_RUN_TIMEOUT_MS }, async (_name, inside) => {
+    runInit(repo);
+    const other = path.join(base, 'other-project');
+    await fs.mkdir(other);
+    execFileSync('git', ['init', '-q'], { cwd: other, timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL' });
+    await seedOldFolder(other);
+    await fs.writeFile(path.join(tmpHome, '.claude', 'history.jsonl'), JSON.stringify({ project: other }) + '\n');
+
+    const preload = path.join(base, 'count-history.cjs');
+    const reads = path.join(base, 'history-reads');
+    await fs.writeFile(preload, `
+      const fs = require('node:fs');
+      const read = fs.promises.readFile;
+      fs.promises.readFile = function (file, ...args) {
+        if (file === ${JSON.stringify(path.join(tmpHome, '.claude', 'history.jsonl'))}) {
+          fs.appendFileSync(${JSON.stringify(reads)}, 'read\\n');
+        }
+        return read.call(this, file, ...args);
+      };
+    `);
+    const result = spawnSync(process.execPath, managedCliArgs(['--require', preload, CLI, 'init']), {
+      cwd: inside ? repo : base, encoding: 'utf-8', env: sandboxEnv(tmpHome),
+      timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(await fs.readFile(reads, 'utf-8').catch(() => '')).toBe(inside ? 'read\n' : '');
+    expect(await exists(oldDir(other))).toBe(!inside);
+    expect(await exists(newDir(other))).toBe(inside);
+    if (!inside) return;
+    expect(await fs.readFile(path.join(newDir(other), LEDGER_FILE), 'utf-8')).toBe(LEDGER);
+    expect(await exists(oldDir(other))).toBe(false);
+  });
+
   it('when both folders held a ledger, the old ledger goes live and one backup holds the displaced copy of the new folder\'s ledger', { timeout: MULTI_RUN_TIMEOUT_MS }, async () => {
     const newFolderLedger = LEDGER.split('\n')[0] + '\n';
     await seedOldFolder();

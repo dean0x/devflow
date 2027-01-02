@@ -17,6 +17,11 @@ export function atomicTempPath(filePath: string): string {
   return `${filePath}.tmp.${process.pid}`;
 }
 
+type AtomicMode = number | {
+  readonly exactMode: number;
+  readonly owner?: { readonly uid: number; readonly gid: number };
+};
+
 /**
  * Atomically write `filePath` by writing to a sibling `.tmp` then renaming.
  *
@@ -34,24 +39,26 @@ export function atomicTempPath(filePath: string): string {
  * the old content or the new content, never a partial write.
  *
  * @param filePath - Absolute path to the target file.
- * @param data - UTF-8 encoded content to write.
+ * @param data - Bytes or a string to encode as UTF-8.
  * @param mode - A number sets the temp file's initial mode, subject to umask.
  *   An existing target's mode wins unless `{ exactMode }` sets the mode before rename.
+ *   If `owner` is set, start at mode 0600 and restore the owner and group before the mode.
  * @param canCommit - Optional synchronous guard. False discards the temp file and leaves the target unchanged.
  */
 export function writeFileAtomicExclusive(
-  filePath: string, data: string, mode?: number | { readonly exactMode: number },
+  filePath: string, data: string | Uint8Array, mode?: AtomicMode,
 ): Promise<void>;
 export function writeFileAtomicExclusive(
-  filePath: string, data: string, mode: number | { readonly exactMode: number } | undefined, canCommit: () => boolean,
+  filePath: string, data: string | Uint8Array, mode: AtomicMode | undefined, canCommit: () => boolean,
 ): Promise<boolean>;
 export async function writeFileAtomicExclusive(
   filePath: string,
-  data: string,
-  mode?: number | { readonly exactMode: number },
+  data: string | Uint8Array,
+  mode?: AtomicMode,
   canCommit?: () => boolean,
 ): Promise<boolean | void> {
-  const createMode = typeof mode === 'object' ? mode.exactMode : mode;
+  const exact = typeof mode === 'object' ? mode : undefined;
+  const createMode = exact?.owner !== undefined ? 0o600 : exact?.exactMode ?? (typeof mode === 'number' ? mode : undefined);
   // PID-scope the tmp name so concurrent writers from different processes
   // (e.g., two Claude Code sessions) never collide on the same .tmp path.
   // mirrors proxy-log.ts rotation at src/core/proxy-log.ts which PID-scopes
@@ -70,9 +77,13 @@ export async function writeFileAtomicExclusive(
   }
 
   try {
-    if (typeof mode === 'object') {
-      // Set the required mode before the new file becomes visible at filePath.
-      await fs.chmod(tmp, mode.exactMode);
+    if (exact !== undefined) {
+      if (exact.owner !== undefined) {
+        const { uid, gid } = exact.owner;
+        const staged = await fs.stat(tmp);
+        if (staged.uid !== uid || staged.gid !== gid) await fs.chown(tmp, uid, gid);
+      }
+      await fs.chmod(tmp, exact.exactMode);
     } else {
       // Preserve any restrictions the user put on the target file.
       try {

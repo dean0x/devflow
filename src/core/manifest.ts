@@ -25,11 +25,46 @@ import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from './read-file-byte
  */
 export type SecurityMode = 'managed' | 'user' | 'none';
 
+export type KnownSettings = Readonly<Record<string, string>>;
+
+const SETTINGS_ID = /^[a-z0-9-]{1,50}$/;
+const SETTINGS_VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+export const MAX_KNOWN_SETTINGS = 128;
+
+function isSettingsVersion(value: unknown): value is string {
+  return typeof value === 'string' && SETTINGS_VERSION.test(value);
+}
+
+/** A malformed record is present but knows nothing. Invalid rows do not hide valid rows. */
+function parseKnownSettings(value: unknown): KnownSettings {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return {};
+  const raw = value as Readonly<Record<string, unknown>>;
+  const known: Record<string, string> = {};
+  let count = 0;
+  for (const id in raw) {
+    if (!Object.hasOwn(raw, id)) continue;
+    if (++count > MAX_KNOWN_SETTINGS) return {};
+    if (!SETTINGS_ID.test(id) || id === 'constructor' || id === 'prototype') continue;
+    const version = raw[id];
+    if (isSettingsVersion(version)) known[id] = version;
+  }
+  return known;
+}
+
+/** Compare only exact versions in the settings record, never a release suffix. */
+export function isKnownSetting(since: string, version: unknown): boolean {
+  return isSettingsVersion(since) && isSettingsVersion(version) && (compareSemver(version, since) ?? -1) >= 0;
+}
+
 /**
  * Manifest data tracked for each Devflow installation.
  */
 export interface ManifestData {
   version: string;
+  /** Version of the scripts if a HUD-only run installed a different version. */
+  scriptsVersion?: string;
   plugins: string[];
   /**
    * Always `'user'` (D-MANIFEST-SCOPE-PINNED): an older devflow's reader requires
@@ -39,13 +74,10 @@ export interface ManifestData {
    * `'user'`.
    */
   scope: 'user';
-  /**
-   * Snapshot of DEVFLOW_PLUGINS names written at the last install.
-   * Used by resolveSeedPlugins to detect new non-optional plugins added
-   * to the registry since the previous install and auto-adopt them.
-   * Absent in pre-7b manifests — readManifest self-heals to undefined.
-   */
+  /** Registry plugins the user has seen. Init offers new commands without installing them by default. */
   knownPlugins?: string[];
+  /** Last version seen for each init setting. An empty record is not an absent record. */
+  knownSettings?: KnownSettings;
   features: {
     ambient: boolean;
     memory: boolean;
@@ -69,6 +101,8 @@ export interface ManifestData {
      * Old string[] manifests are auto-migrated via migrateLegacyFlagsToRecord on read.
      */
     flags: FlagsRecord;
+    /** Flag choices from an uninstall copy that init has not yet applied. */
+    pendingRestoredFlags?: FlagsRecord;
     /**
      * Security deny list location. 'user' = ~/.claude/settings.json,
      * 'managed' = system-level managed settings, 'none' = not installed.
@@ -80,6 +114,8 @@ export interface ManifestData {
      * Absent in pre-proxy manifests — readManifest self-heals to false.
      */
     proxy: boolean;
+    /** Init could not apply the requested routing because it could not use user settings. */
+    proxyPending?: true;
     /**
      * Compliance feature — enabled flag and selected framework IDs.
      * Absent in pre-compliance manifests — readManifest self-heals to
@@ -263,6 +299,8 @@ export async function readManifest(
   opts?: {
     readonly onWarning?: (message: string) => void;
     readonly heal?: boolean;
+    /** Inspect stored values before the reader fills in defaults. */
+    readonly onStoredFeatures?: (features: Readonly<Record<string, unknown>>) => void;
     readonly onReadError?: (code: string) => void;
     /** Partial init must keep the plugin list when it cannot verify the installed version. */
     readonly allowUnknownVersion?: boolean;
@@ -315,12 +353,12 @@ export async function readManifest(
     // (needsHeal below) writes the resolved value to both current keys once.
     const curation = isMachineFeatureOn(data, 'curation');
 
-    // Self-heal: non-string-array or absent knownFlags/knownPlugins → undefined (never partial/garbage)
     const asStringArray = (val: unknown): string[] | undefined =>
       Array.isArray(val) && (val as unknown[]).every(e => typeof e === 'string')
         ? (val as string[])
         : undefined;
-    const knownPlugins = asStringArray(data.knownPlugins);
+    // Keep a malformed snapshot distinct from a missing one, which can mark a HUD-only install.
+    const knownPlugins = Object.hasOwn(data, 'knownPlugins') ? asStringArray(data.knownPlugins) ?? [] : undefined;
     // knownFlags is consumed here for migration; NOT carried into the returned manifest
     const knownFlags = asStringArray(features.knownFlags);
 
@@ -332,6 +370,9 @@ export async function readManifest(
 
     // D39: sanitize all values; block prototype pollution keys.
     const sanitizedFlags = sanitizeFlagsRecord(parsedFlags);
+    const pending = features.pendingRestoredFlags;
+    const pendingRestoredFlags = pending !== null && typeof pending === 'object' && !Array.isArray(pending)
+      ? sanitizeFlagsRecord(pending as FlagsRecord) : {};
 
     // needsHeal when any legacy artifact is present on disk. The curation pair is a
     // defect unless BOTH current keys are present and equal to the resolved value
@@ -354,10 +395,13 @@ export async function readManifest(
 
     const manifest: ManifestData = {
       version: data.version as string,
+      ...(typeof data.scriptsVersion === 'string' && compareSemver(data.scriptsVersion, data.scriptsVersion) !== null
+        ? { scriptsVersion: data.scriptsVersion } : {}),
       plugins: data.plugins as string[],
       // D-MANIFEST-SCOPE-PINNED: the on-disk value is not consulted.
       scope: 'user',
       knownPlugins,
+      ...(Object.hasOwn(data, 'knownSettings') ? { knownSettings: parseKnownSettings(data.knownSettings) } : {}),
       features: {
         ambient: features.ambient as boolean,
         memory: features.memory as boolean,
@@ -366,6 +410,7 @@ export async function readManifest(
         curation,
         rules: typeof features.rules === 'boolean' ? features.rules : true,
         flags: sanitizedFlags,
+        ...(Object.keys(pendingRestoredFlags).length > 0 ? { pendingRestoredFlags } : {}),
         // knownFlags and viewMode are NOT carried into the result.
         // - knownFlags: its semantic (which flags are "known") is encoded in
         //   FlagsRecord key-presence (present key = known, absent = new/adopt-on-seed).
@@ -377,6 +422,7 @@ export async function readManifest(
           : undefined,
         // Self-heal: absent proxy field defaults to false
         proxy: typeof features.proxy === 'boolean' ? features.proxy : false,
+        ...(features.proxy === true && features.proxyPending === true ? { proxyPending: true } as const : {}),
         // Self-heal: absent/malformed compliance → {enabled:false, frameworks:[]}
         compliance: normalizeComplianceFeature(features.compliance),
         // D-BEHAVIOR-OPT-IN: absent/malformed → false (opt-in; the inverse of knowledge/curation).
@@ -420,6 +466,7 @@ export async function readManifest(
       }
     }
 
+    opts?.onStoredFeatures?.(rawFeatures as Readonly<Record<string, unknown>>);
     return manifest;
   } catch {
     return null;
@@ -481,10 +528,8 @@ export async function syncManifestFeature<K extends keyof ManifestData['features
  * value is not a manifest-shaped object, or none of `names` is listed.
  *
  * Only `plugins` and `updatedAt` change; every other key is carried verbatim,
- * `knownPlugins` included. That snapshot records which registry plugins the last
- * install knew, and init adopts a registry plugin that is in neither list as new
- * (`resolveSeedPlugins`), so dropping a removed plugin from it would make the next
- * re-init install it again. Going through readManifest()/writeManifest() instead
+ * `knownPlugins` included. Keep removed plugins in that record so init does not
+ * offer them as new. Going through readManifest()/writeManifest() instead
  * would drop every key ManifestData does not model (one a newer devflow wrote,
  * say) and persist that reader's unrelated heals as a side effect of a removal.
  * Entries that are not strings are neither matched nor dropped. A legacy name matches its current plugin

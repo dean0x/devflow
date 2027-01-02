@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeDirectory, getManagedSettingsPath } from '../../targets/claude-code/claude-paths.js';
+import { getInstallationPaths, getDevFlowDirectory, getHomeDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { getGitRoot } from '../../core/git.js';
 import type { PausedArea } from '../../core/area-pause-notice.js';
@@ -54,18 +54,20 @@ import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agen
 import { hooksOf, normalizeScriptCommand, type HookMatcher, type Settings } from '../../targets/claude-code/hooks.js';
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
-import { removeManagedSettings, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
+import { removeManagedSettings, stripUserDenyList, detectDenyState, hasDevflowDenyEntries, readManagedSettings, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { stripFlags } from '../../core/flags.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
-import { ARCHIVE_PACKAGE, installArchiveBundle, loadArchiveRuntime, resolveArchivePackage } from '../../core/archive-bundle.js';
+import { loadArchiveSetup, type ArchivePurgeTarget } from '../../core/archive-setup.js';
+import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage, type ArchivePackage } from '../../core/archive-bundle.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
 import {
-  ARCHIVE_CODE, archiveStoreExists, cleanDisabledArchiveProjects, clearArchiveNotice, formatArchiveError, formatArchiveStore,
-  inspectArchiveProjectPath, loadArchiveContext, retainedArchiveStores, type ArchiveContext, type RetainedArchiveStore,
+  ARCHIVE_CODE, archiveStoreExists, cleanDisabledArchiveProjects, clearArchiveNotice, formatArchiveStore,
+  inspectArchiveProjectPath, loadArchiveContext, manualArchiveProjectCleanup, manualArchiveVersion, retainedArchiveStores,
+  type ArchiveContext, type RetainedArchiveStore,
 } from './archive.js';
 import { MANIFEST_LOCK_NAME, MANIFEST_LOCK_STALE_MARK } from '../../core/manifest-lock.js';
 import { CURATION_DIR_NAME, CURATION_TUNING_FILE_NAME, LEGACY_NAMES, MOVE_JOURNAL_SUFFIX, MOVE_LOCK_PREFIX, MOVE_LOCK_SUFFIX, getMemoryDir } from '../../core/project-paths.js';
@@ -1365,6 +1367,7 @@ export async function enumerateDryRunExtras(
   devflowDir: string,
   scope: UninstallScope = 'user',
   prepared?: PreparedScope,
+  asksForStores = false,
 ): Promise<string[]> {
   const planned = prepared ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], true))?.get(scope);
   if (planned === undefined) return [];
@@ -1373,7 +1376,7 @@ export async function enumerateDryRunExtras(
   const scripts = path.join(devflowDir, 'scripts');
   const showScripts = await mayRead(scripts);
   const archive = !deferred && planned.archive !== undefined
-    ? await previewArchiveUninstall(planned.archive) : { lines: [], keepsScripts: false };
+    ? await previewArchiveUninstall(planned.archive, asksForStores) : { lines: [], keepsScripts: false };
   const extras: string[] = [];
   if (prepared === undefined) {
     if (!await assets.saveCopies(deferred ? mayRead : undefined)) return [];
@@ -1406,6 +1409,48 @@ export async function enumerateDryRunExtras(
   return extras;
 }
 
+/** Whether a full uninstall in a terminal offers to delete the whole devflow folder. */
+async function asksForFullWipe(devflowDir: string): Promise<boolean> {
+  const userContent = await enumerateUserDevFlowContent(devflowDir);
+  return resolveDevflowDirCleanup({ isTTY: true, userContent, devflowDir, homeDir: os.homedir() }) === 'prompt';
+}
+
+/** The `.claudeignore` that the cleanup phase asks about, or null. The preview reads the same answer. */
+async function findClaudeignore(gitRoot: string | null, cwd: string): Promise<string | null> {
+  const file = path.join(gitRoot ?? cwd, '.claudeignore');
+  return fs.access(file).then(() => file, () => null);
+}
+
+/** The deny list that the cleanup phase asks about, or null. The preview reads the same answer. */
+async function findDenyList(): Promise<{
+  readonly userSettingsPath: string;
+  readonly userJson: string | null;
+  readonly user: boolean;
+  readonly managedExists: boolean;
+  readonly label: string;
+} | null> {
+  const userSettingsPath = getInstallTarget().settingsPath;
+  const userSettings = await readRegularFileBytes(userSettingsPath, MAX_PREFLIGHT_FILE_BYTES);
+  const userJson = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
+  const { user } = detectDenyState(userJson, false, null);
+  const managedSettings = await readManagedSettings();
+  if (!managedSettings.ok && managedSettings.error.kind !== 'unsupported') {
+    p.log.warn(`Could not check managed settings. Kept ${managedSettings.error.path}.`);
+  }
+  const present = managedSettings.ok && managedSettings.value.kind === 'present' ? managedSettings.value : null;
+  const managedExists = present !== null;
+  const managed = hasDevflowDenyEntries(present?.settings.permissions?.deny ?? []);
+  const places = [...(user ? ['user settings'] : []), ...(managed ? ['managed settings'] : [])];
+  return places.length === 0 ? null : { userSettingsPath, userJson, user, managedExists, label: places.join(' + ') };
+}
+
+/** The shell profiles with the safe-delete function. The preview reads the same answer. */
+async function findSafeDeleteProfiles(): Promise<string[]> {
+  const candidates = allProfilePaths();
+  const holdsBlock = await Promise.all(candidates.map(isAlreadyInstalled));
+  return candidates.filter((_, index) => holdsBlock[index]);
+}
+
 /** List on-disk assets through the same plan as the removal. */
 export async function runDryRunPhase(opts: {
   scopesToUninstall: ReadonlyArray<UninstallScope>;
@@ -1433,7 +1478,13 @@ export async function runDryRunPhase(opts: {
       return false;
     }
     extras.push(...assets.lines());
-    if (selective === null) extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, prepared));
+    if (selective === null) {
+      const asks = scope === 'user' && !opts.keepDocs;
+      extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, prepared, asks));
+      if (asks && !prepared.deferred && await asksForFullWipe(devflowDir)) {
+        extras.push(`Everything in ${escapeName(devflowDir)}/, with no copies (if confirmed)`);
+      }
+    }
     else logLinkReport(selective.links);
     if (prepared.deferred) {
       extras.push('The routing check or update must finish before Devflow can remove the other files.');
@@ -1454,8 +1505,9 @@ export async function runDryRunPhase(opts: {
       machineDevflowDir: getDevFlowDirectory(),
     });
     if (projectData.kind === 'plan') {
+      const outcome = opts.keepDocs ? 'kept: --keep-docs' : 'if confirmed';
       for (const entry of projectData.plan.remove) {
-        extras.push(`${path.join(projectData.plan.dir, entryLabel(entry))} (if confirmed)`);
+        extras.push(`${path.join(projectData.plan.dir, entryLabel(entry))} (${outcome})`);
       }
       for (const entry of projectData.plan.keepPaused) {
         extras.push(`${path.join(projectData.plan.dir, entryLabel(entry))} (kept: ${KEEP_PAUSED_REASON_ONE})`);
@@ -1463,6 +1515,16 @@ export async function runDryRunPhase(opts: {
     } else {
       const skipped = formatProjectDataSkip(projectData.reason, projectRoot);
       if (skipped !== null) extras.push(skipped);
+    }
+    const claudeignore = await findClaudeignore(projectRoot, process.cwd());
+    if (claudeignore !== null) extras.push(`${escapeName(claudeignore)} (if confirmed)`);
+    // The deny list and the shell profiles belong to the machine (D-LEGACY-LOCAL-CLEANUP).
+    if (scopesToUninstall.includes('user')) {
+      const denyList = opts.keepDocs ? null : await findDenyList();
+      if (denyList !== null) extras.push(`Security deny list in ${denyList.label} (if confirmed)`);
+      for (const profile of await findSafeDeleteProfiles()) {
+        extras.push(`Safe-delete function in ${escapeName(profile)} (if confirmed)`);
+      }
     }
   }
   for (const line of extras) p.log.info(`  ${line}`);
@@ -1794,7 +1856,7 @@ export async function runFullPhaseForScope(opts: {
   const confirm: ConfirmPrompt = opts.confirm ?? p.confirm;
   const purgeProjects = scope === 'user' && isTTY && !keepDocs
     ? await chooseArchivePurge(devflowDir, confirm)
-    : new Set<string>();
+    : new Map<string, ArchivePurgeTarget>();
   // A legacy local install must not read or change files through links.
   const mayChange = assets.mayRead;
 
@@ -1875,10 +1937,11 @@ export async function runFullPhaseForScope(opts: {
     if (archive.kind === 'failed') return 'failed';
     const marker = peekDoctorMarker(devflowDir);
     if (marker !== 'free') return deferRemoval(handle, marker, true);
-    if (archive.kind === 'ready' && !await cleanArchiveProjects(archive, devflowScriptsDir, purgeProjects, handle.stillHeld)) return 'failed';
+    const cleaned = archive.kind === 'ready' ? await cleanArchiveProjects(archive, devflowScriptsDir, purgeProjects, handle.stillHeld) : archive;
+    if (cleaned === undefined) return 'failed';
     // Keep proxy.json and the archive bundle on a settings error so a retry can use them.
     if (!await removeSettings(handle)) return 'failed';
-    if (archive.kind === 'ready' && !await removeArchiveInstall(archive, handle.stillHeld)) return 'failed';
+    if (cleaned.kind === 'ready' && !await removeArchiveInstall(cleaned, handle.stillHeld)) return 'failed';
     const cleanup = cleanupProviderState(handle, devflowDir, 'uninstall');
     if (cleanup !== 'done') return deferRemoval(handle, cleanup, true);
     const removed = await remove(handle, false, wipe);
@@ -1979,23 +2042,14 @@ const archiveStoreStays = (store: RetainedArchiveStore): string =>
 const ARCHIVE_MCP_CHECK = 'Run `claude mcp get archive` in that folder. ' +
   'If a local entry still points to the old Devflow `archive.mjs` script, run `claude mcp remove archive -s local`.';
 
-function manualArchiveProjectCleanup(packageSpec: string, root: string): string {
-  return `In ${archivePathText(root)}, run: npx ${packageSpec} uninstall. ` +
-    'If the hooks stay, remove only the entries for the old Devflow `archive.mjs` script from `.claude/settings.local.json`. ' +
-    ARCHIVE_MCP_CHECK;
-}
-
-const archiveProjectGone = (packageSpec: string) => (root: string): string =>
-  `The project folder at ${archivePathText(root)} does not exist. If it comes back, check its archive hooks and MCP entry. ` +
-  manualArchiveProjectCleanup(packageSpec, root);
+const archiveProjectGone = (root: string, manual: string): string =>
+  `The project folder at ${archivePathText(root)} does not exist. If it comes back, check its archive hooks and MCP entry.\n${manual}`;
 
 interface ArchiveUninstallPlan {
   readonly dir: string;
   readonly artifacts: readonly string[];
   readonly consentTemps: readonly string[];
   readonly projects: readonly string[];
-  /** The npm name of the archive, with the selected version when it is valid. */
-  readonly packageSpec: string;
   readonly bundle: string;
   readonly selectedDir: string | undefined;
   readonly consentPath: string;
@@ -2044,7 +2098,6 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
     const bundle = hasConsent ? selected.value.consent.bundle : '';
     const validVersion = runtime.value.isArchiveVersion(bundle);
     return { kind: 'plan', plan: {
-      packageSpec: validVersion ? `${ARCHIVE_PACKAGE}@${bundle}` : ARCHIVE_PACKAGE,
       selectedDir: validVersion ? path.join(dir, bundle) : undefined,
       dir, artifacts, bundle, projects: projects.map(([key]) => key), consentPath: consent.value.consentPath(devflowDir),
       consentTemps: entries.filter(entry => entry.isFile() && CONSENT_TEMP.test(entry.name)).map(entry => path.join(dir, entry.name)),
@@ -2057,32 +2110,46 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
   }
 }
 
-/** The projects whose stores to delete. Ask only when a store exists; the default keeps them. */
-async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): Promise<ReadonlySet<string>> {
+/** Ask only about stores that this uninstall can confirm. The default keeps them. */
+async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): Promise<ReadonlyMap<string, ArchivePurgeTarget>> {
+  const targets = new Map<string, ArchivePurgeTarget>();
   const inspection = await inspectArchiveUninstall(devflowDir);
-  if (inspection.kind !== 'plan') return new Set();
-  const withStores = inspection.plan.projects.filter(key => inspectArchiveProjectPath(key) === 'ready')
-    .map(key => ({ key, stores: retainedArchiveStores({ key, root: path.dirname(key) }) }))
-    .filter(({ stores }) => stores.length > 0);
-  if (withStores.length === 0) return new Set();
-  for (const { stores } of withStores) {
-    stores.forEach((store, index) => p.log.info(`${index === 0 ? 'Store for this purge' : 'Older store that stays'}: ${formatArchiveStore(store)}.`));
+  const setup = loadArchiveSetup();
+  if (inspection.kind !== 'plan' || !setup.ok) return targets;
+  for (const key of inspection.plan.projects) {
+    if (inspectArchiveProjectPath(key) !== 'ready') continue;
+    const project = { key, root: path.dirname(key) };
+    const [first, older] = retainedArchiveStores(project);
+    const target = first === undefined ? undefined : setup.value.archivePurgeTarget(project, first.path);
+    if (first === undefined || target === undefined) continue;
+    targets.set(key, target);
+    p.log.info(`Store for this purge: ${formatArchiveStore(first)}.`);
+    if (older !== undefined) p.log.info(`Older store that stays: ${formatArchiveStore(older)}.`);
   }
+  if (targets.size === 0) return targets;
   p.log.info('All worktrees of each clone share its stores.');
   const answer = await confirm({ message: 'Delete the archive stores and their saved sessions?', initialValue: false });
-  return new Set(answer === true ? withStores.map(({ key }) => key) : []);
+  return answer === true ? targets : new Map();
 }
 
-async function previewArchiveUninstall(plan: ArchiveUninstallPlan): Promise<{ lines: string[]; keepsScripts: boolean }> {
+/** With `asksForStores`, uninstall offers to delete the first store of each project, as in `chooseArchivePurge`. */
+async function previewArchiveUninstall(plan: ArchiveUninstallPlan, asksForStores: boolean): Promise<{ lines: string[]; keepsScripts: boolean }> {
   const lines: string[] = [];
   let keepsScripts = false;
   let storesStay = false;
   let projectGone = false;
+  let manualVersion: string | undefined;
+  const setup = asksForStores ? loadArchiveSetup() : undefined;
   for (const key of plan.projects) {
     const root = path.dirname(key);
     const state = inspectArchiveProjectPath(key);
     if (state === 'gone') {
-      lines.push(archiveProjectGone(plan.packageSpec)(root));
+      if (!projectGone) {
+        const runtime = loadArchiveRuntime();
+        const source = await resolveArchivePackage();
+        if (runtime.ok) manualVersion = manualArchiveVersion(runtime.value, plan.bundle, source.ok ? source.value.version : undefined);
+      }
+      lines.push(archiveProjectGone(root, manualArchiveProjectCleanup(root, plan.consentPath, manualVersion)));
       projectGone = true;
       continue;
     }
@@ -2093,9 +2160,12 @@ async function previewArchiveUninstall(plan: ArchiveUninstallPlan): Promise<{ li
     }
     const code = path.join(key, ARCHIVE_CODE);
     if ((await archiveLstat(code).catch(() => undefined))?.isFile()) lines.push(`${archivePathText(code)} (remove after archive cleanup)`);
-    const stores = retainedArchiveStores({ key, root });
+    const project = { key, root };
+    const stores = retainedArchiveStores(project);
     storesStay ||= stores.length > 0;
-    lines.push(...stores.map(archiveStoreStays));
+    lines.push(...stores.map((store, index) =>
+      index === 0 && setup?.ok && setup.value.archivePurgeTarget(project, store.path) !== undefined
+        ? `${formatArchiveStore(store)} (if confirmed)` : archiveStoreStays(store)));
   }
   const consentStays = plan.keepsConsent || storesStay || projectGone || keepsScripts;
   const removal = keepsScripts ? 'kept: archive cleanup cannot complete' : 'remove after archive cleanup';
@@ -2139,52 +2209,43 @@ async function beginArchiveUninstall(
 }
 
 async function cleanArchiveProjects(
-  { ctx, plan }: ArchiveUninstallReady, scripts: string, purgeProjects: ReadonlySet<string>, stillHeld: () => boolean,
-): Promise<boolean> {
+  archive: ArchiveUninstallReady, scripts: string, purgeProjects: ReadonlyMap<string, ArchivePurgeTarget>, stillHeld: () => boolean,
+): Promise<ArchiveUninstallReady | undefined> {
+  const { ctx, plan } = archive;
   try {
     const lib = path.join(scripts, 'lib');
     const launcherPaths = [ctx.dir, scripts, path.join(scripts, 'archive.mjs'), lib,
       path.join(lib, 'archive-consent.cjs'), path.join(lib, 'archive-runtime.cjs')];
     const linked = plan.projects.length > 0 ? await firstSymbolicLink(launcherPaths) : null;
-    if (!stillHeld()) return false;
+    if (!stillHeld()) return undefined;
     if (linked !== null) {
       p.log.error(`Archive cleanup refused the symbolic link at ${archivePathText(linked)}.`);
-      return false;
+      return undefined;
     }
-    if (!await repairArchiveForUninstall(ctx, plan, stillHeld) || !stillHeld()) return false;
-    if (readInactiveArchiveProjects(ctx, plan) === undefined) return false;
-    return cleanDisabledArchiveProjects(ctx, {
-      purgeProjects, retainedStoreMessage: archiveStoreStays, goneProjectMessage: archiveProjectGone(plan.packageSpec),
-    }) === 0;
+    if (readInactiveArchiveProjects(ctx, plan) === undefined) return undefined;
+    const artifacts = new Set(plan.artifacts);
+    const status = await cleanDisabledArchiveProjects(ctx, {
+      purgeProjects, retainedStoreMessage: archiveStoreStays, goneProjectMessage: archiveProjectGone, stillHeld,
+      repair: source => repairArchiveForUninstall(archive, source, artifacts),
+    });
+    if (status === 0) return { ...archive, plan: { ...plan, artifacts: [...artifacts] } };
+    if (status === 'changed' || !stillHeld() || readInactiveArchiveProjects(ctx, plan) === undefined) return undefined;
+    if (plan.keepsConsent) p.log.warn('If you delete the consent file, recorded refusals are lost. To keep them, first install the selected package version.');
+    p.log.info(`After manual project cleanup, delete ${archivePathText(plan.consentPath)}. Then run devflow uninstall again.`);
+    return undefined;
   } catch {
     p.log.error(`Could not clean up archive projects for ${archivePathText(plan.dir)}.`);
-    return false;
+    return undefined;
   }
 }
 
-async function repairArchiveForUninstall(ctx: ArchiveContext, plan: ArchiveUninstallPlan, stillHeld: () => boolean): Promise<boolean> {
-  const projects = plan.projects.filter(key => inspectArchiveProjectPath(key) === 'ready');
-  if (projects.length === 0) return true;
-  const installed = ctx.runtime.checkInstalledArchive(ctx.dir, plan.bundle);
-  if (installed.ok) return true;
-  if (typeof installed.error === 'object') { p.log.error(formatArchiveError(installed.error)); return false; }
-  let cause: string = installed.error;
-  if (installed.error === 'MISSING_BIN') {
-    const source = await resolveArchivePackage();
-    if (!stillHeld()) return false;
-    if (!source.ok) cause += `; ${formatArchiveError(source.error)}`;
-    else if (source.value.version !== plan.bundle) cause += `; the installed package has version ${source.value.version}`;
-    else {
-      const repaired = installArchiveBundle(ctx.dir, source.value);
-      if (repaired.ok) return true;
-      cause += `; ${formatArchiveError(repaired.error)}`;
-    }
-  }
-  p.log.error(`Could not use the selected archive bundle (${cause}).`);
-  for (const key of projects) p.log.info(manualArchiveProjectCleanup(plan.packageSpec, path.dirname(key)));
-  if (plan.keepsConsent) p.log.warn('If you delete the consent file, recorded refusals are lost. To keep them, first install the selected package version.');
-  p.log.info(`After project cleanup, delete ${archivePathText(plan.consentPath)}. Then run devflow uninstall again.`);
-  return false;
+function repairArchiveForUninstall(
+  { ctx, plan }: ArchiveUninstallReady, source: ArchivePackage, artifacts: Set<string>,
+): ReturnType<typeof installArchiveBundle> {
+  if (readInactiveArchiveProjects(ctx, plan) === undefined) return { ok: false, error: 'ARCHIVE_COPY_FAILED' };
+  const installed = installArchiveBundle(ctx.dir, source);
+  if (installed.ok) artifacts.add(path.join(plan.dir, installed.value));
+  return installed;
 }
 
 async function removeArchiveInstall(archive: ArchiveUninstallReady, stillHeld: () => boolean): Promise<boolean> {
@@ -2425,17 +2486,8 @@ export async function runCleanupPhase(opts: {
   }
 
   // 2. .claudeignore
-  const claudeignorePath = gitRoot
-    ? path.join(gitRoot, '.claudeignore')
-    : path.join(cwd, '.claudeignore');
-
-  let claudeignoreExists = false;
-  try {
-    await fs.access(claudeignorePath);
-    claudeignoreExists = true;
-  } catch { /* doesn't exist */ }
-
-  if (claudeignoreExists) {
+  const claudeignore = await findClaudeignore(gitRoot, cwd);
+  if (claudeignore !== null) {
     if (isTTY) {
       const removeClaudeignore = await confirm({
         message: '.claudeignore found. Remove it? (may contain custom rules)',
@@ -2443,7 +2495,7 @@ export async function runCleanupPhase(opts: {
       });
 
       if (!p.isCancel(removeClaudeignore) && removeClaudeignore) {
-        await fs.rm(claudeignorePath, { force: true });
+        await fs.rm(claudeignore, { force: true });
         p.log.success('.claudeignore removed');
       } else {
         p.log.info('.claudeignore preserved');
@@ -2466,37 +2518,10 @@ export async function runCleanupPhase(opts: {
   if (!scopesToUninstall.includes('user')) return;
 
   // 4. Security deny list
-
-  // Detect what's installed
-  const userSettingsPathForSecurity = path.join(getClaudeDirectory(), 'settings.json');
-  const userSettings = await readRegularFileBytes(userSettingsPathForSecurity, MAX_PREFLIGHT_FILE_BYTES);
-  const userSettingsJsonForSecurity = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
-
-  let managedExistsForSecurity = false;
-  let managedContentForSecurity: string | null = null;
-  try {
-    const managedPath = getManagedSettingsPath();
-    managedContentForSecurity = await fs.readFile(managedPath, 'utf-8');
-    managedExistsForSecurity = true;
-  } catch { /* absent or unsupported platform */ }
-
-  const detectedSecurity = detectDenyState(
-    userSettingsJsonForSecurity,
-    managedExistsForSecurity,
-    managedContentForSecurity,
-  );
-
-  const anySecurityPresent = detectedSecurity.user || detectedSecurity.managed;
-  if (anySecurityPresent) {
-    const bothLocations = detectedSecurity.user && detectedSecurity.managed;
-    const locationLabel = bothLocations ? 'user settings + managed settings'
-      : detectedSecurity.user ? 'user settings' : 'managed settings';
-
-    const securityDecision = resolveSecurityRemovalDecision({
-      anySecurityPresent,
-      keepDocs,
-      isTTY: isTTY,
-    });
+  const denyList = keepDocs ? null : await findDenyList();
+  if (denyList !== null) {
+    const locationLabel = denyList.label;
+    const securityDecision = resolveSecurityRemovalDecision({ anySecurityPresent: true, keepDocs, isTTY });
 
     let shouldRemoveSecurity = false;
 
@@ -2514,23 +2539,20 @@ export async function runCleanupPhase(opts: {
     } else if (securityDecision === 'preserve') {
       p.log.info(`Security deny list preserved (${locationLabel}, non-interactive mode)`);
     }
-    // securityDecision === 'skip' when keepDocs is set — no message, no action
 
     if (shouldRemoveSecurity) {
-      if (detectedSecurity.user && userSettingsJsonForSecurity !== null) {
-        await removeConfirmedUserDenyList(userSettingsPathForSecurity, userSettingsJsonForSecurity);
+      if (denyList.user && denyList.userJson !== null) {
+        await removeConfirmedUserDenyList(denyList.userSettingsPath, denyList.userJson);
       }
       // Strip from managed settings (ENOENT-tolerant via removeManagedSettings)
-      if (managedExistsForSecurity) {
+      if (denyList.managedExists) {
         await removeManagedSettings(getPackageRoot(), verbose);
       }
     }
   }
 
   // 5. Safe-delete shell function
-  const candidates = allProfilePaths();
-  const holdsBlock = await Promise.all(candidates.map(isAlreadyInstalled));
-  const installedPaths = candidates.filter((_, index) => holdsBlock[index]);
+  const installedPaths = await findSafeDeleteProfiles();
   if (installedPaths.length > 0) {
     const files = installedPaths.join(' and ');
     if (isTTY) {

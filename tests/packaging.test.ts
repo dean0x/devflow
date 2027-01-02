@@ -419,7 +419,7 @@ describe('Guard 4 (commands source): every dist/commands/*.md has a known source
  *   - `dist/`         compiled CLI entry point and compiled commands
  *   - `src/assets/`   skills, agents, rules, hook scripts, and the MDS generator
  *                     sources (*.mds under commands/ and agents/)
- *   - `src/targets/claude-code/templates/`  install templates (.claudeignore, settings.json)
+ *   - `src/targets/claude-code/templates/`  Claude Code settings templates
  *
  * It must also ship `templates/lint-pack/`, the project-owned lint-pack template that
  * a project copies and owns. The installer never reads it.
@@ -454,7 +454,7 @@ describe('Guard 5 (files[] coverage): package.json includes required directories
     },
     {
       entry: 'src/targets/claude-code/templates/',
-      reason: 'install templates (.claudeignore, settings.json) used by devflow init',
+      reason: 'Claude Code settings templates used by devflow init',
     },
     {
       entry: 'templates/lint-pack/',
@@ -540,6 +540,19 @@ describe('Guard 6 (tarball contents): npm pack --dry-run output excludes source 
       `Tarball contains source-tree paths that must not be published:\n  ${forbidden.join('\n  ')}\n` +
       `Check the 'files' array in package.json for overly broad globs.`,
     ).toHaveLength(0);
+  });
+
+  it('tarball carries the compiled init runtime modules', () => {
+    expect(getPackFiles()).toEqual(expect.arrayContaining([
+      'dist/cli/commands/archive-copy.js',
+      'dist/cli/commands/init-questions.js',
+    ]));
+  });
+
+  it('tarball carries no Claude ignore file or template', () => {
+    const files = getPackFiles();
+    expect(files).toContain('src/targets/claude-code/templates/settings.json');
+    expect(files.filter(file => /^\.?claudeignore(?:\.|$)/i.test(path.basename(file)))).toEqual([]);
   });
 
   it('tarball contains exactly the manifest\'s dist/commands/*.md set (AC-C3)', () => {

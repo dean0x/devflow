@@ -231,6 +231,23 @@ describe('hud --enable self-healing (WS6b)', () => {
     expect(settings.statusLine?.command).toBe('/usr/local/bin/other-tool.sh');
   });
 
+  it.each([
+    { title: 'is not JSON', bytes: Buffer.from('{ broken') },
+    { title: 'is not UTF-8', bytes: Buffer.from('{"model":"caf\xe9"}', 'latin1') },
+  ])('--enable leaves a settings file that $title unchanged and reports it in one line', async ({ bytes }) => {
+    const settingsPath = path.join(tmpClaudeDir, 'settings.json');
+    await fs.writeFile(settingsPath, bytes);
+    vi.mocked(clack.log.error).mockClear();
+    try {
+      await hudCmd.parseAsync(['--enable'], { from: 'user' });
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = undefined;
+    }
+    expect((await fs.readFile(settingsPath)).equals(bytes)).toBe(true);
+    expect(clack.log.error).toHaveBeenCalledExactlyOnceWith(`Cannot check ${settingsPath}. HUD not enabled.`);
+  });
+
   it('skips when user declines to overwrite existing non-Devflow statusLine', async () => {
     // Set up: settings.json has a non-Devflow statusLine; stdin is interactive.
     // The confirm mock returns false (default) — user declines.

@@ -44,6 +44,10 @@ function saved() {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
+function expectSavedConsentKeys() {
+  expect(Object.keys(saved()).sort()).toEqual(['all', 'bundle', 'projects', 'v']);
+}
+
 function writer(op: 'projectYes' | 'automaticYes', project: string, barrier: string) {
   const fixture = fileURLToPath(new URL('./consent-writer.cjs', import.meta.url));
   const child = spawn(process.execPath, [fixture, modulePath, op, root, project, version, barrier], {
@@ -149,20 +153,76 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
   });
 
   it('rotates off entries after machine yes and retains no entries', () => {
-    consent().machineYes(root, version, deps);
-    consent().automaticYes(root, a, deps);
-    consent().automaticYes(root, b, deps);
-    consent().projectOff(root, b, next);
+    expect(consent().machineYes(root, version, deps)).toMatchObject({ ok: true, value: { changed: true } });
+    expectSavedConsentKeys();
+    expect(consent().automaticYes(root, a, deps)).toMatchObject({ ok: true, value: { changed: true } });
+    expectSavedConsentKeys();
+    expect(consent().automaticYes(root, b, deps)).toMatchObject({ ok: true, value: { changed: true } });
+    expectSavedConsentKeys();
+    expect(consent().projectOff(root, b, next)).toMatchObject({ ok: true, value: { changed: true } });
+    expectSavedConsentKeys();
     consent().projectForbidden(root, c, version, deps);
     consent().projectYes(root, a, version, next);
     expect(saved().projects[a]).toEqual(entry);
     expect(consent().machineOff(root).ok).toBe(true);
     expect(saved().projects[a]).toEqual({ ...entry, state: 'off' });
     expect(consent().machineYes(root, version, next).ok).toBe(true);
+    expectSavedConsentKeys();
     expect(saved().projects).toEqual({
       [a]: { state: 'on', at: next.now().toISOString(), id: next.randomId() },
       [b]: { ...entry, state: 'no' }, [c]: { ...entry, state: 'no' },
     });
+  });
+
+  it('rechecks that consent is missing before a Recommended write', () => {
+    const api = consent();
+    expect(api.machineYes(root, version).ok).toBe(true);
+    expect(api.machineOff(root, true).ok).toBe(true);
+    const before = readFileSync(file, 'utf8');
+    expect(api.recommendedYes(root, version, { kind: 'missing' })).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('accepts Recommended with no file but not with invalid data', () => {
+    const api = consent();
+    put('{}');
+    expect(api.recommendedYes(root, version, { kind: 'missing' })).toEqual({ ok: false, error: 'INVALID_CONSENT' });
+    expect(readFileSync(file, 'utf8')).toBe('{}');
+    expect(api.machineYes(root, version).ok).toBe(true);
+    expect(api.readConsent(root)).toMatchObject({ value: { consent: { all: true } } });
+  });
+
+  it('rejects Recommended over a project entry even when the file is unchanged', () => {
+    const api = consent();
+    expect(api.projectYes(root, a, version, deps).ok).toBe(true);
+    const prior = api.readConsentSnapshot(root);
+    if (!prior.ok) throw new Error('Could not read project consent');
+    expect(api.recommendedYes(root, version, prior.value)).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(api.readConsentSnapshot(root)).toEqual(prior);
+  });
+
+  it('rejects a repeat off after the reset preview even when the consent bytes are the same', () => {
+    const api = consent();
+    expect(api.machineYes(root, version).ok).toBe(true);
+    expect(api.machineOff(root, true).ok).toBe(true);
+    const prior = api.readConsentSnapshot(root);
+    const before = readFileSync(file, 'utf8');
+    if (!prior.ok) throw new Error('Could not read saved consent');
+    expect(api.machineOff(root, true).ok).toBe(true);
+    expect(api.recommendedYes(root, version, prior.value)).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('accepts a missing file or an unchanged reset choice without project entries', () => {
+    const api = consent();
+    expect(api.recommendedYes(root, version, { kind: 'missing' }).ok).toBe(true);
+    expectSavedConsentKeys();
+    expect(api.machineOff(root).ok).toBe(true);
+    const prior = api.readConsentSnapshot(root);
+    if (!prior.ok) throw new Error('Could not read saved consent');
+    expect(api.recommendedYes(root, version, prior.value).ok).toBe(true);
+    expectSavedConsentKeys();
+    expect(api.readConsent(root)).toMatchObject({ value: { consent: { all: true } } });
   });
 
   it.each(['project', 'automatic', 'machine'] as const)('checks the %s grant under the lock before it saves a yes', kind => {
@@ -204,9 +264,73 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
     expect(consent().automaticYes(root, b, deps).ok).toBe(false);
     expect(readFileSync(file, 'utf8')).toBe('{');
     expect(consent().projectYes(root, a, version, deps)).toEqual({ ok: true, value: { changed: true, resetInvalid: true } });
-    expect(consent().setBundleVersion(root, '0.3.0', version).ok).toBe(true);
+    expect(consent().setBundleVersion(root, '0.2.5', version).ok).toBe(true);
     expect(consent().setBundleVersion(root, '0.4.0', version)).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
-    expect(saved()).toEqual({ ...model, all: false, bundle: '0.3.0' });
+    expect(saved()).toEqual({ ...model, all: false, bundle: '0.2.5' });
+  });
+
+  it.each(['0.2.5', '0.3.0'])('refuses a project yes with incompatible terms from %s', candidate => {
+    const before = JSON.stringify({ ...model, bundle: '0.4.0' });
+    put(before);
+    expect(consent().projectYes(root, b, candidate, deps)).toEqual({ ok: false, error: 'TERMS_CHANGED' });
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it.each((['machineYes', 'recommendedYes', 'setBundleVersion'] as const).flatMap(
+    operation => ['0.2.5', '0.3.0'].map(candidate => ({ operation, candidate })),
+  ))('refuses $operation with incompatible terms from $candidate', ({ operation, candidate }) => {
+    const api = consent();
+    const before = JSON.stringify({ ...model, bundle: '0.4.0', projects: {} });
+    put(before);
+    const prior = api.readConsentSnapshot(root);
+    if (!prior.ok) throw new Error('Cannot read the consent fixture');
+    const changes = {
+      machineYes: () => api.machineYes(root, candidate, deps),
+      recommendedYes: () => api.recommendedYes(root, candidate, prior.value),
+      setBundleVersion: () => api.setBundleVersion(root, candidate),
+    };
+    expect(changes[operation]()).toEqual({ ok: false, error: 'TERMS_CHANGED' });
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('keeps the saved bundle and other entries when a project turns off or a project policy refuses', () => {
+    const api = consent();
+    const prior = { ...model, bundle: '0.4.0', projects: { [a]: entry, [b]: entry } };
+    put(JSON.stringify(prior));
+    expect(api.projectOff(root, a, next).ok).toBe(true);
+    expectSavedConsentKeys();
+    expect(api.projectForbidden(root, b, version, next).ok).toBe(true);
+    expect(saved()).toEqual({ ...prior, projects: { [a]: { ...entry, state: 'no' }, [b]: { ...entry, state: 'no' } } });
+  });
+
+  it('leaves invalid bytes after a policy refusal and an automatic yes', () => {
+    put('{');
+    const api = consent();
+    expect(api.projectForbidden(root, a, version, deps)).toEqual({ ok: false, error: 'INVALID_CONSENT' });
+    expect(api.automaticYes(root, b, deps)).toEqual({ ok: false, error: 'INVALID_CONSENT' });
+    expect(readFileSync(file, 'utf8')).toBe('{');
+  });
+
+  it('refuses a pending project yes after another process saves higher terms', { timeout: 60_000 }, async () => {
+    const api = consent();
+    expect(api.machineYes(root, version, deps).ok).toBe(true);
+    const lock = join(dir, 'consent.lock');
+    const barrier = join(root, 'continue');
+    mkdirSync(lock);
+    const pending = writer('projectYes', b, barrier);
+    let exit: number | null;
+    let before: Buffer | undefined;
+    try {
+      expect(await ready(pending.child)).toBe('waiting\n');
+      rmdirSync(lock);
+      expect(api.setBundleVersion(root, '0.4.0').ok).toBe(true);
+      before = readFileSync(file);
+    } finally {
+      writeFileSync(barrier, '');
+      exit = await pending.done;
+    }
+    expect(exit).toBe(1);
+    expect(before !== undefined && readFileSync(file).equals(before)).toBe(true);
   });
 
   it('records a new project refusal and a machine off after the writer refuses another yes', () => {
@@ -225,14 +349,12 @@ describe.skipIf(process.platform === 'win32')('archive consent', () => {
 
   it('uses the reserved space for a bundle version change, not for an explicit yes', () => {
     const api = consent();
-    expect(api.machineYes(root, version).ok).toBe(true);
-    const denied = fillArchiveConsent(api, root, root);
-    const longerVersion = `0.3.0-${'x'.repeat(1024)}`;
-
-    expect(api.projectYes(root, denied, version).ok).toBe(false);
-    expect(api.machineYes(root, longerVersion).ok).toBe(false);
-    expect(api.setBundleVersion(root, longerVersion).ok).toBe(true);
-    expect(saved().bundle).toBe(longerVersion);
+    const project = `/${'x'.repeat(241 * 1024)}/.git`;
+    put(JSON.stringify({ ...model, projects: { [project]: entry } }));
+    expect(api.readConsent(root).ok).toBe(true);
+    expect(api.machineYes(root, '0.2.5')).toEqual({ ok: false, error: 'INVALID_CHANGE' });
+    expect(api.setBundleVersion(root, '0.2.5').ok).toBe(true);
+    expect(saved().bundle).toBe('0.2.5');
   });
 
   it('keeps the prior consent and releases the lock after a full disk error', () => {

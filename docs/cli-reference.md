@@ -6,11 +6,9 @@
 npx devflow-kit init
 ```
 
-The interactive wizard offers two modes:
-- **Recommended** (default) — Sensible defaults, quick setup
-- **Advanced** — Full interactive flow with all options, including one attribution question (Recommended never asks); the non-interactive path is `devflow flags --enable/--disable suppress-attribution` — there is no `--attribution` init flag
+On a first install in a terminal, init asks for commands, languages, and whether to use the recommended settings. Yes skips the individual settings. No opens each applicable setting. On a later run, init asks only about new settings.
 
-For a setup with no questions, use `--recommended`. You can add explicit feature flags. `--advanced` needs an interactive terminal. Re-init starts from the saved settings. For factory defaults, use `--reset`.
+Use `--recommended` for a setup with no questions. Without a terminal, init also asks nothing. Use `--customize` in a terminal to answer all applicable settings questions. A repeat install starts from the saved choices. Use `--reset` for factory defaults. See [Devflow Init](reference/init.md).
 
 ### Init Options
 
@@ -20,22 +18,22 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | `--ambient` / `--no-ambient` | Turn ambient mode on or off (default for new installs: off). With it on, init installs the ambient plugin and registers its hooks. |
 | `--memory` / `--no-memory` | Turn working memory on or off (default for new installs: off) |
 | `--curation` / `--no-curation` | Turn curation on or off (default for new installs: off). With it off, init installs the curation-off prompts and omits Curate and `devflow:apply-decisions`. |
-| `--archive` | Turn on the [session archive](#session-archive) for this computer without a prompt. Set up the current project if it permits the archive. |
-| `--no-archive` | Turn off the session archive without a prompt. Keep the stores. |
-| `--knowledge` / `--no-knowledge` | Enable/disable feature knowledge (default: on) |
+| `--archive` | Turn on [Unified long-term memory](#unified-long-term-memory) for this computer without a prompt. Set up the current project if its settings permit it. |
+| `--no-archive` | Turn off Unified long-term memory without a prompt. Keep the stores. |
+| `--knowledge` / `--no-knowledge` | Turn feature knowledge on or off. On a new install, it starts off. Recommended turns it on where available. |
 | `--rules` / `--no-rules` | Enable/disable rules (default: on) |
 | `--hud` / `--no-hud` | Enable/disable HUD status line (default: on) |
-| `--proxy` / `--no-proxy` | Turn external model routing on or off. The feature is off by default. Only the Advanced wizard offers it. See [provider setup](reference/proxy.md#provider-setup). |
-| `--behavior` / `--no-behavior` | Enable/disable the opt-in behavior rule — agents reply in ASD-STE100 Simplified Technical English (default: off; asked in the Advanced wizard only; a re-init keeps the recorded value) |
-| `--compliance <list>` / `--no-compliance` | Enable compliance with comma-separated framework IDs (e.g., `gdpr,hipaa`) and install the steps that post evidence and summaries to GitHub or a tracker / disable it, removing the rule and every posting step and reference and preserving frameworks (default: off; bypasses the wizard entirely when passed) |
-| `--tracker <id>` | The machine's default issue tracker provider: `github`, `jira`, or `linear` (default: `github`); a repository's `.devflow/project.json` can select its own. Suppresses the tracker wizard question on both init paths. There is no `--no-tracker` — `--tracker github` is the default |
-| `--gate-level <full\|standard\|lean>` | The machine's default gate level: `full`, `standard`, or `lean` (default: `standard`); a personal `gateLevel` in `.devflow/config.json` still wins in its repository. Suppresses the gate level wizard question on both init paths. An invalid value, or no value, exits 1 before anything is written and the error names the valid levels; it cannot be combined with `--hud-only` |
+| `--proxy` / `--no-proxy` | Turn external model routing on or off. It is off by default. See [provider setup](reference/proxy.md#provider-setup). |
+| `--behavior` / `--no-behavior` | Turn the behavior rule on or off. It is off by default. With it on, agents reply in ASD-STE100 Simplified Technical English. Init keeps the saved choice and does not ask. |
+| `--compliance <list>` / `--no-compliance` | Enable compliance with framework IDs such as `gdpr,hipaa`, or turn it off and keep the saved frameworks. It is off by default. These flags skip the compliance questions. |
+| `--tracker <id>` | Set the default issue tracker to `github`, `jira` or `linear` without a question. It starts on `github`. A repository can choose its own tracker in `.devflow/project.json`. |
+| `--gate-level <full\|standard\|lean>` | Set the machine gate level without a question. Recommended sets `lean` on a new install. In other runs, `standard` applies if there is no saved choice. A personal `gateLevel` in `.devflow/config.json` still takes priority in its repository. Init refuses a missing or invalid level and the use of this flag with `--hud-only`. |
 | `--hud-only` | Install only the HUD (no plugins, hooks, or extras). With `--reset` or `--gate-level`, init exits 1 before anything is written |
-| `--recommended` | Ask no question. Keep the saved settings and plugins. On a new install, use the defaults and the language plugins that fit the files of the project. The last lines say which plugins are installed and how to change them. |
-| `--advanced` | Show all configuration prompts. Needs an interactive terminal. |
-| `--reset` | Restore factory defaults: ambient mode, curation, and working memory off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin` or `--hud-only`: init exits 1 before anything is written. |
-| `--security <user\|managed\|none>` | Security deny list location (default: user) |
-| `--verbose` | Show detailed output |
+| `--recommended` | Ask no questions. Keep saved settings and plugins. On a new install, select Plan, Implement, Code Review, Resolve and the language plugins that fit the project. Use the [Recommended values](reference/init.md#defaults-for-a-new-install). |
+| `--customize` | Ask about commands, languages and all applicable settings. Needs an interactive terminal. |
+| `--reset` | Start from new install choices. Pass a feature flag to set a different value. Init refuses `--reset` with `--plugin` or `--hud-only`. |
+| `--security <user\|managed\|none>` | Set the deny list location. The start choice is `user`. Recommended leaves the deny list off on a new install unless a list is already present. An existing list stays in place unless you choose a change. |
+| `--verbose` | Show the details of a repeat install. Warnings and next steps appear without this flag. |
 
 ### Install location
 
@@ -106,7 +104,7 @@ These parts do not work on Windows, or only in part. `init` does not offer them 
 | Part | On Windows |
 |---|---|
 | [External model routing](#external-model-routing-devflow-proxy) | Not available. `devflow proxy --enable` prints this limit and changes nothing. |
-| [Session archive](#session-archive) | Not available. `devflow archive --enable` prints this limit and changes nothing. |
+| [Unified long-term memory](#unified-long-term-memory) | Not available. `devflow archive --enable` prints this limit and changes nothing. |
 | [Safe-delete](#safe-delete) | Only in your own PowerShell 7 terminal, not in Windows PowerShell 5.1 and not in Claude Code sessions. `init` does not offer it. To turn it on for your terminal, run `devflow safe-delete --enable`. |
 | [Working memory](#working-memory) | Not available. `devflow memory --enable` prints this limit and changes nothing. |
 | [Feature knowledge](#feature-knowledge) | Devflow does not write or update knowledge bases. Agents can read the bases that your team commits. |
@@ -152,7 +150,7 @@ In 3.39.1 and some earlier versions, `init` stopped on Windows with an `ENOENT` 
 
 ## Ambient Mode
 
-Version 4.0.0 removes this feature. See [Session Archive](#session-archive).
+Version 4.0.0 removes this feature. See [Unified long-term memory](#unified-long-term-memory).
 
 Ambient mode is off on new installs. Run `devflow init --ambient` to install the ambient plugin and turn the mode on.
 
@@ -167,7 +165,7 @@ Ambient mode is off on new installs. Run `devflow init --ambient` to install the
 
 ## Curation
 
-Version 4.0.0 removes this feature. See [Session Archive](#session-archive).
+Version 4.0.0 removes this feature. See [Unified long-term memory](#unified-long-term-memory).
 
 Curation is off on new installs. `devflow curation --enable` or `devflow init --curation` installs the Curate agent for the selected plugins that use it. Devflow then applies any saved Curate model choice again. `devflow curation --disable` removes Devflow's Curate agent but keeps any Curate agent you own elsewhere.
 
@@ -197,18 +195,18 @@ The move skips a project, and changes nothing in it, when git tracks any entry u
 
 When git tracks a file in a curation data folder at the ledger root (the curation folder, the old ledger folder or a backup folder), or a `.git` entry stands and git does not answer, curation is paused for the project, and these commands read and write nothing there. `--status` prints the machine state line, then the fixed pause notice, and exits 0. `--list`, `--show`, `--restore`, `--reset`, `--clear` and `--configure` (project scope) print the notice as an error, change nothing and exit 1. They ask before they read a ledger file, take a lock or ask you to confirm. `--enable` and `--disable` are not refused: `--disable` records the switch and deletes no queue file. The notice holds nothing from the repository. When git tracks files, it says to run `git ls-files .devflow`, then `git rm --cached <file>` for the files that git lists, in the main checkout, and to delete them if you did not make them. When git did not answer, it says that the check runs again at the next session start, and that you should check that git runs in the project if the notice stays. The pause ends when the files are untracked: the next command or session start asks git again.
 
-## Session Archive
+## Unified long-term memory
 
-The session archive keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. Say Yes in `devflow init` or run `devflow archive --enable` to turn it on. Devflow sets up the current project if it permits the archive. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
+Unified long-term memory keeps a private copy of your Claude Code sessions on this computer and learns from it. It is off by default. Choose each setting in `npx devflow-kit init` and say Yes, or run `npx devflow-kit archive --enable`. Devflow sets up the current project if its settings permit it. Other Git projects set themselves up at their next session start. Later sessions start with the lessons, and [ten commands search them](commands.md#notes-from-past-sessions).
 
 | Command | Result |
 |---|---|
-| `npx devflow-kit archive --enable` | Turn on the archive for each Git project that you open |
-| `npx devflow-kit archive --enable --project` | Turn on the archive for the current project only |
-| `npx devflow-kit archive --disable` | Turn off the archive in every project and keep the stores |
-| `npx devflow-kit archive --disable --project` | Turn off the archive for the current project and keep its store |
-| `npx devflow-kit archive --status` | Show each project, and the health of the current one |
-| `npx devflow-kit archive --purge --project` | Turn off the current project and delete its store, after a typed yes |
+| `npx devflow-kit archive --enable` | Turn it on for each Git project that you open |
+| `npx devflow-kit archive --enable --project` | Turn it on for the current project only |
+| `npx devflow-kit archive --disable` | Turn it off in every project and keep the stores |
+| `npx devflow-kit archive --disable --project` | Turn it off for the current project and keep its store |
+| `npx devflow-kit archive --status` | Show the saved and packaged Archive versions, each project state, and the health of the current project |
+| `npx devflow-kit archive --purge --project` | After a typed yes, turn off the current project and delete its Devflow archive store |
 | `npx devflow-kit archive notes <words>` | Search the lessons and the old decisions and pitfalls |
 
 Devflow passes each other command to the archive, for example `devflow archive recall search <word>` or `devflow archive forget <session id>`. Run `devflow archive curation status` to see the state of the lessons.
@@ -217,19 +215,29 @@ Devflow passes each other command to the archive, for example `devflow archive r
 
 **Consent.** The file `~/.devflow/archive/consent.json` holds your choice for the machine and for each project. If the consent file exists, `--disable --project` sets a project to `no`. A later `--enable` for the machine does not change that. To turn the project on again, run `--enable --project`. If there is no consent file, `--disable --project` saves no choice. If you turn the archive on later, run `--disable --project` again to keep this project off. A repository can keep the archive off with `"curation": false` under `features` in its committed `.devflow/project.json`. No repository file can turn the archive on.
 
-**What it stores.** The store is `.git/archive-store/` in the main checkout, and all linked worktrees share it. Git does not add or share it. The archive removes known secrets before it writes a file. Redaction cannot find each secret. Parts of the copies go to Claude to write the lessons. The copies stay with no time limit until you delete them. Deletion of a clone deletes its store. A second clone is a new project with its own store. Claude Code's own memory stays as you set it, so a session can load notes from both.
+**Archive versions.** This Devflow release does not replace a newer saved Archive version with an older one. If a newer Devflow saved a newer Archive, `npx devflow-kit archive --enable` exits 1. This also applies with `--project`. If Archive is on, init with a newer Devflow selects its packaged version when that version fits your saved consent. An off choice or a project refusal does not by itself change the saved version.
+
+**What it stores.** The store is `.git/archive-store/` in the main checkout, and all linked worktrees share it. Git does not add or share it. The archive removes known secrets before it writes a file. Redaction cannot find each secret. Parts of the copies go to Claude to write the lessons. The copies stay with no time limit until you delete them. If you turn it back on, it can learn from the saved copies. Deletion of a clone deletes its store. A second clone is a new project with its own store. Claude Code's own memory stays as you set it, so a session can load notes from both.
+
+**Session cost.** One MCP server process starts per session. Archive hooks add time when they run. At session start, the archive can load up to 4,400 characters of lesson context and a short recall guide.
 
 **Limits.** The calls that write the lessons use your Claude Code account. For each project, the archive makes at most one call in 30 minutes and ten calls in 24 hours. The daily limit is 150,000 input and output tokens for each project and UTC day. Before a call, the archive adds an estimate of that call to the tokens of the day. If the sum is more than the limit, the call waits for the next UTC day. The archive loses no session text. The check uses an estimate, so a larger call can go over the limit. Run `devflow archive --status` to see the calls, the tokens and any wait for a daily limit.
 
 **Old decisions and pitfalls.** The archive never deletes the old decisions and pitfalls in `.devflow/curation/` or `.devflow/learning/`. With the archive on, `notes` finds the entries in force, with their old numbers. Setup turns off [curation](#curation) if the project has a `.devflow` folder. If the folder does not exist, `devflow archive --enable` leaves curation on. After Devflow creates the folder, run `devflow archive --enable` again. If the personal config sets curation to `true`, both run. If you delete the old folder, its entries are gone.
 
-**Version 4.0.0.** Version 4.0.0 removes working memory, curation and ambient mode. To keep the lessons, run `devflow archive --enable` and keep the old folder.
+**Version 4.0.0.** Version 4.0.0 removes working memory, curation and ambient mode. The old working memory command is `devflow memory`. For Unified long-term memory, run `devflow archive --enable`. Keep the old folder to keep its entries.
 
-**Way back.** `devflow archive --disable` stops storage and removes the project hooks. It keeps each store and prints its path and size. If the optional package is unavailable, `devflow init --reset` in a terminal turns the archive off unless you pass an archive flag. Devflow lists an older `.archive/` store only if it has an archive project record. The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
+**Way back.** `npx devflow-kit archive --disable` saves the off choice before it removes Devflow's project hooks. It keeps each store and prints its path and size. If the project uses only a stand-alone Archive, its hooks and store stay. If a managed Git store and an older stand-alone store both exist, Devflow removes its own hooks and keeps both stores. Devflow lists an older `.archive/` store only if it has an archive project record.
 
-Before `--purge --project` asks for a typed yes, it shows the path and size of the shared store. If an active store and an older `.archive/` store both exist, the purge keeps the older store.
+If the saved copy is damaged or cannot read the store format, Devflow uses the packaged copy if it fits. It does not change the saved version. Cleanup can change a store from format 1 to format 2. Devflow tells you before it calls Archive.
 
-To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops all archive work.
+If neither copy fits, the off choice stays saved. Devflow prints manual steps and exits 1. If Devflow cannot name a compatible version, the manual command uses the latest release. Devflow also gives the format notice before manual steps that use a version which changes the format. The steps warn against `archive init --stand-alone` because it stores earlier sessions as well. If Devflow detects a change during cleanup, it tells you to run the command again instead.
+
+The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
+
+Before `--purge --project` asks for a typed yes, it shows the path and size of the Devflow store. If an active store and an older `.archive/` store both exist, purge keeps the older store. If the confirmed store changes before purge, Devflow leaves it in place. This rule also applies to full uninstall. If you must delete a store by hand, delete only the Devflow store that you confirmed. Leave all stand-alone stores in place.
+
+To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops Devflow archive work. It does not stop a stand-alone Archive.
 
 **Limits.**
 
@@ -237,17 +245,17 @@ To go back to an older version, first run `devflow archive --disable`. Then inst
 - After a team commits `"curation": false`, an open session goes on until the next session start.
 - A symbolic link at `~/.devflow` or in the archive folder keeps the archive off. The command names the link.
 - Devflow sets up the archive in a linked worktree only if its project lists it. If you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
-- If setup fails and no notice exists, the next session start can record a code but shows no archive notice. While the code stays, later starts show one line with the code. Run `devflow archive --status` to see the cause and the next step.
-- `ARCHIVE_NEEDS_UPDATE`: Devflow leaves a stand-alone archive as it is. If Devflow cannot check the store, it also leaves the store as it is. Devflow checks the records of both stores. It checks up to 100,000 entries in the session folders of the active store.
-- `ARCHIVE_OTHER_SESSIONS`: The store holds sessions of other agents. Devflow keeps the store and leaves the archive off for this project. If the selected bundle can use the store and its session IDs, Devflow shows a `forget` command. To turn the archive on here, use `forget` for each of those sessions. Then run `npx devflow-kit archive --enable --project`.
+- If setup fails and no notice exists, the next session start can record a code but shows no archive notice. While the code stays, later starts show one line with the code. Run `npx devflow-kit archive --status` to see what to do next.
+- `ARCHIVE_NEEDS_UPDATE`: The project uses a stand-alone Archive, or Devflow cannot check the store or read its format. Devflow leaves the store as it is. For a stand-alone Archive, use its existing setup. Otherwise, check the store. If Devflow cannot read its format, update Devflow with `npx devflow-kit@latest init`. Then run `npx devflow-kit archive --status` again.
+- `ARCHIVE_OTHER_SESSIONS`: The store holds sessions of other agents that this Archive version does not support. Devflow keeps the store and leaves the archive off for this project. If Devflow shows a `forget` command, use it to remove each of those sessions before you enable Archive. Then run `npx devflow-kit archive --enable --project`. If Devflow shows no `forget` command, leave the archive off for this project.
 - `ARCHIVE_CLEANUP_PENDING`: The archive is off for this project. Devflow could not remove its hooks. At the next session start, Devflow tries again if the same Devflow store is available.
 - To repair damaged archive files, see [Installation Paths](reference/file-organization.md#installation-paths).
 
-A full uninstall turns the archive off and keeps each store. See [Uninstall](#uninstall).
+A full uninstall turns it off and keeps each store by default. See [Uninstall](#uninstall).
 
 ## Working Memory
 
-Version 4.0.0 removes this feature. See [Session Archive](#session-archive).
+Version 4.0.0 removes working memory (`devflow memory`). Use `devflow archive --enable` for [Unified long-term memory](#unified-long-term-memory).
 
 Working memory is off by default on new installs. A standard re-init keeps your choice.
 `devflow init --reset` restores the off default.
@@ -342,7 +350,7 @@ The compliance skill and compliance rule are feature-owned (not plugin-scoped); 
 
 **Posting steps.** With compliance off, the default, `devflow init` installs the compliance-off build of the `/devflow:implement`, `/devflow:resolve`, `/devflow:code-review`, `/devflow:bug-analysis`, `/devflow:plan` and `/devflow:release` commands and of the Git, Track and Triage agents. That build has no step that posts test-plan evidence, review or resolution summaries, backlog entries, review-thread replies, plan artifacts or release back-links to GitHub or a tracker. Results stay in local files under `.devflow/docs/`, and each command names the path and marks it `(local; not posted)`. Where the repository requires evidence, each command also prints `TRACEABILITY: DEGRADED (compliance off on this machine; the repository requires evidence)` once, because it posts nothing. The install also leaves out the references that hold a posting step: the files of the posting operations in the `devflow:git` skill, the publication-gate document, the GitHub posting recipes (`github-posting.md`) and the `/devflow:implement` reference for the evidence questions. The evidence publish script, `verify-evidence.cjs publish`, refuses to post with compliance off. It reads only `~/.devflow/manifest.json`, prints `TRACEABILITY: DEGRADED (compliance off)` (or `TRACEABILITY: DEGRADED (compliance state unreadable)` when it cannot read that file) and exits 2 with no gh call. Only the machine switch picks this build: a repository `compliance` key keeps the review lens on, locally, and never restores a posting step.
 
-- **Init.** When init installs the compliance-off build and the install record is absent or says compliance on (a fresh install, an install from before the record existed, or a machine that had compliance on), it prints a one-time notice. The record then says compliance off, so later runs print nothing, and nothing prints while compliance is on.
+- **Init.** On a machine with an earlier install, init prints one notice when it changes to the compliance-off build. It also does this if the earlier install has no record of its build. On a first install, the notice needs `--verbose`. It prints no notice if the record already shows compliance off.
 - **Changing the switch.** `--enable`, `--disable`, `--set` (a frameworks-only `--set` too) and the interactive enable each converge the installed commands, agents and `devflow:git` references at once, so the result equals a fresh install with the same switches, apart from stamps. With compliance off, `--disable` removes the omitted references. With compliance on, `--enable` puts each one back with the same bytes. The summary line counts the references it wrote (`N reference file(s) written`) and removed (`N reference file(s) removed`). `devflow curation` and `devflow init` use the same converge. If `--disable` cannot show that no installed file still posts, it records the switch as off, lists the files that still post (a command, an agent or a reference), and exits 1. The hint then says to run `devflow init`, and to delete by hand a file that init cannot remove. If `--disable` cannot remove the compliance rule, it names the rule file, prints no success line and exits 1. The command writes the switch under the install manifest lock, so a change that another devflow run wrote in between stays. If it cannot take the lock, it writes nothing and exits 1. On a version skew or with no manifest, it exits 1 and says that posting steps remain installed until `devflow init`. An enable whose converge is skipped warns and exits 0, and the installed commands stay as they were until `devflow init`.
 - **`--status`.** It adds the line `Posting: installed | not installed | mismatch (run devflow init) | unknown (run devflow init)`. The line reads the install record that init and the converge write after a clean converge. A record that is absent or unreadable shows `unknown`, and only a clean converge writes it again.
 
@@ -381,14 +389,14 @@ The machine default is stored in `~/.devflow/manifest.json` under `features.trac
 
 | Invocation | Asks? |
 |---|---|
-| `--advanced`, or a re-init with no mode flag (TTY) | Yes |
-| Interactive run where you chose Recommended at the Setup-mode prompt | Yes |
-| Interactive run where you chose Advanced at the Setup-mode prompt | Yes |
-| `--recommended` flag | No — applies the seeded value silently |
-| Non-TTY / piped | No |
-| Any run passing `--tracker <id>` | No — the flag is honoured on both paths |
+| `--customize` in a terminal | Yes |
+| First install in a terminal, with No to the recommended settings | Yes |
+| First install in a terminal, with Yes to the recommended settings | No. The provider starts on `github`. |
+| Plain repeat install in a terminal | Only if the setting is new |
+| `--plugin`, `--recommended`, or no terminal | No |
+| Any run with `--tracker <id>` | No. The flag sets the provider. |
 
-`--reset` collapses the provider back to `github`.
+`--reset` starts the provider on `github`.
 
 ### Learned conventions
 
@@ -447,6 +455,27 @@ What each command does at each level:
 | `/devflow:implement` | Polish, Harden, and up to two Fix rounds after Evaluate | No Polish. One Evaluate pass and at most one Fix round | Same as `standard`, plus the lint pack. No Harden on a docs-only diff |
 | `/devflow:resolve` | Polish. Fixes each real fault and drops what is no real fault | No Polish. Fixes the more severe findings. Defers or drops the lower ones | Same as `standard` |
 
+The quality gate level box summarizes these checks:
+
+| Check | `full` | `standard` | `lean` |
+|---|---|---|---|
+| Review agents for code changes | 8 to 19 | 8 to 18 | 3 |
+| Review agents for docs only | 3 | 3 | 3 |
+| Polish (cleans up the code) | yes | no | no |
+| Tests and lint | yes | yes | yes (1) |
+| security | yes (2) | yes (2) | yes (2) |
+| critical and high | yes | yes | yes |
+| medium | yes | some (3) | some (3) |
+| low | yes | no | no |
+| older than your change (4) | yes | no | no |
+
+With compliance on: one more review agent at each level. The last five rows describe which real findings get a fix.
+
+1. `lean`: `/devflow:implement` also runs the project `lint-pack` script, if any.
+2. If the command does not fix a security finding, it asks you to decide.
+3. Fix cases include wrong results, hidden errors, useless tests and text. The report lists deferred findings.
+4. Security findings always count, including those older than the change.
+
 The other commands ignore the level. At depth `small`, `/devflow:plan` does the same at every level. Harden grades neither naming nor consistency. `/devflow:code-review` has a Consistency focus at `full` and `standard`, and at `lean` only when docs changed and no code did. Polish also improves both: in `/devflow:implement` and `/devflow:resolve` at `full`, and in `/devflow:self-review` at every level.
 
 **What reads it.** `/devflow:code-review` picks its focuses by level. `full` runs every focus. `standard` drops TypeScript, and drops Dependencies on a code diff that changes no dependency manifest (a lockfile alone does not count). `lean` runs Security, Testing and Reliability on a code diff. While the compliance lens is on, every level and every diff also runs Compliance. A docs-only, tests-only or lockfile-only diff runs a smaller set of its own, and Security runs at every level. At depth `normal`, `/devflow:plan` runs its full shape at `full`, and at `standard` and `lean` it runs one Explore round, two gap-analysis agents (security on its own), one Plan agent and the design review, with no Synthesize step. At depth `small`, `/devflow:plan` runs at every level no Explore agent, the security gap agent alone, one Plan agent and the design review. Gate 0 proposes the depth for each run, and you confirm it. A raise signal never gets `small`. Security, the design review and Gates 0, 1 and 2 run at every level and depth, and the Compliance agent runs on its own trigger. `/devflow:implement` runs the lint pack at `lean`: its Phase 6 Validate runs the project's `lint-pack` script, if it has one. `/devflow:implement` and `/devflow:resolve` also read a level reference at `standard` and `lean`, and name the level in their report. `/devflow:resolve` names it in `resolution-summary.md` too. At `standard` and `lean`, both skip Polish: `/devflow:implement` in Phase 3 and `/devflow:resolve` in Phase 6. `/devflow:resolve` applies this in each worktree that is at that level. At `full`, `/devflow:resolve` fixes each real fault in a touched file, at each severity and age, and lists a finding that is no real fault under `No Effect`. A critical or high finding, and a medium text or style finding, is never dropped as no real fault. `/devflow:resolve` applies severity tiers at `standard` and `lean`: it fixes CRITICAL, HIGH and severe MEDIUM findings, fixes a prose-only MEDIUM finding with text edits alone, and defers lower findings. The effect check can send a deferred MEDIUM finding to Code instead, never a LOW or pre-existing one, and reports findings with no real effect under `No Effect`, with no fix or ticket. With compliance on, deferred findings go to one backlog issue through manage-debt. With compliance off, the default, they go to no issue: the final report lists them, and `resolution-summary.md` keeps them on this machine. A security finding is fixed or escalated at every level. At `lean`, `/devflow:implement` skips Harden on a docs-only diff in Phase 4. This docs-only list is narrower than the `/devflow:code-review` docs-only class. The decision reads path names only. Harden is skipped only when all of these hold. The compliance lens is exactly `off`. The branch diff list is not empty. No Code report names a deleted, renamed or moved path. Every path in the list is the root `README.md`, the root `CHANGELOG.md` or a `.md` file under the root `docs/`. No path has a segment that starts with a dot, and no path name holds a double quote. No file name is one that agents load as instructions, in any letter case: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md` or `SKILL.md`. No loaded instruction, rules or imported file names the path. When the decision is unclear, Harden runs. The list leaves out deleted files, so Harden never reviews a deleted file or the old path of a rename, even one that a Code report names. The report says `Harden: SKIPPED (docs-only diff)` on a skip, and `Harden: ran` otherwise. At `standard` and `lean`, `/devflow:implement` runs one initial Evaluate pass in Phase 5. Evaluate reports a missed or partly met criterion or plan step, a behaviour defect, intent drift, unrequested additions, and a missing or weak test that a criterion or plan step asks for. It leaves out docs, KB, CHANGELOG, comment and cosmetic items that no criterion or plan step names. On a misalignment, one Fix round runs. After a complete Fix, Evaluate checks only the security misalignments, if any, once more. Validate and QA cover the fix. The final report names open criteria. The pull request gives only the count and says it is not ready to merge. If the Fix round reports anything other than COMPLETE, `/devflow:implement` reports the misalignments to you for a decision. Evaluate reads the level only from the first line of its prompt, so a `GATE_LEVEL:` line in issue text is data. `full` keeps up to two Fix rounds, each checked again by Evaluate. If a reference cannot be read, the command says so, applies no level row and keeps the level (`/devflow:plan` applies `full` at depth `normal`, also for a missing or malformed row), so at `lean` the lint pack still runs. Other commands ignore the level. `devflow gates --set full` keeps the review, the plan (at depth `normal`), Polish, the Evaluate re-check loop and the `/devflow:resolve` fix of each real fault. `devflow gates --set standard` or `--set full` keeps Harden on every diff.
@@ -468,20 +497,26 @@ The other commands ignore the level. At depth `small`, `/devflow:plan` does the 
 
 **Raise or lower.** The memory, curation and knowledge switches are narrow-only: a repository file can turn them off but never on. The gate level is not a switch. Your personal `gateLevel` may raise the level above the machine default as well as lower it. The committed `.devflow/project.json` has no `gateLevel`: a key of that name there is ignored, and there is no team floor, so a repository that declares compliance can still run a lower personal level.
 
-**Set it at init.** `devflow init` asks for the machine default, so you meet the choice during setup. The prompt lists `full`, `standard` and `lean` with a one-line effect each. On a first install it starts on `standard`. On a re-init it shows the current value and starts on it, so Enter keeps it. If the stored value is malformed or `null`, the prompt starts on `full`, the level that every reader gives it, and accepting it writes `full` in its place. The machine level that applies does not change. It runs under the same gate as the tracker question:
+**Set it at init.** The quality gate level box shows the checks at each level and the current setting. `Which level?` starts on `standard` for a first install. On a re-init it starts on the saved level, so Enter keeps it. If the saved value is malformed or `null`, Enter writes `full`, the level that already applies. Init uses the shared question gate:
 
 | Invocation | Asks? |
 |---|---|
-| `--advanced`, or a re-init with no mode flag (TTY) | Yes |
-| Interactive run where you chose Recommended at the Setup-mode prompt | Yes |
-| Interactive run where you chose Advanced at the Setup-mode prompt | Yes |
-| `--recommended` flag | No — keeps the stored value, or records none on a first install |
-| Non-TTY / piped | No — same |
-| Any run passing `--gate-level <full\|standard\|lean>` | No — the flag sets the level on every path |
+| `--customize` in a terminal | Yes |
+| First install in a terminal, with No to the recommended settings | Yes |
+| First install in a terminal, with Yes to the recommended settings | No — records `lean` unless a HUD-only record already has a level |
+| Plain re-init in a terminal | Only if the setting is new |
+| `--plugin` | No |
+| `--recommended` flag | No — records `lean` on a new install; keeps any saved choice |
+| No terminal and no mode flag | No — keeps the saved level; records none if no level was set |
+| `--gate-level <full\|standard\|lean>` | No — the flag sets the level; init refuses this flag with `--hud-only` |
 
-Init writes the same field as `gates --set`, `features.gateLevel`, and the summary at the end of init shows the level that is now set. When the run changes the machine level that applies, the summary adds the level that applied before, as in `Gate level: lean (was standard)`. It adds no note when init keeps the level, writes a malformed value back as it was, or cannot read the old level. If init cannot save the manifest, the summary warns that the gate level did not change. A malformed stored value shows as `invalid (manifest.json; reads as full)`, as in `devflow gates`. The Recommended settings note, which init prints before the install, has a `Gate level:` row. Init never writes the personal key in `config.json`, so a personal level still wins in its repository. `--gate-level` is matched exactly, like `--set`: `Lean` or an empty value exits 1 before init writes anything, and the error names the valid levels. `--gate-level` with no value also exits 1, with an `argument missing` error that names the levels, and writes nothing.
+The box above “Use the recommended settings?” names the gate level before you answer. A `--gate-level` flag takes priority over a level from a HUD-only record or the recommended level. If init keeps an invalid value from a HUD-only record, the box omits the level.
 
-**A manifest that devflow rejects or cannot read.** A manifest is rejected when it is valid JSON with a `features` object that devflow rejects: a required field is missing or mistyped, or the file starts with a byte-order mark. If a rejected manifest holds a gate level, a promptless init (`--recommended`, or a run with no TTY) and `--hud-only` keep that value as it is stored, a malformed value or `null` included. The summary then warns that init kept the level while it replaced the manifest. When the prompt runs, your answer is the level. The prompt starts on the stored level and says where it comes from, and accepting a malformed or `null` value writes `full`, as for any manifest. A level that you set with `--gate-level` or at the prompt is a choice, even when it equals the stored one, so the warning does not print. A manifest is unreadable to init when init can find no level to keep in it. It is corrupt or not JSON, it is not a JSON object with a `features` object, it is not a regular file, it stores a level that nests too deep to write back as JSON, or it is over 1 MiB and also one that devflow rejects. Init cannot know the level in it. The prompt shows `Current setting: unknown` and starts on `standard`. A promptless run writes no level, and the summary warns that the stored level could not be read, that `standard` (the machine default) applies, and that `devflow gates --set <level>` sets it again. `devflow init --reset` removes the stored level in both cases. Over a rejected manifest, `--reset` still names the level it removed: a manifest that stored `full` gives `Gate level: standard (default) (was full)` and no kept-level warning. Over an unreadable manifest, the summary has no level to name and no warning.
+Init writes the same field as `gates --set`: `features.gateLevel`. The first full install shows the level in its result. Over saved settings, the gate level line appears only if the recorded value changes, the stored value is invalid, or you use `--verbose`. Warnings still appear without `--verbose`. When the level that applies changes, init adds the prior level, as in `Gate level: lean (was standard)`. It does not add a prior level if that level stays the same or init cannot read it. If init cannot save the manifest, it warns that the gate level did not change. An invalid stored value shows as `invalid (manifest.json; reads as full)`, as in `devflow gates`.
+
+Init never writes the personal key in `config.json`, so a personal level still wins in its repository. `--gate-level` matches the exact value, like `--set`. `Lean` and an empty value exit with code 1 before init writes anything. The error names the valid levels. A missing value also exits with code 1 and gives an `argument missing` error that names the valid levels.
+
+**A manifest that devflow rejects or cannot read.** A manifest is rejected when it is valid JSON with a `features` object that devflow rejects: a required field is missing or mistyped, or the file starts with a byte-order mark. If a rejected manifest holds a gate level, a promptless init (`--recommended`, or a run with no TTY) and `--hud-only` keep that value as it is stored, a malformed value or `null` included. The summary then warns that init kept the level while it replaced the manifest. When the prompt runs, your answer is the level. The prompt starts on the stored level and says where it comes from, and accepting a malformed or `null` value writes `full`, as for any manifest. A level that you set with `--gate-level` or at the prompt is a choice, even when it equals the stored one, so the warning does not print. A manifest is unreadable to init when init can find no level to keep in it. It is corrupt or not JSON, it is not a JSON object with a `features` object, it is not a regular file, it stores a level that nests too deep to write back as JSON, or it is over 1 MiB and also one that devflow rejects. Init cannot know the level in it. The prompt shows `Current setting: unknown` and starts on `standard`. A promptless run writes no level, and the summary warns that the stored level could not be read, that `standard` (the machine default) applies, and that `devflow gates --set <level>` sets it again. `devflow init --reset` forgets the stored level. If the run records no new level, `standard` applies. Over a rejected manifest, `--reset` still names the level it replaced: a manifest that stored `full` gives `Gate level: standard (default) (was full)` and no kept-level warning. Over an unreadable manifest, the summary has no level to name and no warning.
 
 **Who writes what.** `gates --set` writes the machine default and nothing else: it changes only `features.gateLevel` and `updatedAt` in the manifest, never `project.json` or `config.json`, and it installs nothing and re-arms nothing. A repeat prints `Gate level: <level> (unchanged)` and writes nothing. No command writes the personal key. Set it by hand in the repository's `.devflow/config.json`, which is personal, so keep it out of git:
 
@@ -517,7 +552,7 @@ The output is titled `Gate Level Status`. The `Effective:` line is the level in 
 
 `--status` words its manifest warning one way for a manifest that devflow rejects and another way for one that `devflow gates` cannot read. If the manifest is valid JSON with a `features` object that devflow rejects, the warning says that `devflow init` will replace the file and keep a gate level stored in it, unless you choose another level or use `--reset`. If `devflow gates` cannot read the manifest (it is corrupt, has no `features` object, or is over 1 MiB), the warning says that `devflow init` will replace the file, and that init keeps a gate level stored in it only if init can read the file. If init reports that it could not read the level, set it again with `devflow gates --set <level>`. The two readers differ for a valid manifest over 1 MiB: `devflow gates` cannot read it, and init can read it and keeps its level. What init does in each case is in "Set it at init" above. `devflow init --hud-only` follows the same rules: it keeps the level it can read, and otherwise records no level, warns, and leaves the level to `devflow gates --set <level>`. A plain `devflow init` over a manifest that devflow reads keeps the level.
 
-**Reset, update and uninstall.** `devflow init --reset` removes the machine default, so the level reads `standard` again unless a personal level is set; a personal key in `config.json` survives the reset. An interactive `--reset` asks again, starting on `standard`, and `--reset --gate-level <full|standard|lean>` sets the new level after the reset. A `devflow init --recommended`, a non-interactive `devflow init`, `devflow init --hud-only` and every command that writes the manifest keep the stored value as it is. A manifest that cannot be read holds no value that devflow can keep (see "Set it at init"). An interactive re-init keeps a valid level when you accept the prompt as shown. Over a malformed or `null` value, accepting the prompt writes `full`. A full `devflow uninstall` removes the manifest, and the machine default with it, but the next `devflow init` takes it from the [saved choices](#uninstall); `devflow uninstall --plugin` keeps it. Your personal key lives in the repository's `.devflow/config.json`, which uninstall removes only if you accept the offer to remove that repository's `.devflow/`.
+**Reset, update and uninstall.** `devflow init --reset` forgets the saved machine level. If you choose Recommended, it records `lean`. If you choose each setting, the question starts on `standard`. If the run records no new level, `standard` applies. A personal key in `config.json` survives the reset. `--reset --gate-level <full|standard|lean>` sets the new machine level. A `devflow init --recommended`, a non-interactive `devflow init`, `devflow init --hud-only` and every command that writes the manifest keep the stored value as it is. A manifest that cannot be read holds no value that devflow can keep (see "Set it at init"). An interactive re-init keeps a valid level when you accept the prompt as shown. Over a malformed or `null` value, accepting the prompt writes `full`. A full `devflow uninstall` removes the manifest, and the machine default with it, but the next `devflow init` takes it from the [saved choices](#uninstall); `devflow uninstall --plugin` keeps it. Your personal key lives in the repository's `.devflow/config.json`, which uninstall removes only if you accept the offer to remove that repository's `.devflow/`.
 
 **After an update, run `devflow init`.** The settings line gained the `GATE_LEVEL` field, and the installed command prompts must carry the matching pattern. `devflow init --hud-only` and a plugin-only update refresh the resolver script but not those prompts, so until a full `devflow init` every installed command that reads the settings line falls back to its fail-closed value. `devflow init --hud-only` prints one line when the installed prompts come from a different devflow version than the running CLI.
 
@@ -616,7 +651,7 @@ On Windows, a quoted `statusLine` command can point to the Devflow script in thi
 | `npx devflow-kit security --enable --managed` | Install into system managed settings |
 | `npx devflow-kit security --disable` | Remove the deny list from all locations |
 
-The deny list holds 170 entries: 145 blocked `Bash` operations, such as `sudo`, `mkfs` or a recursive delete of your home folder, and 25 `Read` patterns for files that can hold secrets, such as `.env` and private keys. Claude Code refuses these calls. Init installs the list into your user settings by default.
+The deny list holds 170 entries: 145 blocked `Bash` operations and 25 `Read` patterns. Claude Code refuses matching calls. The start choice is user settings. Recommended leaves the list off on a new install. An existing list stays in place unless you choose a change. See [Privacy](privacy.md#what-init-sets-up) for the limits of the shipped `Read` rules.
 
 ## Safe-Delete
 
@@ -895,8 +930,8 @@ npx devflow-kit uninstall
 | `--scope <user\|local>` | Select the machine-wide install (`user`) or the legacy install in the current repository (`local`). The local scope leaves your machine-wide install in place. It saves copies under your home directory. If there is no eligible repository, the local scope exits 1. By default, devflow detects both scopes. |
 | `--plugin <names>` | Remove the named plugins. Keep shared files that plugins in the manifest still need. |
 | `--keep-docs` | Keep project data. Do not ask to wipe the machine data. |
-| `--yes` | Permit a full uninstall without a terminal. In a terminal, devflow still asks for confirmation. |
-| `--dry-run` | Show what uninstall will remove, save or keep. Change nothing. If a settings check fails or archive cleanup cannot start, exit 1 without a removal list. |
+| `--yes` | Permit a full uninstall without a terminal. In a terminal it changes nothing. Devflow asks only about the parts that you can keep, for example project data, the deny list and safe-delete. It does not ask before it removes the install. |
+| `--dry-run` | Show what uninstall will remove, save or keep. A line with `(if confirmed)` names a part that uninstall asks about. Change nothing. If a settings check fails or archive cleanup cannot start, exit 1 without a removal list. |
 | `--verbose` | Show detailed output |
 
 **No terminal.** Without a terminal, a full uninstall needs `--yes`. If the flag is not there, uninstall changes nothing, names the flag and exits 1. `--plugin` and `--dry-run` do not need it.
@@ -914,8 +949,12 @@ It moves old skill folders to the backup run folder with all their contents. A b
 
 The backup is not encrypted. To delete a backup, delete its run folder in `~/.devflow/install-backups/`. To delete all backups, delete `~/.devflow/install-backups/`. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list. It keeps new copies of edits from a separate legacy local install.
 
-Uninstall names links whose targets are missing before removal starts. It leaves those links in place. If it cannot remove an installed file or folder, it names it and exits 1. Fix the problem and retry with the same scope.
+Uninstall names links whose targets are missing before removal starts. It leaves those links in place. If it cannot remove an installed file or folder in the Claude directory, it names it and exits 1. Fix the problem and retry with the same scope. If it cannot remove `~/.devflow/scripts`, it shows a warning, finishes the rest and can exit 0. Delete that folder by hand.
 
-**Session archive.** A full uninstall turns the archive off before it removes the project hooks. It keeps each store by default. Deletion of a clone deletes its store. Before an interactive run asks if you want to delete the stores, it shows their paths and sizes. All worktrees of each clone share its stores. A non-interactive run and `--keep-docs` do not ask and delete no store. If a project folder does not exist, uninstall shows how to remove its hooks and MCP entry if it comes back. If an archive setup is in progress, wait for it to finish, then run uninstall again. If project cleanup fails, uninstall keeps the archive files and scripts and exits 1. If it cannot restore the selected bundle from the same package version, it shows the steps for manual cleanup. If a full uninstall stops by force, wait one minute and run it again. If Devflow finds only an install record, run the `npx devflow-kit uninstall --scope` command that it shows. If uninstall still does not complete, run `devflow init` and then `devflow uninstall`.
+**Unified long-term memory.** A full uninstall saves the off choice before it removes Devflow's project hooks. It keeps each store by default. Deletion of a clone deletes its store. Before it asks if you want to delete the stores, uninstall shows their paths and sizes. All worktrees of each clone share its stores. A run without a terminal or with `--keep-docs` does not ask and deletes no store.
+
+Uninstall uses the same [cleanup rules](#unified-long-term-memory) as `--disable`. It keeps the hooks and store of a stand-alone Archive. If project cleanup fails, uninstall keeps the archive files and scripts and exits 1. If neither copy fits, follow the manual steps that Devflow prints. If the steps tell you to delete the consent file, note that deletion also removes recorded refusals. Then run `npx devflow-kit uninstall` again.
+
+If a project folder is absent, uninstall shows how to remove its hooks and MCP entry if it comes back. If an archive setup has not finished, wait for it to finish. Then run uninstall again. If a full uninstall stops by force, wait one minute and run it again. If Devflow finds only an install record, run the `npx devflow-kit uninstall --scope` command that it shows. If uninstall still does not complete, run `npx devflow-kit init` and then `npx devflow-kit uninstall`.
 
 **Project data.** A full uninstall run interactively inside a git repository offers to remove that repository's `.devflow/` at the git root, wherever in the repository you run it. Before asking, it lists what it would remove and what it keeps: `features/`, `conventions.md`, `policy.json` and `project.json` are shared through git and are always kept, so an uncommitted edit to one of them survives. Outside a git repository, or in a repository rooted at your home directory (whose `.devflow/` is the machine-wide install), the step is skipped. If the repository's `.devflow` is a symbolic link, the step is skipped too and says so: devflow does not follow the link, so neither the link nor what it points to is touched, and `--dry-run` reports the same. `--keep-docs`, a non-interactive run, and answering no all leave `.devflow/` as it was. A data area that git tracks files in, or that git did not answer for, is kept whatever you answer: the curation area is the curation folder, the old ledger folder and the backup folders, and the memory area is `memory/`. The list names them on a `Keep (git tracks them, or git did not answer):` line, `--dry-run` marks each one `kept`, and the final `Kept:` line names them. The line and the marks are absent when nothing is kept for this reason. When nothing else would be removed, devflow prints no list and no `Kept:` line, and the `preserved` line names the kept entries instead.

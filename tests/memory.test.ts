@@ -3,17 +3,13 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { exec, execFileSync } from 'child_process';
-import { addMemoryHooks, removeMemoryHooks, hasMemoryHooks, countMemoryHooks, convergeMemoryHooks, cleanQueueFiles, CLEAN_QUEUE_POOL_LIMIT, hasMemoryDir, filterProjectsWithMemory, MEMORY_MIN_PERMISSION_VERSION, workingMemoryNote } from '../src/cli/commands/memory.js';
+import * as p from '@clack/prompts';
+import { addMemoryHooks, removeMemoryHooks, hasMemoryHooks, countMemoryHooks, convergeMemoryHooks, cleanQueueFiles, CLEAN_QUEUE_POOL_LIMIT, hasMemoryDir, filterProjectsWithMemory, memoryCommand, MEMORY_MIN_PERMISSION_VERSION } from '../src/cli/commands/memory.js';
+import { readManifest, writeManifest } from '../src/core/manifest.js';
 import { probeTrackedArea } from '../src/core/tracked-areas.js';
-import * as prompts from '@clack/prompts';
-import { initCommand } from '../src/cli/commands/init.js';
+import { makeManifest } from './helpers.js';
 
-vi.mock(import('@clack/prompts'), async (importOriginal) => ({
-  ...await importOriginal(),
-  confirm: vi.fn(),
-  intro: vi.fn(),
-  note: vi.fn(),
-}));
+vi.mock('@clack/prompts', { spy: true });
 
 // A pass-through spy: every test below runs the real probe unless it swaps one in.
 vi.mock('../src/core/tracked-areas.js', async (importOriginal) => {
@@ -980,6 +976,53 @@ describe('memory hook ownership is exact (#391)', () => {
   });
 });
 
+describe('memory --enable (TP-19)', () => {
+  const devflowDir = path.join(os.homedir(), '.devflow');
+  const claudeDir = path.join(os.homedir(), '.claude');
+  let exitCode: typeof process.exitCode;
+
+  beforeEach(async () => {
+    exitCode = process.exitCode;
+    process.exitCode = 0;
+    const manifest = makeManifest();
+    await writeManifest(devflowDir, { ...manifest, features: { ...manifest.features, memory: false } });
+    await fs.mkdir(claudeDir, { recursive: true });
+    vi.mocked(p.note).mockImplementation(() => undefined);
+    vi.spyOn(p.log, 'success').mockImplementation(() => undefined);
+    vi.spyOn(p.log, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    process.exitCode = exitCode;
+  });
+
+  it('explains when working memory does not fit without asking a question', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(Object.create(process.stdin, { isTTY: { value: true } }));
+    vi.mocked(p.confirm).mockResolvedValue(false);
+    vi.mocked(p.select).mockResolvedValue('cancel');
+
+    await memoryCommand.parseAsync(['--enable'], { from: 'user' });
+
+    expect(p.confirm).not.toHaveBeenCalled();
+    expect(p.select).not.toHaveBeenCalled();
+    expect((await readManifest(devflowDir))?.features.memory).toBe(true);
+    expect(p.note).toHaveBeenCalledWith(expect.stringContaining('Working memory does not fit a session that runs other sessions.'), 'Working Memory');
+    expect(p.note).toHaveBeenCalledWith(expect.stringContaining('Note limit: 8 KB (8,192 bytes).'), 'Working Memory');
+  });
+
+  it('refuses to enable memory on Windows before it prints the note', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+
+    await memoryCommand.parseAsync(['--enable'], { from: 'user' });
+
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledWith('Working memory does not work on Windows. Working memory stays off.');
+    expect(p.note).not.toHaveBeenCalled();
+    expect((await readManifest(devflowDir))?.features.memory).toBe(false);
+  });
+});
+
 describe('the memory worker version floor', () => {
   it('the worker script and the CLI hold the same floor', async () => {
     const hook = await fs.readFile(path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'background-memory-update'), 'utf-8');
@@ -988,44 +1031,9 @@ describe('the memory worker version floor', () => {
     expect(held, 'the worker script declares the floor on a line of its own').not.toBeNull();
     expect(held?.[1]).toBe(MEMORY_MIN_PERMISSION_VERSION);
   });
-
-  it('the init step for working memory states the floor', () => {
-    expect(workingMemoryNote()).toContain(`Needs Claude Code ${MEMORY_MIN_PERMISSION_VERSION} or newer.`);
-  });
-
-  it('the init step keeps the lines that describe working memory', () => {
-    const note = workingMemoryNote();
-
-    expect(note).toContain('Preserves session context');
-    expect(note).toContain('Applies to every project.');
-  });
 });
 
-describe('the init copy for working memory', () => {
-  it('asks whether to enable memory without a recommendation', async () => {
-    const stop = new Error('Stop at the first confirmation');
-    const confirm = vi.mocked(prompts.confirm).mockRejectedValueOnce(stop);
-    const stdin = process.stdin;
-    const isTTY = Object.getOwnPropertyDescriptor(stdin, 'isTTY');
-    Object.defineProperty(stdin, 'isTTY', { value: true, configurable: true });
-    try {
-      await initCommand.parseAsync(['--advanced', '--plugin', 'devflow-implement', '--no-ambient', '--no-archive'], { from: 'user' })
-        .catch((error: unknown) => { if (error !== stop) throw error; });
-      expect(confirm).toHaveBeenCalledWith({ message: 'Enable working memory?', initialValue: false });
-    } finally {
-      if (isTTY) Object.defineProperty(stdin, 'isTTY', isTTY);
-      else Reflect.deleteProperty(stdin, 'isTTY');
-    }
-  });
-
-  it('advises one worktree for each parallel session', () => {
-    expect(workingMemoryNote()).toContain('Use one worktree for each parallel session.');
-  });
-
-  it('states the same note cap as the shell helper (TP-50)', async () => {
-    const hook = await fs.readFile(path.resolve(__dirname, '../src/assets/scripts/hooks/memory-permission'), 'utf-8');
-    const cap = hook.match(/^MEMORY_NOTE_CAP_BYTES=(\d+)$/m)?.[1];
-    expect(cap).toBe('8192');
-    expect(workingMemoryNote()).toContain(`(${Number(cap).toLocaleString('en-US')} bytes)`);
-  });
+it('keeps the memory note cap at 8,192 bytes (TP-50)', async () => {
+  const hook = await fs.readFile(path.resolve(__dirname, '../src/assets/scripts/hooks/memory-permission'), 'utf-8');
+  expect(hook).toMatch(/^MEMORY_NOTE_CAP_BYTES=8192$/m);
 });

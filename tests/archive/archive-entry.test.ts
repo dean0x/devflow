@@ -157,6 +157,78 @@ describe.skipIf(!supported)('installed archive entry', { timeout: SUBPROCESS_TIM
     expect(saved).toHaveProperty('projects', {});
   });
 
+  const cleanupFlag = '--devflow-cleanup-version';
+  const cleanupVersion = '0.4.0';
+
+  it('uses a one-time version for uninstall and keeps the saved version', () => {
+    const file = enable('0.2.5');
+    putBin(join(archive, cleanupVersion));
+    const before = readFileSync(file);
+
+    const result = run(`${cleanupFlag}=${cleanupVersion}`, 'uninstall', '--purge');
+
+    expect(result).toEqual({ status: 7, stdout: JSON.stringify(['ESM chunk', [entry, 'uninstall', '--purge'], file]) + '\n', stderr: '' });
+    expect(readFileSync(file)).toEqual(before);
+  });
+
+  it.each([
+    { args: [`${cleanupFlag}=${cleanupVersion}`, 'doctor'], version: '0.2.5' },
+    { args: [cleanupFlag, 'uninstall'], version: '0.2.5' },
+    { args: [`${cleanupFlag}=../outside`, 'uninstall'], version: '0.2.5' },
+    { args: [`${cleanupFlag}=0.5.0`, 'uninstall'], version: '0.2.5' },
+    { args: [`${cleanupFlag}=${VERSION}`, 'uninstall'], version: '0.2.5' },
+    { args: [`${cleanupFlag}=0.2.5`, 'uninstall'], version: '0.5.0' },
+    { args: [`${cleanupFlag}=${cleanupVersion}`, 'uninstall', cleanupFlag], version: '0.2.5' },
+  ])('runs nothing for invalid cleanup arguments $args with $version saved', ({ args, version }) => {
+    enable(version);
+    for (const installed of ['0.2.5', cleanupVersion, VERSION]) putBin(join(archive, installed));
+    if (version === '0.5.0') putBin(join(archive, version));
+    putBin(join(devflow, 'outside'));
+
+    expect(run(...args)).toEqual({ status: 1, stdout: '', stderr: '' });
+  });
+
+  it.each(['version folder', 'start file'])('runs nothing when the cleanup %s is a link', kind => {
+    enable('0.2.5');
+    putBin(join(archive, '0.2.5'));
+    const outside = join(home, 'outside');
+    putBin(outside);
+    const selected = join(archive, cleanupVersion);
+    if (kind === 'version folder') symlinkSync(outside, selected, 'dir');
+    else {
+      putBin(selected);
+      rmSync(join(selected, 'bin.js'));
+      symlinkSync(join(outside, 'bin.js'), join(selected, 'bin.js'));
+    }
+
+    expect(run(`${cleanupFlag}=${cleanupVersion}`, 'uninstall')).toEqual({ status: 1, stdout: '', stderr: '' });
+  });
+
+  it('runs no cleanup version without valid consent', () => {
+    putBin(join(archive, cleanupVersion));
+
+    expect(run(`${cleanupFlag}=${cleanupVersion}`, 'uninstall')).toEqual({ status: 1, stdout: '', stderr: '' });
+  });
+
+  it('does not start an older launcher with a one-time version', () => {
+    enable('0.2.5');
+    const ran = join(home, 'old-launcher-ran');
+    writeFileSync(entry, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(ran)}, '');`);
+    const caller = join(home, 'cleanup.cjs');
+    writeFileSync(caller, `
+const setup = require('./.devflow/scripts/lib/archive-setup.cjs');
+const result = setup.uninstallArchiveProject(${JSON.stringify(devflow)}, ${JSON.stringify({ key: join(home, '.git'), root: home })}, false, '${cleanupVersion}');
+process.exitCode = result.status;
+`);
+
+    const result = spawnSync(process.execPath, [caller], {
+      cwd: home, env: sandboxEnv(home), timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+
+    expect(result.status).toBe(1);
+    expect(existsSync(ran)).toBe(false);
+  });
+
   it('loads the selected ESM bundle with the same entry and returns its exit code', () => {
     const file = enable(VERSION);
     putBin(join(archive, VERSION));

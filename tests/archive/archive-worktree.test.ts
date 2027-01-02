@@ -165,12 +165,12 @@ describe.skipIf(!supported)('archive worktrees', { timeout: TIMEOUT }, () => {
 
   it('reports no archive project from the CLI after a move by hand', () => {
     const moved = moveByHand();
-    const { status, stdout, stderr } = spawnSync(process.execPath, managedCliArgs([
+    const { status, stderr } = spawnSync(process.execPath, managedCliArgs([
       requireBuiltCli(), 'archive', '--status', '--project',
     ]), { cwd: moved, env: sandboxEnv(home), encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL' });
 
-    expect({ status, stdout, stderr }).toEqual({
-      status: 1, stdout: '', stderr: 'Could not select an archive project (NO_PROJECT).\n',
+    expect({ status, stderr }).toEqual({
+      status: 1, stderr: 'Could not select an archive project (NO_PROJECT).\n',
     });
   });
 

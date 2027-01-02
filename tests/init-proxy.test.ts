@@ -177,6 +177,40 @@ describe('init routing configuration', () => {
     }
   });
 
+  it('defers external models when settings fail the check and applies the choice after repair', async () => {
+    const server = createServer(socket => socket.once('data', () => {
+      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.14.0"}');
+    }));
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('Expected a loopback port');
+      const statePath = path.join(machineDir, 'proxy.json');
+      const disabled = JSON.stringify({ enabled: false, port: address.port });
+      await fs.writeFile(statePath, disabled);
+      await fs.writeFile(settingsPath, '{');
+      const init = async (...args: string[]) => {
+        const { stdout, stderr } = await promisify(execFile)(process.execPath, managedCliArgs([
+          requireBuiltCli(), 'init', '--recommended', '--no-hud', ...args,
+        ]), { cwd: home, env: sandboxEnv(home), timeout: 60_000, killSignal: 'SIGKILL' });
+        return stdout + stderr;
+      };
+
+      const skipped = await init('--proxy');
+      expect(skipped).toMatch(/Init cannot check[^\r\n]+Not applied: [^\r\n]*External models/);
+      expect(skipped).not.toMatch(/(?:External model routing|Ext model routing):\s+enabled/);
+      expect(await fs.readFile(settingsPath, 'utf8')).toBe('{');
+      expect(await fs.readFile(statePath, 'utf8')).toBe(disabled);
+
+      await fs.writeFile(settingsPath, '{}');
+      expect(await init()).toContain('External model routing:');
+      expect(await readProxyState(machineDir)).toMatchObject({ ok: true, value: { enabled: true, port: address.port } });
+      expect(await fs.readFile(settingsPath, 'utf8')).toContain('ensure-proxy');
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  }, 120_000);
+
   it('keeps fallback members byte for byte, asks no Gemini question in a terminal and names no unused provider', async () => {
     const listener = createServer(socket => socket.once('data', () => {
       socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.14.0"}');

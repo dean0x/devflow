@@ -14,9 +14,8 @@ devflow/
 │   │   │                             #   flags.ts, rules.ts, skills.ts, context.ts, hud.ts,
 │   │   │                             #   uninstall.ts, safe-delete.ts, security.ts, debug.ts,
 │   │   │                             #   capture.ts, legacy-hooks.ts, compliance.ts,
-│   │   │                             #   compliance-prompts.ts, attribution-prompts.ts,
-│   │   │                             #   tracker-prompts.ts, gate-level-prompts.ts,
-│   │   │                             #   prompt-io.ts, proxy.ts, agents.ts, gates.ts, knowledge/
+│   │   │                             #   compliance-prompts.ts, tracker-prompts.ts, gate-level-prompts.ts,
+│   │   │                             #   prompt-io.ts, install-report.ts, archive-copy.ts, proxy.ts, agents.ts, gates.ts, knowledge/
 │   │   ├── tui/                      # Generic TUI shell — runTui<S,A> driver, normalizeKey, cell helpers
 │   │   ├── flags-view/               # Claude Code flags editor TUI — standalone `devflow flags` command, inline screen mode (state.ts, render.ts, terminal.ts, index.ts)
 │   │   └── agents-view/              # Per-agent model config TUI (state.ts, render.ts, terminal.ts)
@@ -100,7 +99,7 @@ devflow/
 │       │   ├── git/_ops_steps.mds      # Partial: the steps the tracker operations run under every provider (no output-dir:, never compiled directly)
 │       │   └── .mdsroot                # Pins the MDS project root to src/assets/mds/, so the tracker and git modules can import each other's partials
 │       └── scripts/                  # Installed verbatim to ~/.devflow/scripts/, except hooks/assets/orchestrator-charter.md, which devflow init writes
-│           ├── archive.mjs            # Starts the selected session archive bundle when the consent file is valid
+│           ├── archive.mjs            # Starts the selected bundle of Unified long-term memory when the consent file is valid
 │           ├── archive-start.cjs      # Checks archive consent and sets up a project after session start
 │           ├── hud.sh                # HUD status-line entry script
 │           ├── redact-secrets.cjs    # D11 secret scrubber for every posted body and notes file
@@ -210,14 +209,14 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Skills | `~/.claude/skills/devflow:*/` | Namespaced (`devflow:` prefix); installed from `src/assets/skills/`, scoped to the selected plugins and their declared `requires:` |
 | Rules | `~/.claude/rules/devflow/` | Flat `.md`; installed from `src/assets/rules/` (plugin-scoped) |
 | Scripts | `~/.devflow/scripts/` | Helper scripts |
-| Session archive | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
-| Session archive store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
-| Session archive code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
+| Unified long-term memory | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
+| Unified long-term memory store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable keeps it. Uninstall keeps it unless you confirm its deletion in a terminal. Deletion of the clone deletes it. |
+| Unified long-term memory code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
 | Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Devflow moves files with other names here. With no install record, `init` saves copies in `copies/` under the run folder. |
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
 
-An archive update keeps each earlier version because a worker can still use it. To repair a bundle with a missing entry file, run `devflow init` with the optional archive package available. Devflow prepares a complete copy before it replaces an incomplete folder of the same version.
+An archive update keeps each usable earlier copy. To repair a missing or damaged copy that is on, run `npx devflow-kit init` with a compatible Archive package. Devflow prepares a complete copy before it replaces an incomplete folder of the same version.
 
 ## Asset Distribution
 
@@ -305,7 +304,7 @@ The manifest records `installedVariants` (`{ curation, compliance, tdd, design }
 
 ## Settings
 
-`devflow init` gets the destination `settings.json` path from `getInstallTarget`. If that file does not exist, init uses `src/targets/claude-code/templates/settings.json`; otherwise, it merges into the existing file. The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
+`devflow init` gets the destination `settings.json` path from `getInstallTarget`. If that file does not exist, init uses `src/targets/claude-code/templates/settings.json`; otherwise, it merges into the existing file if init can read and parse it. If init cannot read or parse a user or managed settings file, it leaves that file alone and reports what it could not apply. The template's `${DEVFLOW_DIR}` placeholder is an install-time token, replaced with the machine root (`~/.devflow`) as the file is written; it is not read from the environment.
 
 Included settings:
 - `statusLine` - Configurable HUD with presets (replaces legacy statusline.sh)
@@ -313,7 +312,9 @@ Included settings:
 - `env.ENABLE_TOOL_SEARCH` - Deferred MCP tool loading (~85% token savings)
 - `env.ENABLE_LSP_TOOL` - Language Server Protocol support
 - `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` - Agent Teams (not in settings template by default; enabled on demand via the optional `agent-teams` Claude Code flag — `devflow flags --enable agent-teams`)
-- `permissions.deny` - Security deny list: 170 entries (145 blocked `Bash` operations + 25 sensitive-file `Read` patterns)
+- `permissions.deny` - Optional deny list with `Bash` and `Read` rules. A fresh Recommended install leaves it off. Init keeps any existing list in its current place unless you choose to change it.
+
+The package does not ship a `.claudeignore` template. Init does not create or edit that file.
 
 ## Capture + Curation Hooks
 
@@ -455,7 +456,9 @@ The backup is not encrypted. Delete a run folder to remove that backup.
 It stays until you delete it or confirm a full wipe. The full-wipe prompt lists it.
 The wipe does not remove new copies from a separate local install.
 
-If `~/.devflow/archive/` exists, uninstall first turns the archive off. It stops if an archive setup is in progress. It removes the project hooks before it removes the Devflow settings. If either step fails, the scripts and bundles stay, and uninstall exits 1. Uninstall then removes unused bundles, stale setup markers and temporary consent files. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`. It removes the selected bundle last, then removes the other Devflow files.
+If `~/.devflow/archive/` exists, uninstall saves the off choice before it checks for an active archive setup. Uninstall stops if a setup has not finished. It removes Devflow's project hooks before it removes the Devflow settings. It keeps the hooks and store of a stand-alone Archive. If project cleanup fails, the scripts and bundles stay, and uninstall exits 1. See [Uninstall](../cli-reference.md#uninstall) for the cleanup and retry steps.
+
+After project cleanup, uninstall removes unused bundles, stale setup markers and temporary consent files. This includes any packaged copy that uninstall adds for cleanup. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`. It removes the saved Archive copy last, then removes the other Devflow files.
 
 Uninstall checks each installed skill on its own. It moves retired skill folders on the removal list and the old nested `skills/devflow/` folder as a whole.
 A bare legacy skill folder, such as `skills/python`, moves too, but only when its `SKILL.md` is a copy that a release of devflow installed.

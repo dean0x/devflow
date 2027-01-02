@@ -10,6 +10,9 @@ import {
   detectDenyState,
   DEVFLOW_HISTORICAL_DENY,
   removeManagedSettings,
+  hasDevflowDenyEntries,
+  readManagedSettings,
+  type ManagedRemovalApproval,
   installManagedSettings,
   loadTemplateDenyEntries,
   stripUserSecurityDenyList,
@@ -52,7 +55,8 @@ export type ManagedDenyRemoval =
   | { kind: 'removed'; path: string }
   /** No managed file, or a platform with no managed settings location. */
   | { kind: 'absent' }
-  /** The file exists but is unparseable or holds no Devflow entry — left alone. */
+  | { kind: 'unreadable'; path: string }
+  /** The file holds no Devflow entry. */
   | { kind: 'no-devflow-entries'; path: string }
   /** The file holds Devflow entries and the write/delete was refused (e.g. EACCES
    *  outside a TTY, or the user declined sudo). Never thrown. */
@@ -63,10 +67,8 @@ export type ManagedDenyRemoval =
  * implementation `devflow security --disable` and `devflow init --security none`
  * share, so "none" means none in every location (#378).
  *
- * Gated on detectDenyState's parse-safe signal rather than on the file merely
- * existing: removeManagedSettings parses the file without a guard, so a corrupt
- * managed file must be classified here and never reach it (SF5). Never throws —
- * a permission failure is the `failed` outcome, reported by the caller.
+ * Check for Devflow entries before the removal. A failed update returns `failed`
+ * so the caller can report it.
  *
  * `managedPath` is the injectable seam for tests (see removeManagedSettings);
  * production callers omit it and get the platform path.
@@ -75,43 +77,24 @@ export async function removeManagedDenyList(
   rootDir: string,
   verbose: boolean,
   managedPath?: string,
-  canAsk = true,
+  approval: ManagedRemovalApproval = true,
 ): Promise<ManagedDenyRemoval> {
-  let target: string;
-  if (managedPath !== undefined) {
-    target = managedPath;
-  } else {
-    try {
-      target = getManagedSettingsPath();
-    } catch {
-      return { kind: 'absent' };
-    }
+  const read = await readManagedSettings(managedPath);
+  if (!read.ok) return read.error.kind === 'unsupported'
+    ? { kind: 'absent' } : { kind: 'unreadable', path: read.error.path };
+  const file = read.value;
+  if (file.kind === 'absent') return { kind: 'absent' };
+  if (!hasDevflowDenyEntries(file.settings.permissions?.deny ?? [])) {
+    return { kind: 'no-devflow-entries', path: file.path };
   }
-
-  let content: string;
-  try {
-    content = await fs.readFile(target, 'utf-8');
-  } catch {
-    return { kind: 'absent' };
-  }
-
-  if (!detectDenyState(null, true, content).managed) {
-    return { kind: 'no-devflow-entries', path: target };
-  }
-  const removed = await removeManagedSettings(rootDir, verbose, target, canAsk);
-  return removed ? { kind: 'removed', path: target } : { kind: 'failed', path: target };
+  const removed = await removeManagedSettings(rootDir, verbose, file.path, approval);
+  return { kind: removed ? 'removed' : 'failed', path: file.path };
 }
 
 /**
  * The user-facing line for a ManagedDenyRemoval. Pure.
  *
- * D-MANAGED-REMOVAL-REMEDY: both `devflow security --disable` and
- * `devflow init --security none` print this line, so the `failed` remedy names
- * no command — pointing at `devflow security --disable` sent a user of that very
- * command back to it. A `failed` removal means the write needed admin rights and
- * the sudo fallback could not run (no interactive terminal) or was declined, so
- * the remedy is exactly that: re-run interactively and accept the prompt, or
- * edit the named file as an administrator.
+ * Both commands can show this line. Name the file so the user can check it.
  */
 export function describeManagedDenyRemoval(
   outcome: ManagedDenyRemoval,
@@ -123,14 +106,15 @@ export function describeManagedDenyRemoval(
       return { level: 'info', text: 'No managed settings to remove' };
     case 'no-devflow-entries':
       return { level: 'warn', text: 'Managed settings file exists but contains no Devflow deny entries — skipping' };
+    case 'unreadable':
+      return { level: 'warn', text: `Could not check managed settings (${outcome.path}). The file stays unchanged.` };
     case 'failed':
       return {
         level: 'warn',
         text:
-          `Could not remove the Devflow deny list from managed settings (${outcome.path}) — ` +
-          'it needs admin rights, and sudo was declined or unavailable. Re-run this command in an ' +
-          'interactive terminal and accept the sudo prompt, or, as an administrator, remove the Devflow ' +
-          `entries from permissions.deny in ${outcome.path}.`,
+          `Could not remove the Devflow deny list from managed settings (${outcome.path}). ` +
+          'If the file needs admin rights, run this command in an interactive terminal and accept the sudo prompt. ' +
+          `An administrator can also remove the Devflow entries from permissions.deny in ${outcome.path}.`,
       };
   }
 }
@@ -199,7 +183,7 @@ export const securityCommand = new Command('security')
       }
 
       if (detected.unknown) {
-        p.log.warn('User settings.json is present but unparseable — cannot determine entry count');
+        p.log.warn('Could not check the deny list in one or more settings files');
       }
 
       // Show manifest mode if available
@@ -239,8 +223,8 @@ export const securityCommand = new Command('security')
 
       } else {
         // User mode: merge into ~/.claude/settings.json, converging retired entries
-        const merged = await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-        const count = countDenyEntries(merged);
+        const { json } = await applyUserSecurityDenyList(userSettingsPath, templateDeny);
+        const count = countDenyEntries(json);
         p.log.success(`Security deny list applied to user settings (${count} entries)`);
         p.log.info(`  Location: ${color.dim(userSettingsPath)}`);
       }

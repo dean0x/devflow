@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, promises as fs, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +12,9 @@ import { scriptsDir } from '../../src/core/assets.js';
 import { sandboxEnv } from '../helpers.js';
 import { fillArchiveConsent } from './full-consent.js';
 
-const VERSION = '1.2.3';
+const VERSION = '0.2.5';
+const STORE_RECORD = '{"schema":1,"project_id":"archive-test","managed":true}';
+const STORE_SIZE = Buffer.byteLength(STORE_RECORD) + Buffer.byteLength('data');
 const FAKE_BIN = `
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -55,7 +57,7 @@ let consent: ReturnType<typeof loadArchiveConsent> & { ok: true };
 let output: string[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), 'archive-uninstall-')));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "archive uninstall's-")));
   vi.stubEnv('HOME', home);
   devflowDir = join(home, '.devflow');
   archiveDir = join(devflowDir, 'archive');
@@ -102,6 +104,7 @@ function makeProject(name: string, state: 'on' | 'no' = 'on'): string {
   const change = state === 'on' ? consent.value.projectYes(devflowDir, key, VERSION) : consent.value.projectForbidden(devflowDir, key);
   expect(change.ok).toBe(true);
   mkdirSync(join(key, 'archive-store'));
+  writeFileSync(join(key, 'archive-store', 'project.json'), STORE_RECORD);
   writeFileSync(join(key, 'archive-store', 'data'), 'data');
   writeFileSync(join(key, 'devflow-archive-code'), 'IO_ERROR\n');
   return key;
@@ -140,6 +143,31 @@ function replaceArchiveWithLink(): string {
 }
 
 describe('full archive uninstall', () => {
+  it.each([false, true])('leaves the stand-alone store and its hooks on full uninstall (purge accepted: %s)', async accepted => {
+    installBundle();
+    const store = join(makeProject('stand-alone'), 'archive-store');
+    writeFileSync(join(store, 'project.json'), '{"schema":1,"project_id":"stand-alone"}');
+    const settingsDir = join(home, 'stand-alone', '.claude');
+    mkdirSync(settingsDir);
+    const hooks = join(settingsDir, 'settings.local.json');
+    writeFileSync(hooks, '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"archive sync"}]}]}}\n');
+    const files = readdirSync(store).sort();
+    const before = [...files.map(file => join(store, file)), hooks].map(file => [file, readFileSync(file)] as const);
+    const managed = accepted ? makeProject('managed') : undefined;
+    const confirm = vi.fn<ConfirmPrompt>().mockResolvedValue(true);
+
+    expect(await run({ isTTY: accepted, confirm })).toBe('complete');
+
+    expect(existsSync(store), 'stand-alone store is present').toBe(true);
+    expect(readdirSync(store).sort()).toEqual(files);
+    for (const [file, bytes] of before) expect(readFileSync(file).equals(bytes), file).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(accepted ? 1 : 0);
+    if (managed !== undefined) {
+      expect(calls()).toEqual([['managed', 'uninstall', '--purge']]);
+      expect(existsSync(join(managed, 'archive-store'))).toBe(false);
+    } else neverRun();
+  });
+
   it('completes after the consent writer refuses another project yes', async () => {
     installBundle();
     const key = makeProject('one');
@@ -230,6 +258,46 @@ describe('full archive uninstall', () => {
     expect(existsSync(devflowScriptsDir)).toBe(false);
   });
 
+  it('uses a compatible packaged version for full uninstall and removes it before the saved copy', async () => {
+    installBundle();
+    const key = makeProject('one');
+    availableBundle('0.4.0');
+    rmSync(selectedBin());
+    const remove = fs.rm.bind(fs);
+    const removed: string[] = [];
+    vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (target === bundleDir() || target === join(archiveDir, '0.4.0')) removed.push(target);
+      return remove(target, options);
+    });
+
+    expect(await run()).toBe('complete');
+
+    expect(calls()).toEqual([['one', 'uninstall']]);
+    expect(JSON.parse(readFileSync(consentPath(), 'utf8'))).toMatchObject({ bundle: VERSION, projects: { [key]: { state: 'off' } } });
+    expect(removed).toEqual([join(archiveDir, '0.4.0'), bundleDir()]);
+  });
+
+  it('saves off and keeps the files for a retry when no cleanup package is available', async () => {
+    installBundle();
+    const key = makeProject('one');
+    rmSync(selectedBin());
+    const statesAtResolution: unknown[] = [];
+    vi.spyOn(bundleSource, 'resolveArchivePackage').mockImplementation(async () => {
+      statesAtResolution.push(readEntry(key).state);
+      return { ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' };
+    });
+
+    expect(await run()).toBe('failed');
+
+    expect(statesAtResolution).toEqual(['off']);
+    neverRun();
+    expect(readEntry(key).state).toBe('off');
+    expect(output.join('')).toContain('ARCHIVE_CONSENT_FILE=');
+    expectInstallKept();
+    availableBundle('0.4.0');
+    expect(await run()).toBe('complete');
+  });
+
   it('gives a complete manual recovery when the installed package has a different version', async () => {
     installBundle();
     const key = makeProject('one');
@@ -241,7 +309,9 @@ describe('full archive uninstall', () => {
     const steps = output.join('');
     expect(steps).toMatch(/MISSING_BIN/);
     expect(steps).toContain(join(home, 'one'));
-    expect(steps).toContain(`npx @dean0x/archive@${VERSION} uninstall`);
+    const quoted = `'${consentPath().replaceAll("'", "'\\''")}'`;
+    expect(steps).toContain(`ARCHIVE_CONSENT_FILE=${quoted} npx @dean0x/archive@${VERSION} uninstall\nDo not run \`archive init --stand-alone\`.`);
+    expect(steps).toContain('That command stores all sessions of this project, also earlier sessions.');
     expect(steps).toMatch(/1\.0\.0/);
     expect(steps).toContain(consentPath());
     expect(steps).toMatch(/run (?:devflow )?uninstall again/i);
@@ -367,8 +437,8 @@ describe('full archive uninstall', () => {
     utimesSync(join(archiveDir, 'consent.lock'), new Date(0), new Date(0));
     const confirm = vi.fn<ConfirmPrompt>().mockImplementation(async () => {
       const before = output.join('');
-      expect(before).toContain(`${join(first, 'archive-store')}, 4 bytes`);
-      expect(before).toContain(`${join(second, 'archive-store')}, 4 bytes`);
+      expect(before).toContain(`${join(first, 'archive-store')}, ${STORE_SIZE} bytes`);
+      expect(before).toContain(`${join(second, 'archive-store')}, ${STORE_SIZE} bytes`);
       expect(before).toMatch(/all worktrees of each clone share/i);
       return false;
     });
@@ -377,7 +447,7 @@ describe('full archive uninstall', () => {
     expect(calls()).toEqual([['one', 'uninstall'], ['two', 'uninstall']]);
     const text = output.join('');
     for (const key of [first, second]) {
-      expect(text).toContain(`The store stays: ${join(key, 'archive-store')}, 4 bytes. Deletion of the clone deletes it too. To delete it later, delete this folder.`);
+      expect(text).toContain(`The store stays: ${join(key, 'archive-store')}, ${STORE_SIZE} bytes. Deletion of the clone deletes it too. To delete it later, delete this folder.`);
       expect(existsSync(join(key, 'archive-store'))).toBe(true);
       expect(existsSync(join(key, 'devflow-archive-code'))).toBe(false);
     }
@@ -536,6 +606,30 @@ describe('full archive uninstall', () => {
     expect(existsSync(archiveDir)).toBe(false);
   });
 
+  it('keeps a replacement store after a yes for the first store', async () => {
+    installBundle();
+    const key = makeProject('one');
+    const store = join(key, 'archive-store');
+    const next = join(key, 'next-store');
+    cpSync(store, next, { recursive: true });
+    writeFileSync(join(next, 'data'), 'replacement data');
+    const files = ['project.json', 'data'];
+    const before = files.map(file => readFileSync(join(next, file)));
+    const confirm = vi.fn<ConfirmPrompt>().mockImplementation(async () => {
+      renameSync(store, join(key, 'first-store'));
+      renameSync(next, store);
+      return true;
+    });
+
+    expect(await run({ isTTY: true, confirm })).toBe('failed');
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(files.map(file => readFileSync(join(store, file)))).toEqual(before);
+    neverRun();
+    expect(output.join('')).toContain('Leave all stores in place.');
+    expect(output.join('')).not.toMatch(/by hand|After manual project cleanup|delete .*consent/i);
+  });
+
   it.each(['an empty answer', 'a cancel'])('deletes no store after %s', async answer => {
     installBundle();
     const key = makeProject('one');
@@ -582,7 +676,14 @@ describe('full archive uninstall', () => {
     expect(plan).toContain(join(archiveDir, VERSION));
     expect(plan).toContain(join(archiveDir, 'compile-cache'));
     expect(plan).toContain(join(key, 'devflow-archive-code'));
-    expect(plan).toContain(`The store stays: ${join(key, 'archive-store')}, 4 bytes.`);
+    expect(plan).toContain(`The store stays: ${join(key, 'archive-store')}, ${STORE_SIZE} bytes.`);
+    const storeLine = async (keepDocs: boolean) => {
+      output.length = 0;
+      expect(await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [], keepDocs })).toBe(true);
+      return output.join('').split('\n').filter(line => line.includes(join(key, 'archive-store'))).join();
+    };
+    expect(await storeLine(false)).toContain(`${STORE_SIZE} bytes (if confirmed)`);
+    expect(await storeLine(true)).toContain('The store stays:');
     expect(existsSync(join(home, 'archive-calls'))).toBe(false);
     expect(readFileSync(consentPath()).equals(before)).toBe(true);
   });

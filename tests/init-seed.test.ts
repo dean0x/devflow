@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { assert, describe, it, expect } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -10,11 +10,15 @@ import {
   resolveUnaskedPlugins,
   resolvePluginsToInstall,
   resolveInitSeed,
-  resolveExistingAttributionSuppression,
   applyCliToggles,
   resolveResetGatedInputs,
   FEATURE_DEFAULTS,
+  INIT_SETTINGS,
+  resolveNewInitItems,
+  resolveInitCommandRecord,
+  resolveInitProfile,
   type FeatureSeed,
+  type InitSource,
 } from '../src/cli/commands/init-seed.js';
 import { resolveTrackerInitState } from '../src/cli/commands/init.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
@@ -63,7 +67,7 @@ const expectedFeatureDefaults = {
   ambient: false,
   memory: false,
   hud: true,
-  knowledge: true,
+  knowledge: false,
   curation: false,
   rules: true,
   proxy: false,
@@ -74,6 +78,127 @@ const expectedFeatureDefaults = {
   tracker: { provider: 'github' },
   gateLevel: undefined,
 } satisfies FeatureSeed;
+
+describe('init settings registry', () => {
+  it('defines each feature start and each opt-in confirmation', () => {
+    expect(Object.keys(INIT_SETTINGS)).toEqual(expect.arrayContaining(Object.keys(expectedFeatureDefaults)));
+    expect(Object.values(INIT_SETTINGS).filter(row => row.needsYes).map(row => row.id).sort())
+      .toEqual(['archive', 'compliance', 'proxy', 'safe-delete', 'security']);
+    expect(INIT_SETTINGS).toMatchObject({
+      archive: { since: '3.33.0', start: false, recommended: false, question: true },
+      knowledge: { start: false, recommended: true, question: true },
+      gateLevel: { since: '3.8.0', start: 'standard', recommended: 'lean' },
+      security: { start: 'user', recommended: 'none', question: true },
+      ambient: { start: false, recommended: false, question: false },
+      tdd: { since: '3.13.0', start: true, recommended: true, question: false },
+    });
+  });
+});
+
+describe('resolveInitProfile', () => {
+  const cases = [
+    ['new in a terminal, Yes', 'new', false, true, 'recommended'],
+    ['new in a terminal, No', 'new', false, false, 'start'],
+    ['new in a terminal, --customize', 'new', false, undefined, 'start'],
+    ['new in a terminal, --recommended', 'new', true, undefined, 'recommended'],
+    ['new with no terminal, --recommended', 'new', true, undefined, 'recommended'],
+    ['new with no terminal, no flag', 'new', false, undefined, 'start'],
+    ['saved in a terminal, no flag', 'saved', false, undefined, 'start'],
+    ['saved with --recommended', 'saved', true, undefined, 'start'],
+    ['saved in a terminal, --customize', 'saved', false, undefined, 'start'],
+    ['uninstall copy in a terminal, no flag', 'uninstall-copy', false, undefined, 'start'],
+    ['uninstall copy with --recommended', 'uninstall-copy', true, undefined, 'start'],
+    ['rejected in a terminal, no flag', 'rejected', false, undefined, 'start'],
+    ['rejected with --recommended', 'rejected', true, undefined, 'start'],
+    ['rejected with no terminal, no flag', 'rejected', false, undefined, 'start'],
+  ] as const satisfies readonly (readonly [string, InitSource['kind'], boolean, boolean | undefined, string])[];
+
+  it.each(cases)('selects values for %s', (_name, source, recommended, recommendedAnswer, expected) => {
+    expect(resolveInitProfile({ source, recommended, recommendedAnswer })).toBe(expected);
+  });
+});
+
+describe('resolveNewInitItems', () => {
+  it.each([
+    { version: '3.32.1', knownSettings: undefined, expected: ['archive'] },
+    { version: '3.33.0', knownSettings: undefined, expected: [] },
+    { version: '3.33.0-beta.1', knownSettings: undefined, expected: ['archive', 'hud'] },
+    { version: '99.0.0', knownSettings: { hud: '99.0.0' }, expected: ['archive'] },
+    { version: '99.0.0', knownSettings: { hud: '99.0.0', archive: '3.32.0' }, expected: ['archive'] },
+    { version: '99.0.0', knownSettings: { hud: '99.0.0', archive: '3.33.0\n' }, expected: ['archive'] },
+    { version: '1.0.0', knownSettings: { hud: '1.8.0', archive: '3.33.1' }, expected: [] },
+  ])('selects new rows for $version and $knownSettings', ({ version, knownSettings, expected }) => {
+    const result = resolveNewInitItems(makeManifest({ version, knownSettings }), [], {
+      flags: [], settings: [INIT_SETTINGS.archive, INIT_SETTINGS.hud],
+    });
+    expect(result.settings.map(row => row.id)).toEqual(expected);
+  });
+
+  it.each([{ knownPlugins: undefined }, { knownPlugins: ['devflow-known-workflow'] }])('finds new flags and commands with known plugins $knownPlugins', ({ knownPlugins }) => {
+    const workflow = { name: 'devflow-future-workflow', description: 'Fixture', commands: ['/future-workflow'], agents: [], skills: [], requires: [], rules: [] };
+    const prior = makeManifest({
+      version: '3.33.0',
+      plugins: ['devflow-implement', 'devflow-installed-workflow'],
+      knownPlugins,
+      features: { ...makeManifest().features, flags: { 'flag-a': false, 'flag-b': null } },
+    });
+    const plugins = [
+      ...DEVFLOW_PLUGINS, workflow,
+      { ...workflow, name: 'devflow-optional-workflow', optional: true },
+      { ...workflow, name: 'devflow-installed-workflow' },
+      ...(knownPlugins ?? []).map(name => ({ ...workflow, name })),
+    ];
+    const result = resolveNewInitItems(prior, plugins, { flags: MOCK_FLAGS });
+
+    expect(result.settings).toEqual([]);
+    expect(result.flags.map(flag => flag.id)).toEqual(['flag-d']);
+    expect(result.commands.map(plugin => plugin.name)).toEqual([workflow.name]);
+  });
+
+  it('leaves a future command pending until a terminal offers it, even if the user declines it', () => {
+    const future = { name: 'devflow-future-workflow', description: 'Fixture', commands: ['/future-workflow'], agents: [], skills: [], requires: [], rules: [] };
+    const registry = [...DEVFLOW_PLUGINS, future];
+    const prior = makeManifest();
+    const pending = resolveNewInitItems(prior, registry).commands;
+    const input = { installed: prior.plugins, registry, pending, prior: [], partial: false };
+    const headless = resolveInitCommandRecord({ ...input, asked: false });
+    expect(headless.pending).toEqual([future]);
+    expect(headless.known).not.toContain(future.name);
+    expect(resolveNewInitItems({ ...prior, knownPlugins: headless.known }, registry).commands).toEqual([future]);
+
+    const declined = resolveInitCommandRecord({ ...input, asked: true });
+    expect(declined.pending).toEqual([]);
+    expect(declined.known).toContain(future.name);
+    expect(resolveNewInitItems({ ...prior, knownPlugins: declined.known }, registry).commands).toEqual([]);
+  });
+
+  it('does not offer or backfill settings that cannot run on this machine', () => {
+    const unsupported = [INIT_SETTINGS.knowledge, INIT_SETTINGS.proxy, INIT_SETTINGS.memory];
+    const options = { settings: unsupported, unavailableSettings: new Set(unsupported.map(row => row.id)) };
+    for (const manifest of [null, makeManifest({ knownSettings: {} }), makeManifest()]) {
+      expect(resolveNewInitItems(manifest, [], options)).toMatchObject({ settings: [], knownSettings: {} });
+    }
+  });
+
+  it('keeps a new default-on switch off when the manifest reader supplied its value', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'df-unanswered-seed-'));
+    try {
+      const { features: { rules, knowledge, curation, ...features }, ...manifest } = makeManifest({ knownSettings: {} });
+      const raw = { ...manifest, features: { ...features, kb: true, decisions: false } };
+      await fs.writeFile(path.join(dir, 'manifest.json'), JSON.stringify(raw));
+      let storedFeatures: Readonly<Record<string, unknown>> | undefined;
+      const saved = await readManifest(dir, { heal: false, onStoredFeatures: raw => { storedFeatures = raw; } });
+      assert(saved !== null);
+      expect(saved.features.rules).toBe(true);
+      const result = resolveNewInitItems(saved, [], {
+        settings: [INIT_SETTINGS.rules, INIT_SETTINGS.knowledge, INIT_SETTINGS.curation], storedFeatures,
+      });
+      expect(result.offIfUnanswered).toEqual(['rules']);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('resolveSeedFeatures', () => {
   it('seeds design off for a fresh install and for --reset', () => {
@@ -218,14 +343,9 @@ describe('resolveSeedFlags', () => {
     expect(result['flag-d']).toBe(false);
   });
 
-  it('partial record (absent flags = new) → existing kept + absent flags adopt defaults', () => {
-    // flag-c and flag-d absent → adopt defaults (false and true respectively)
+  it('keeps saved flags and records only absent flags that default off', () => {
     const record: FlagsRecord = { 'flag-a': true, 'flag-b': true };
-    const result = resolveSeedFlags(record, MOCK_FLAGS);
-    expect(result['flag-a']).toBe(true);
-    expect(result['flag-b']).toBe(true);
-    expect(result['flag-c']).toBe(false); // adopted default-OFF
-    expect(result['flag-d']).toBe(true);  // adopted default-ON
+    expect(resolveSeedFlags(record, MOCK_FLAGS)).toEqual({ ...record, 'flag-c': false });
   });
 
   it('disabled default-ON flag stays disabled when explicitly false in record', () => {
@@ -242,12 +362,8 @@ describe('resolveSeedFlags', () => {
     expect(result['flag-c']).toBe(false);
   });
 
-  it('empty record → adopt all registry flags at their defaults (all absent = all new)', () => {
-    const result = resolveSeedFlags({}, MOCK_FLAGS);
-    expect(result['flag-a']).toBe(true);
-    expect(result['flag-b']).toBe(true);
-    expect(result['flag-c']).toBe(false);
-    expect(result['flag-d']).toBe(true);
+  it('records only neutral defaults when the saved record is empty', () => {
+    expect(resolveSeedFlags({}, MOCK_FLAGS)).toEqual({ 'flag-c': false });
   });
 
   it('unknown IDs from old manifests pass through unchanged (forward-compat)', () => {
@@ -260,66 +376,44 @@ describe('resolveSeedFlags', () => {
 // ── resolveSeedPlugins ────────────────────────────────────────────────────────
 
 describe('resolveSeedPlugins', () => {
-  it('fresh (null manifestPlugins) → non-optional workflow plugins preselected, empty language', () => {
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS);
+  it('preselects the four starter commands and no language in the fresh seed', () => {
+    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, DEVFLOW_PLUGINS);
+    expect(workflowPlugins).toEqual(['devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-resolve']);
     expect(languagePlugins).toEqual([]);
-    // All returned workflow plugins must be non-optional
-    for (const name of workflowPlugins) {
-      const plugin = DEVFLOW_PLUGINS.find(p => p.name === name);
-      expect(plugin).toBeDefined();
-      expect(plugin!.optional).toBeFalsy();
-    }
-    // Should include core workflow plugins like devflow-implement
-    expect(workflowPlugins).toContain('devflow-implement');
   });
 
   it('omits core-skills and ambient from both plugin lists on a fresh install', () => {
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS);
+    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(null, DEVFLOW_PLUGINS);
     const all = [...workflowPlugins, ...languagePlugins];
     expect(all).not.toContain('devflow-core-skills');
     expect(all).not.toContain('devflow-ambient');
   });
 
-  it('knownPlugins === undefined → split existing into buckets, adopt nothing', () => {
+  it('splits saved plugins into command and language groups', () => {
     const manifest = ['devflow-implement', 'devflow-code-review', 'devflow-typescript'];
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, undefined, DEVFLOW_PLUGINS);
-    expect(workflowPlugins.sort()).toEqual(['devflow-code-review', 'devflow-implement'].sort());
+    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, DEVFLOW_PLUGINS);
+    expect(workflowPlugins).toEqual(['devflow-implement', 'devflow-code-review']);
     expect(languagePlugins).toEqual(['devflow-typescript']);
   });
 
-  it('re-init with knownPlugins: new non-optional workflow plugin ∉ knownPlugins is adopted', () => {
-    // Simulate: devflow-resolve is a new non-optional plugin not seen at last install
-    const manifest = ['devflow-implement', 'devflow-code-review'];
-    const known = ['devflow-implement', 'devflow-code-review']; // devflow-resolve not in known
-
-    const { workflowPlugins } = resolveSeedPlugins(manifest, known, DEVFLOW_PLUGINS);
-    // devflow-resolve is non-optional and not in known → adopted
-    expect(workflowPlugins).toContain('devflow-resolve');
+  it('does not add commands missing from a saved selection and its known list', () => {
+    const plugins = ['devflow-implement', 'devflow-code-review'];
+    const saved = makeManifest({ plugins, knownPlugins: plugins });
+    const { workflowPlugins } = resolveInitSeed(saved, '', DEVFLOW_PLUGINS);
+    expect(workflowPlugins).toEqual(plugins);
   });
 
-  it('optional plugin is never auto-adopted even when absent from knownPlugins', () => {
-    const manifest = ['devflow-implement'];
-    const known = ['devflow-implement']; // all optional plugins are "new"
-
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, known, DEVFLOW_PLUGINS);
-    // devflow-typescript, devflow-rust etc. are optional → not adopted
-    const all = [...workflowPlugins, ...languagePlugins];
-    for (const name of all) {
-      const plugin = DEVFLOW_PLUGINS.find(p => p.name === name);
-      if (plugin) {
-        // optional plugins must not have been auto-added unless they were in manifest
-        if (!manifest.includes(name)) {
-          expect(plugin.optional).toBeFalsy();
-        }
-      }
-    }
+  it('does not add optional plugins to a saved selection', () => {
+    const plugins = ['devflow-implement'];
+    const saved = makeManifest({ plugins, knownPlugins: plugins });
+    const { languagePlugins } = resolveInitSeed(saved, '', DEVFLOW_PLUGINS);
+    expect(languagePlugins).toEqual([]);
   });
 
-  it('plugin already in manifestPlugins is not duplicated when re-adopted', () => {
-    const manifest = ['devflow-implement', 'devflow-resolve'];
-    const known: string[] = []; // all new — but implement and resolve already in manifest
-
-    const { workflowPlugins } = resolveSeedPlugins(manifest, known, DEVFLOW_PLUGINS);
+  it('lists each selected plugin once even if the known list is empty', () => {
+    const plugins = ['devflow-implement', 'devflow-resolve'];
+    const saved = makeManifest({ plugins, knownPlugins: [] });
+    const { workflowPlugins } = resolveInitSeed(saved, '', DEVFLOW_PLUGINS);
     expect(workflowPlugins.filter(n => n === 'devflow-implement')).toHaveLength(1);
     expect(workflowPlugins.filter(n => n === 'devflow-resolve')).toHaveLength(1);
   });
@@ -327,7 +421,7 @@ describe('resolveSeedPlugins', () => {
   it('existing manifest plugin that is no longer selectable is excluded from buckets', () => {
     // devflow-core-skills is in manifest (stored from full install) but not selectable
     const manifest = ['devflow-core-skills', 'devflow-implement'];
-    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, undefined, DEVFLOW_PLUGINS);
+    const { workflowPlugins, languagePlugins } = resolveSeedPlugins(manifest, DEVFLOW_PLUGINS);
     const all = [...workflowPlugins, ...languagePlugins];
     expect(all).not.toContain('devflow-core-skills');
     expect(all).toContain('devflow-implement');
@@ -339,12 +433,15 @@ describe('resolveSeedPlugins', () => {
 describe('resolvePluginsToInstall', () => {
   const names = (plugins: readonly { name: string }[]): string[] => plugins.map(p => p.name);
 
-  it('fresh default selection with ambient OFF does not install devflow-ambient', () => {
-    expect(names(resolvePluginsToInstall([], false, DEVFLOW_PLUGINS))).not.toContain('devflow-ambient');
+  it('uses the starter commands when there is no selection', () => {
+    expect(names(resolvePluginsToInstall(null, false, DEVFLOW_PLUGINS))).toEqual([
+      'devflow-core-skills', 'devflow-plan', 'devflow-implement', 'devflow-code-review', 'devflow-resolve',
+    ]);
   });
 
-  it('fresh default selection with ambient ON installs devflow-ambient', () => {
-    expect(names(resolvePluginsToInstall([], true, DEVFLOW_PLUGINS))).toContain('devflow-ambient');
+  it('preserves an empty selection while ambient follows its switch', () => {
+    expect(names(resolvePluginsToInstall([], false, DEVFLOW_PLUGINS))).toEqual(['devflow-core-skills']);
+    expect(names(resolvePluginsToInstall([], true, DEVFLOW_PLUGINS))).toEqual(['devflow-core-skills', 'devflow-ambient']);
   });
 
   it('adds core-skills to the implement selection and adds ambient when the mode is on', () => {
@@ -360,8 +457,8 @@ describe('resolvePluginsToInstall', () => {
   });
 
   it.each([true, false])('a re-init seeded from the first install installs the same list (ambient %s, #388 AC-3)', (ambient) => {
-    const first = names(resolvePluginsToInstall([], ambient, DEVFLOW_PLUGINS));
-    const seed = resolveSeedPlugins(first, DEVFLOW_PLUGINS.map(p => p.name), DEVFLOW_PLUGINS);
+    const first = names(resolvePluginsToInstall(null, ambient, DEVFLOW_PLUGINS));
+    const seed = resolveSeedPlugins(first, DEVFLOW_PLUGINS);
     const second = names(resolvePluginsToInstall(
       [...seed.workflowPlugins, ...seed.languagePlugins], ambient, DEVFLOW_PLUGINS,
     ));
@@ -388,20 +485,10 @@ describe('resolveInitSeed', () => {
     expect(seed.workflowPlugins.length).toBeGreaterThan(0);
   });
 
-  it('view-mode: settings.json non-default wins over manifest', () => {
-    // view-mode lives in flags['view-mode'] (Phase 6 — no deprecated viewMode field)
-    const manifest = makeManifest({ features: { ...makeManifest().features, flags: { ...makeManifest().features.flags, 'view-mode': 'verbose' } } });
-    const settings = JSON.stringify({ viewMode: 'focus' });
-    const seed = resolveInitSeed(manifest, settings, DEVFLOW_PLUGINS);
-    expect(readViewMode(seed.flags)).toBe('focus'); // settings beats manifest
-  });
-
-  it('view-mode: manifest used when settings.json has no viewMode or "default"', () => {
-    // view-mode lives in flags['view-mode'] (Phase 6)
-    const manifest = makeManifest({ features: { ...makeManifest().features, flags: { ...makeManifest().features.flags, 'view-mode': 'verbose' } } });
-    const settings = JSON.stringify({ viewMode: 'default' });
-    const seed = resolveInitSeed(manifest, settings, DEVFLOW_PLUGINS);
-    expect(readViewMode(seed.flags)).toBe('verbose'); // settings 'default' → fall through to manifest
+  it.each(['focus', 'default'])('seeds view mode off when the saved payload differs from %s', viewMode => {
+    const manifest = makeManifest({ features: { ...makeManifest().features, flags: { 'view-mode': 'verbose' } } });
+    const seed = resolveInitSeed(manifest, JSON.stringify({ viewMode }), DEVFLOW_PLUGINS);
+    expect(readViewMode(seed.flags)).toBe('default');
   });
 
   it('view-mode: falls back to "default" when neither settings nor manifest has one', () => {
@@ -607,18 +694,20 @@ describe('resolveInitSeed — re-init composability (WS1)', () => {
   });
 
   describe('resolveUnaskedPlugins', () => {
-    const workflowDefaults = resolveSeedPlugins(null, undefined, DEVFLOW_PLUGINS).workflowPlugins;
+    const workflowDefaults = resolveSeedPlugins(null, DEVFLOW_PLUGINS).workflowPlugins;
 
-    it.each([
-      ['no saved settings', null],
-      ['a HUD-only install, which saved no plugin', { workflowPlugins: [], languagePlugins: [] }],
-    ])('%s gives the defaults and the languages of the project', (_, saved) => {
-      expect(resolveUnaskedPlugins(saved, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual([...workflowDefaults, 'devflow-go']);
+    it('uses the defaults and detected languages when no selection is saved', () => {
+      expect(resolveUnaskedPlugins(null, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual([...workflowDefaults, 'devflow-go']);
     });
 
-    it('a saved selection stays as it is', () => {
-      const saved = { workflowPlugins: ['devflow-plan'], languagePlugins: ['devflow-rust'] };
-      expect(resolveUnaskedPlugins(saved, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual(['devflow-plan', 'devflow-rust']);
+    it.each([
+      { workflowPlugins: ['devflow-plan'], languagePlugins: ['devflow-rust'] },
+      { workflowPlugins: ['devflow-plan'], languagePlugins: [] },
+      { workflowPlugins: [], languagePlugins: [] },
+    ])('keeps the saved selection %j', saved => {
+      expect(resolveUnaskedPlugins(saved, ['devflow-go'], DEVFLOW_PLUGINS)).toEqual([
+        ...saved.workflowPlugins, ...saved.languagePlugins,
+      ]);
     });
   });
 
@@ -1241,96 +1330,23 @@ describe('init.ts tracker lifecycle call sites', () => {
 describe('init tracker question wiring', () => {
   const QUESTIONS_SOURCE = new URL('../src/cli/commands/init-questions.ts', import.meta.url);
 
-  /**
-   * Named collector: the `shouldRunTrackerStep({...})` call, verbatim.
-   *
-   * Throws rather than returning null — every assertion below reads this call,
-   * so a renamed predicate would otherwise leave them examining an empty string
-   * and passing.
-   */
-  function trackerGateCall(source: string): string {
-    const call = /shouldRunTrackerStep\(\{[\s\S]*?\}\)/.exec(source);
-    if (call === null) {
-      throw new Error(
-        'Cannot find the shouldRunTrackerStep call in init-questions.ts',
-      );
-    }
-    return call[0];
+  function trackerGateCall(source: string): string | null {
+    return /await runTrackerStepAt\(\s*([^\n]+)/.exec(source)?.[1] ?? null;
   }
 
-  /** Named collector: the `mode` argument line of a gate call, trimmed, or null. */
-  function gateModeArgument(call: string): string | null {
-    return call.split('\n').map(l => l.trim()).find(l => /^mode\s*[,:]/.test(l)) ?? null;
-  }
-
-  it('hands the gate the caller\'s mode, never a literal', async () => {
+  it('uses the setting gate for the tracker and gives the flag precedence', async () => {
     const source = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
     const call = trackerGateCall(source);
-
-    // runTrackerStepAt takes `mode` and must forward THAT. A literal collapses
-    // the gate table to one row: `mode: 'advanced'` returns true on every TTY,
-    // so a user who reached the Setup-mode prompt and chose Recommended is asked
-    // a tracker question the Recommended contract says they never see — and the
-    // 'recommended' call site still reads correctly, so nothing at the call site
-    // shows it.
-    expect(gateModeArgument(call)).toBe('mode,');
-
-    // Known-bad probe: the same collector over a copy whose gate hardcodes the
-    // mode reports the literal, so the assertion above is a statement about the
-    // shipped call rather than about a shape the collector cannot express.
-    const wounded = call.replace('mode,', "mode: 'advanced',");
-    expect(wounded, 'the mutation must change the call, or it is not this mutation').not.toBe(call);
-    expect(gateModeArgument(wounded)).toBe("mode: 'advanced',");
+    expect(call).toContain("askSetting('tracker', overrides.tracker !== undefined)");
+    const wounded = source.replace("askSetting('tracker', overrides.tracker !== undefined)", 'true');
+    expect(trackerGateCall(wounded)).not.toBe(call);
   });
 
-  it('gates both wizard paths on the one shared shouldRunTrackerStep predicate', async () => {
+  it('runs the tracker step at one call site', async () => {
     const source = await fs.readFile(QUESTIONS_SOURCE, 'utf-8');
-    expect(source.match(/shouldRunTrackerStep\(\{/g)).toHaveLength(1);
     expect(source.match(/await runTrackerStepAt\(/g)).toHaveLength(1);
     expect(source.match(/await runTrackerStep\(\{/g)).toHaveLength(1);
     expect(source).toContain('overrides.tracker, prompts, emitMessages');
-  });
-});
-
-// ── resolveExistingAttributionSuppression ─────────────────────────────────────
-
-describe('resolveExistingAttributionSuppression (D27)', () => {
-  it('returns true when exact devflow attribution shape present', () => {
-    const settings = JSON.stringify({ attribution: { commit: '', pr: '' } });
-    expect(resolveExistingAttributionSuppression(settings)).toBe(true);
-  });
-
-  it('returns undefined when attribution key is absent', () => {
-    const settings = JSON.stringify({ other: 'value' });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
-  });
-
-  it('returns undefined for custom attribution object (shape guard)', () => {
-    const settings = JSON.stringify({ attribution: { commit: 'My Org', pr: 'My Org' } });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
-  });
-
-  it('returns undefined for string attribution (legacy/custom)', () => {
-    const settings = JSON.stringify({ attribution: 'Devflow' });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
-  });
-
-  it('returns undefined for attribution with extra keys (not exact shape)', () => {
-    const settings = JSON.stringify({ attribution: { commit: '', pr: '', extra: 'value' } });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
-  });
-
-  it('returns undefined for attribution with non-empty strings', () => {
-    const settings = JSON.stringify({ attribution: { commit: 'x', pr: '' } });
-    expect(resolveExistingAttributionSuppression(settings)).toBeUndefined();
-  });
-
-  it('returns undefined on malformed JSON', () => {
-    expect(resolveExistingAttributionSuppression('not json')).toBeUndefined();
-  });
-
-  it('returns undefined for empty settings string', () => {
-    expect(resolveExistingAttributionSuppression('')).toBeUndefined();
   });
 });
 
@@ -1342,11 +1358,11 @@ describe('resolveInitSeed — suppress-attribution seeding (D27)', () => {
     expect(seed.flags['suppress-attribution']).toBe(false);
   });
 
-  it('settings.json with exact devflow attribution → seeds true (overrides manifest false)', () => {
+  it('keeps a saved off choice even when the on payload is present', () => {
     const settings = JSON.stringify({ attribution: { commit: '', pr: '' } });
     const manifest = makeManifest({ features: { ...makeManifest().features, flags: { 'suppress-attribution': false } } });
     const seed = resolveInitSeed(manifest, settings, DEVFLOW_PLUGINS);
-    expect(seed.flags['suppress-attribution']).toBe(true);
+    expect(seed.flags['suppress-attribution']).toBe(false);
   });
 
   it('manifest has suppress-attribution:true, no exact settings shape → seeds true', () => {
@@ -1375,14 +1391,12 @@ describe('resolveInitSeed — suppress-attribution seeding (D27)', () => {
     expect(seed.flags['suppress-attribution']).toBe(false);
   });
 
-  it('manifest has suppress-attribution: null (deliberate unset) → resolves to false', () => {
-    // null = known + deliberately unset. For this boolean flag, null and false
-    // both delete the target settings key; the resolved seed must be exactly false.
+  it('keeps a saved null if the disk has no attribution', () => {
     const manifest = makeManifest({
       features: { ...makeManifest().features, flags: { 'suppress-attribution': null, tui: true } },
     });
     const seed = resolveInitSeed(manifest, JSON.stringify({}), DEVFLOW_PLUGINS);
-    expect(seed.flags['suppress-attribution']).toBe(false);
+    expect(seed.flags['suppress-attribution']).toBeNull();
     // Non-vacuity: neighbouring flag from prior manifest survives unchanged.
     expect(seed.flags['tui']).toBe(true);
   });
@@ -1401,12 +1415,13 @@ describe('resolveInitSeed — D-ADOPT-RESPECTS-USER (subagent-cache-5m)', () => 
     makeManifest({ features: { ...makeManifest().features, flags } });
   const settingsWith = (value: unknown): string => JSON.stringify({ subagentPromptCacheTtl: value });
 
-  it('re-init over a user "1h" with the flag absent from the manifest → seeds OFF (AC-203)', () => {
+  it('leaves an unclaimed default-on flag out of the seed beside a different hand value', () => {
     const seed = resolveInitSeed(withFlags({ tui: true }), settingsWith('1h'), DEVFLOW_PLUGINS);
+    expect(seed.requestedFlags).not.toHaveProperty(FLAG);
     expect(seed.flags[FLAG]).toBe(false);
     // Non-vacuity: neighbours of the same manifest are untouched by the rule.
     expect(seed.flags['tui']).toBe(true);
-    expect(seed.flags['prompt-caching-1h']).toBe(true);
+    expect(seed.flags).not.toHaveProperty('prompt-caching-1h');
   });
 
   it('no manifest at all but a user "1h" on disk → seeds OFF', () => {
@@ -1419,12 +1434,13 @@ describe('resolveInitSeed — D-ADOPT-RESPECTS-USER (subagent-cache-5m)', () => 
     expect(resolveInitSeed(null, settingsWith(null), DEVFLOW_PLUGINS).flags[FLAG]).toBe(false);
   });
 
-  it('flag absent and no key on disk → adopted at the default (ON)', () => {
-    expect(resolveInitSeed(withFlags({ tui: true }), JSON.stringify({}), DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
+  it('an active default with no disk value is seeded only for fresh installs', () => {
+    expect(resolveInitSeed(withFlags({ tui: true }), '{}', DEVFLOW_PLUGINS).flags).not.toHaveProperty(FLAG);
     expect(resolveInitSeed(null, JSON.stringify({}), DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
   });
 
-  it('flag absent and the managed "5m" on disk → adopted ON', () => {
+  it('shows a matching hand value in the seed without requesting the flag', () => {
+    expect(resolveInitSeed(withFlags({ tui: true }), settingsWith('5m'), DEVFLOW_PLUGINS).requestedFlags).not.toHaveProperty(FLAG);
     expect(resolveInitSeed(withFlags({ tui: true }), settingsWith('5m'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
   });
 
@@ -1433,10 +1449,10 @@ describe('resolveInitSeed — D-ADOPT-RESPECTS-USER (subagent-cache-5m)', () => 
     expect(resolveInitSeed(null, '', DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
   });
 
-  it('a flag the manifest already records keeps its recorded value over a user "1h"', () => {
-    expect(resolveInitSeed(withFlags({ [FLAG]: true }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(true);
+  it('seeds off for any saved value beside a user "1h"', () => {
+    expect(resolveInitSeed(withFlags({ [FLAG]: true }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(false);
     expect(resolveInitSeed(withFlags({ [FLAG]: false }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(false);
-    expect(resolveInitSeed(withFlags({ [FLAG]: null }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBeNull();
+    expect(resolveInitSeed(withFlags({ [FLAG]: null }), settingsWith('1h'), DEVFLOW_PLUGINS).flags[FLAG]).toBe(false);
   });
 
   it('--reset overwrites: the emptied settings snapshot seeds the flag ON (a reset restores factory defaults)', () => {

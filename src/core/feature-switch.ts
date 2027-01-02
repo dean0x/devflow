@@ -148,12 +148,22 @@ export function isMachineFeatureOn(rawManifest: unknown, feature: MachineFeature
   if (!isJsonObject(rawManifest)) return true;
   const features = rawManifest.features;
   if (!isJsonObject(features)) return true;
+  return readStoredMachineFeature(features, feature) ?? true;
+}
+
+/** Return the stored switch, without a default for an absent or invalid value. */
+export function readStoredMachineFeature(
+  features: Readonly<Record<string, unknown>>,
+  feature: MachineFeature,
+): boolean | undefined {
   const current = CURRENT_KEYS[feature]
+    .filter((key) => Object.hasOwn(features, key))
     .map((key) => features[key])
     .filter((value): value is boolean => typeof value === 'boolean');
   if (current.length > 0) return !current.includes(false);
   const legacyKey = LEGACY_KEYS[feature];
-  return legacyKey === undefined || features[legacyKey] !== false;
+  const legacy = legacyKey === undefined || !Object.hasOwn(features, legacyKey) ? undefined : features[legacyKey];
+  return typeof legacy === 'boolean' ? legacy : undefined;
 }
 
 /**
