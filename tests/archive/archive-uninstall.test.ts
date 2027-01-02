@@ -12,7 +12,9 @@ import { scriptsDir } from '../../src/core/assets.js';
 import { sandboxEnv } from '../helpers.js';
 import { fillArchiveConsent } from './full-consent.js';
 
-const VERSION = '1.2.3';
+const VERSION = '0.2.5';
+const STORE_RECORD = '{"schema":1,"project_id":"archive-test","managed":true}';
+const STORE_SIZE = Buffer.byteLength(STORE_RECORD) + Buffer.byteLength('data');
 const FAKE_BIN = `
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -102,6 +104,7 @@ function makeProject(name: string, state: 'on' | 'no' = 'on'): string {
   const change = state === 'on' ? consent.value.projectYes(devflowDir, key, VERSION) : consent.value.projectForbidden(devflowDir, key);
   expect(change.ok).toBe(true);
   mkdirSync(join(key, 'archive-store'));
+  writeFileSync(join(key, 'archive-store', 'project.json'), STORE_RECORD);
   writeFileSync(join(key, 'archive-store', 'data'), 'data');
   writeFileSync(join(key, 'devflow-archive-code'), 'IO_ERROR\n');
   return key;
@@ -140,6 +143,19 @@ function replaceArchiveWithLink(): string {
 }
 
 describe('full archive uninstall', () => {
+  it('leaves the stand-alone store and its hooks on full uninstall', async () => {
+    installBundle();
+    const key = makeProject('one');
+    const record = join(key, 'archive-store', 'project.json');
+    const before = '{"schema":1,"project_id":"stand-alone"}';
+    writeFileSync(record, before);
+
+    expect(await run()).toBe('complete');
+
+    neverRun();
+    expect(readFileSync(record, 'utf8')).toBe(before);
+  });
+
   it('completes after the consent writer refuses another project yes', async () => {
     installBundle();
     const key = makeProject('one');
@@ -367,8 +383,8 @@ describe('full archive uninstall', () => {
     utimesSync(join(archiveDir, 'consent.lock'), new Date(0), new Date(0));
     const confirm = vi.fn<ConfirmPrompt>().mockImplementation(async () => {
       const before = output.join('');
-      expect(before).toContain(`${join(first, 'archive-store')}, 4 bytes`);
-      expect(before).toContain(`${join(second, 'archive-store')}, 4 bytes`);
+      expect(before).toContain(`${join(first, 'archive-store')}, ${STORE_SIZE} bytes`);
+      expect(before).toContain(`${join(second, 'archive-store')}, ${STORE_SIZE} bytes`);
       expect(before).toMatch(/all worktrees of each clone share/i);
       return false;
     });
@@ -377,7 +393,7 @@ describe('full archive uninstall', () => {
     expect(calls()).toEqual([['one', 'uninstall'], ['two', 'uninstall']]);
     const text = output.join('');
     for (const key of [first, second]) {
-      expect(text).toContain(`The store stays: ${join(key, 'archive-store')}, 4 bytes. Deletion of the clone deletes it too. To delete it later, delete this folder.`);
+      expect(text).toContain(`The store stays: ${join(key, 'archive-store')}, ${STORE_SIZE} bytes. Deletion of the clone deletes it too. To delete it later, delete this folder.`);
       expect(existsSync(join(key, 'archive-store'))).toBe(true);
       expect(existsSync(join(key, 'devflow-archive-code'))).toBe(false);
     }
@@ -582,13 +598,13 @@ describe('full archive uninstall', () => {
     expect(plan).toContain(join(archiveDir, VERSION));
     expect(plan).toContain(join(archiveDir, 'compile-cache'));
     expect(plan).toContain(join(key, 'devflow-archive-code'));
-    expect(plan).toContain(`The store stays: ${join(key, 'archive-store')}, 4 bytes.`);
+    expect(plan).toContain(`The store stays: ${join(key, 'archive-store')}, ${STORE_SIZE} bytes.`);
     const storeLine = async (keepDocs: boolean) => {
       output.length = 0;
       expect(await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [], keepDocs })).toBe(true);
       return output.join('').split('\n').filter(line => line.includes(join(key, 'archive-store'))).join();
     };
-    expect(await storeLine(false)).toContain('4 bytes (if confirmed)');
+    expect(await storeLine(false)).toContain(`${STORE_SIZE} bytes (if confirmed)`);
     expect(await storeLine(true)).toContain('The store stays:');
     expect(existsSync(join(home, 'archive-calls'))).toBe(false);
     expect(readFileSync(consentPath()).equals(before)).toBe(true);

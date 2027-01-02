@@ -22,7 +22,7 @@ export interface ArchiveConsentDeps {
 }
 
 interface ArchiveGrantOptions extends ArchiveConsentDeps {
-  readonly check?: () => boolean;
+  readonly check?: (version: string) => boolean;
 }
 
 export type ArchiveConsentState = { readonly kind: 'missing' } | { readonly kind: 'valid'; readonly consent: ArchiveConsent };
@@ -49,8 +49,8 @@ export interface ArchiveConsentModule {
   archiveConsentIsOn(consent: ArchiveConsent): boolean;
   projectHasConsent(consent: ArchiveConsent, projectKey: string, now?: Date): boolean;
   machineYes(devflowDir: string, version: string, options?: ArchiveConsentDeps & {
-    readonly keepProjectOff?: string;
-    readonly projectGrant?: { readonly key: string; readonly check: () => boolean };
+    readonly keepProjectOff?: () => boolean;
+    readonly projectGrant?: { readonly key: string; readonly check: (version: string) => boolean };
   }): ArchiveConsentChange;
   recommendedYes(devflowDir: string, version: string, expected: ArchiveConsentSnapshot): ArchiveConsentChange;
   machineOff(devflowDir: string, refreshRevision?: boolean): ArchiveConsentChange;

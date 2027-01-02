@@ -10,7 +10,7 @@ import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { useWarmFakeExecutables } from '../helpers/warm-fake-executable.js';
 
 const SUBPROCESS_TIMEOUT_MS = 60_000;
-const VERSION = '1.2.3';
+const VERSION = '0.2.5';
 const PROJECT_RECORD = {
   schema: 1, project_id: '00000000-0000-4000-8000-000000000001', created_at: '2026-12-01T00:00:00Z', remote: null,
 };
@@ -195,11 +195,12 @@ function writePackage(version: string): void {
 function run(args: string[], opts: {
   cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string;
   runtime?: string; wizard?: string; archiveAnswer?: 'yes' | 'no';
-  recordAtResolution?: string; lateSession?: string; manifest?: string;
+  recordAtResolution?: string; lateSession?: string; manifest?: string; consentLog?: string;
 } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
+  const consentTrace = opts.consentLog === undefined ? [] : ['--import', join(root, 'trace-consent.mjs')];
   const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, ...terminal, requireBuiltCli(), ...args]), {
+  const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, ...terminal, ...consentTrace, requireBuiltCli(), ...args]), {
     cwd: opts.cwd ?? repo,
     env: sandboxEnv(home, {
       TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : (opts.manifest ?? join(modules, '@dean0x', 'archive', 'package.json')),
@@ -429,11 +430,75 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
 
     expect(result.status).toBe(args.includes('--project') ? 1 : 0);
     expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
-    expect(out(result)).toContain('The archive stays off for this project.');
+    expect(out(result)).toContain('Unified long-term memory stays off for this project.');
     expect(out(result)).not.toContain(forgetCommand);
     if (args.includes('--project')) expect(existsSync(consentFile)).toBe(false);
-    else expect(stored().projects).toEqual({});
-    expect(calls()).toEqual([]);
+    else expect(stored()).toMatchObject({ all: true, projects: { [key()]: { state: 'no' } } });
+    expect(calls().map(call => call.args[0])).not.toContain('init');
+  });
+
+  it('saves the machine yes and the project refusal together', () => {
+    writeSessions(true);
+    const log = join(root, 'consent-log');
+    writeFileSync(join(root, 'trace-consent.mjs'), `
+import fs from 'node:fs';
+const rename = fs.renameSync;
+fs.renameSync = (from, to) => {
+  rename(from, to);
+  if (to === ${JSON.stringify(consentFile)}) fs.appendFileSync(${JSON.stringify(log)}, fs.readFileSync(to, 'utf8').trim() + '\\n');
+};
+`);
+
+    ok(archiveWith(['--enable'], { consentLog: log }));
+
+    const writes = readFileSync(log, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ all: true, projects: { [key()]: { state: 'no' } } });
+  });
+
+  it('leaves stand-alone hooks in place on a project off', () => {
+    ok(archive(...yes));
+    writeFileSync(join(key(), 'archive-store', 'project.json'), JSON.stringify(PROJECT_RECORD));
+    const before = calls().length;
+
+    ok(archive(...no));
+
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(existsSync(hooks())).toBe(true);
+    expect(calls()).toHaveLength(before);
+  });
+
+  it('keeps the project off when a newer Archive is selected', () => {
+    writeSessions(true);
+    ok(archive('--enable'));
+    const refused = stored().projects[key()];
+    expect(refused?.state).toBe('no');
+    writePackage('0.4.0');
+    const before = calls().length;
+
+    ok(archive('--enable'));
+
+    expect(stored()).toMatchObject({ all: true, bundle: '0.4.0', projects: { [key()]: refused } });
+    expect(calls()).toHaveLength(before);
+  });
+
+  it.each([yes, ['--enable']].map(args => ({ args })))('uses the new Archive for format 2 and other sessions on $args', ({ args }) => {
+    seedSavedArchive(VERSION, true);
+    writeSessions(true);
+    const db = join(key(), 'archive-store', 'curation', 'curation.db');
+    mkdirSync(dirname(db));
+    const header = Buffer.alloc(100);
+    header.write('SQLite format 3\0');
+    header.writeUInt32BE(2, 60);
+    writeFileSync(db, header);
+    writePackage('0.4.0');
+    const before = calls().length;
+
+    ok(archive(...args));
+
+    expect(stored()).toMatchObject({ bundle: '0.4.0', projects: { [key()]: { state: 'on' } } });
+    expect(calls().slice(before).map(call => call.args[0])).toEqual(['init', 'doctor']);
+    expect(readFileSync(db)).toEqual(header);
   });
 
   it.each([
@@ -450,7 +515,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
 
     ok(result);
     expect(out(result)).toContain(cause);
-    expect(out(result)).toContain('The archive stays off for this project.');
+    expect(out(result)).toContain('Unified long-term memory stays off for this project.');
     expect(out(result)).not.toContain(forgetCommand);
   });
 
@@ -572,7 +637,7 @@ esac
     expect(result.status).toBe(1);
     expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(out(result)).toContain('ARCHIVE_OTHER_SESSIONS');
-    expect(out(result)).toContain('The archive stays off for this project.');
+    expect(out(result)).toContain('Unified long-term memory stays off for this project.');
     expect(out(result)).not.toContain(forgetCommand);
     expect(calls()).toEqual(runtime === 'missing'
       ? [...before, { args: ['uninstall'], state: 'no', cwd: repo, file: consentFile }]
@@ -634,11 +699,14 @@ esac
     'turns the archive off when the store cannot be checked ($args)', ({ args, state }) => {
       ok(archive('--enable'));
       writeFileSync(join(repo, '.git', 'archive-store', 'project.json'), '{');
+      const before = calls().length;
 
-      ok(archive(...args));
+      const result = archive(...args);
 
       expect(stored().projects[join(repo, '.git')]?.state).toBe(state);
-      expect(calls().at(-1)?.args).toEqual(['uninstall']);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('ARCHIVE_NEEDS_UPDATE');
+      expect(calls()).toHaveLength(before);
     });
 
   it('warns that earlier project choices are lost when enable replaces invalid consent', () => {
@@ -904,7 +972,8 @@ esac
     else if (record === 'non-text ID') writeFileSync(meta, '{"schema":1,"project_id":1}');
     else if (record === 'oversized record') writeFileSync(meta, valid.padEnd(64 * 1024 + 1));
     const off = archive(...no);
-    ok(off);
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(off.status).toBe(record === 'missing' ? 0 : 1);
     expect(off.stdout).not.toContain(legacy);
     rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
     const manual = archiveWith(purge, { terminal: true, input: 'yes\n' });
@@ -1108,6 +1177,38 @@ esac
     expect(calls()).toHaveLength(callsBefore);
   });
 
+  it.each([yes, ['--enable']].flatMap(args => [
+    { args, saved: '0.4.0', packaged: VERSION, reason: `the older Archive ${VERSION}` },
+    { args, saved: VERSION, packaged: '0.3.0', reason: 'does not know if both have the same limits' },
+  ]))('refuses $args from $saved to $packaged before showing the terms', ({ args, saved, packaged, reason }) => {
+    seedSavedArchive(saved, true);
+    writePackage(packaged);
+    const before = readFileSync(consentFile);
+    const callsBefore = calls().length;
+
+    const result = archive(...args);
+
+    expect(result.status).toBe(1);
+    expect(keptLines(result)).toHaveLength(1);
+    expect(out(result)).toContain(reason);
+    expect(out(result)).toContain('npx devflow-kit@latest init');
+    expect(out(result)).not.toContain('Parts go to Claude to write lessons.');
+    expect(readFileSync(consentFile)).toEqual(before);
+    expect(existsSync(join(devflow, 'archive', packaged))).toBe(false);
+    expect(calls()).toHaveLength(callsBefore);
+  });
+
+  it.each(['available', 'missing'])('shows the saved and packaged versions with the package %s', runtime => {
+    seedSavedArchive('0.4.0', true);
+    writePackage(VERSION);
+
+    const result = archiveWith(['--status', '--project'], { runtime });
+
+    ok(result);
+    expect(out(result)).toContain('Saved Archive version: 0.4.0');
+    expect(out(result)).toContain(`Packaged Archive version: ${runtime === 'missing' ? 'not available' : VERSION}`);
+  });
+
   it.each(passiveInitModes)('updates only the version when terms are higher in $mode', ({ args }) => {
     const prior = seedSavedArchive('0.2.5', true);
     const other = join(makeRepo('other'), '.git');
@@ -1213,8 +1314,17 @@ esac
     writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
     git(repo, 'add', '-f', '.devflow/project.json');
     git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
-    ok(archive(...yes));
-    expect(stored()).toMatchObject({ bundle: '0.4.0', projects: { [join(repo, '.git')]: { state: 'no' } } });
+    const refused = archive(...yes);
+    expect(refused.status).toBe(1);
+    expect(keptLines(refused)).toHaveLength(1);
+    expect(stored().projects[key()]?.state).toBe('on');
+
+    const start = spawnSync(process.execPath, [join(devflow, 'scripts', 'archive-start.cjs'), devflow, repo, key()], {
+      cwd: repo, env: sandboxEnv(home), timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
+    });
+
+    expect(start.status, start.stderr.toString()).toBe(0);
+    expect(stored()).toMatchObject({ bundle: '0.4.0', projects: { [key()]: { state: 'no' } } });
   });
 
   it('completes init without a promise of storage after an off during setup', () => {

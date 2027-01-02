@@ -16,7 +16,8 @@ export interface ArchiveRun {
 }
 
 export type ArchiveStoreBlock =
-  | { readonly kind: 'stand-alone' | 'store-unavailable'; readonly code: 'ARCHIVE_NEEDS_UPDATE' }
+  | { readonly kind: 'stand-alone'; readonly code: 'ARCHIVE_NEEDS_UPDATE' }
+  | { readonly kind: 'store-unavailable'; readonly code: 'ARCHIVE_NEEDS_UPDATE'; readonly format?: true }
   | {
     readonly kind: 'other-sessions';
     readonly code: 'ARCHIVE_OTHER_SESSIONS';
@@ -48,7 +49,7 @@ export interface ArchiveDoctor {
 export interface ArchiveSetupModule {
   resolveArchiveProject(cwd: string): Result<ArchiveProject, 'NO_PROJECT' | 'GIT_FAILED'>;
   readArchiveProjectPolicy(project: ArchiveProject): Result<'allowed' | 'forbidden', 'GIT_FAILED' | 'PROJECT_CONFIG_INVALID'>;
-  checkArchiveStore(project: ArchiveProject, maxSessionEntries?: number): ArchiveStoreCheck;
+  checkArchiveStore(project: ArchiveProject, version: string | undefined, maxSessionEntries?: number): ArchiveStoreCheck;
   recordStoreBlock(devflowDir: string, project: ArchiveProject, store: ArchiveStoreBlock, grantId?: string): string | undefined;
   runArchiveEntry(devflowDir: string, cwd: string, argv: readonly string[]): ArchiveRun;
   diagnoseArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveDoctor;

@@ -249,11 +249,18 @@ function change(devflowDir, transform, { createWith, version, replaceInvalid = f
 function machineYes(devflowDir, version, deps = defaults) {
   if (!bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
   return change(devflowDir, (base, bundle) => {
-    const off = Object.entries(base.projects).filter(([key, entry]) => entry.state === 'off' && key !== deps.keepProjectOff &&
-      (key !== deps.projectGrant?.key || deps.projectGrant.check()));
-    if (base.all && base.bundle === bundle && off.length === 0) return { ok: true, value: base };
-    const revived = Object.fromEntries(off.map(([key]) => [key, newEntry('on', deps)]));
-    return { ok: true, value: { ...base, all: true, bundle, projects: { ...base.projects, ...revived } } };
+    const project = deps.projectGrant;
+    if (project !== undefined && !projectKey(project.key)) return { ok: false, error: 'INVALID_CHANGE' };
+    const blocked = project !== undefined && !project.check(bundle);
+    const off = Object.entries(base.projects).filter(([key, entry]) => entry.state === 'off' && (!blocked || key !== project.key));
+    const projects = Object.fromEntries(off.map(([key]) => [key, newEntry('on', deps)]));
+    if (blocked && deps.keepProjectOff?.()) {
+      const prior = base.projects[project.key];
+      if (prior === undefined) projects[project.key] = newEntry('no', deps);
+      else if (prior.state !== 'no') projects[project.key] = { ...prior, state: 'no' };
+    }
+    if (base.all && base.bundle === bundle && Object.keys(projects).length === 0) return { ok: true, value: base };
+    return { ok: true, value: { ...base, all: true, bundle, projects: { ...base.projects, ...projects } } };
   }, { createWith: version, version, replaceInvalid: true, maxBytes: MAX_GRANT_BYTES, grantKey: deps.projectGrant?.key });
 }
 
@@ -284,10 +291,10 @@ function projectChange(devflowDir, key, state, version, deps, automatic = false)
     if (state === 'no' && deps.expectedGrantId !== undefined && (prior?.state !== 'on' || prior.id !== deps.expectedGrantId)) {
       return { ok: true, value: base };
     }
-    if (prior?.state === state && bundle === base.bundle) return { ok: true, value: base };
-    if (state === 'on' && prior?.state !== 'on' && deps.check !== undefined && !deps.check()) {
+    if (state === 'on' && deps.check !== undefined && !deps.check(bundle)) {
       return { ok: false, error: 'GRANT_BLOCKED' };
     }
+    if (prior?.state === state && bundle === base.bundle) return { ok: true, value: base };
     const entry = prior && (state === 'no' || prior.state === state)
       ? { ...prior, state }
       : newEntry(state, deps);

@@ -9,7 +9,8 @@ import { scriptsDir } from '../../src/core/assets.js';
 import { sandboxEnv } from '../helpers.js';
 
 const TIMEOUT = 60_000;
-const VERSION = '1.2.3';
+const VERSION = '0.2.5';
+const NEW_VERSION = '0.4.0';
 const PROJECT_RECORD = {
   schema: 1, project_id: '00000000-0000-4000-8000-000000000001', created_at: '2026-12-01T00:00:00Z', remote: null,
 };
@@ -151,22 +152,24 @@ beforeEach(() => {
   cpSync(scriptsDir(), dirname(helper), { recursive: true });
   git(repo, 'init', '-q');
   git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial commit', '--allow-empty');
-  const bundle = join(devflow, 'archive', VERSION);
-  mkdirSync(bundle, { recursive: true, mode: 0o700 });
-  writeFileSync(join(bundle, 'package.json'), '{"type":"module"}');
-  writeFileSync(join(bundle, 'bin.js'), fakeArchive);
+  for (const version of [VERSION, NEW_VERSION]) {
+    const bundle = join(devflow, 'archive', version);
+    mkdirSync(bundle, { recursive: true, mode: 0o700 });
+    writeFileSync(join(bundle, 'package.json'), '{"type":"module"}');
+    writeFileSync(join(bundle, 'bin.js'), fakeArchive);
+  }
 });
 afterEach(() => rmSync(scratch, { recursive: true, force: true }));
 
 const supported = process.platform === 'darwin' || process.platform === 'linux';
 describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
-  it('leaves the stand-alone archive and its hooks as they are', async () => {
+  it.each([VERSION, NEW_VERSION])('leaves the stand-alone archive and its hooks as they are with %s', async version => {
     const record = makeStore(false);
     const settings = join(repo, '.claude', 'settings.json');
     mkdirSync(dirname(settings));
     writeFileSync(settings, '{"hooks":{"SessionStart":[]}}\n');
     put('module-hooks', 'stand-alone hooks');
-    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    expect(consent.machineYes(devflow, version).ok).toBe(true);
     const paths = [record, settings, join(devflow, 'archive', 'consent.json')];
     const before = paths.map(file => readFileSync(file));
 
@@ -176,6 +179,56 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(get('module-hooks')).toBe('stand-alone hooks');
     expect(ready('calls')).toBe(false);
     expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+  });
+
+  it.each(['format 2', 'bad magic', 'short header', 'unreadable file', 'linked file'])('does not set up an older Archive with %s', async issue => {
+    makeStore(true);
+    const file = join(key, 'archive-store', 'curation', 'curation.db');
+    mkdirSync(dirname(file));
+    const header = Buffer.alloc(100);
+    header.write(issue === 'bad magic' ? 'not SQLite' : 'SQLite format 3\0');
+    header.writeUInt32BE(issue === 'format 2' ? 2 : 1, 60);
+    if (issue === 'linked file') {
+      const outside = join(scratch, 'other.db');
+      writeFileSync(outside, header);
+      symlinkSync(outside, file);
+    } else writeFileSync(file, issue === 'short header' ? header.subarray(0, 64) : header, { mode: issue === 'unreadable file' ? 0 : 0o600 });
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(calls()).toEqual([]);
+    expect(latestConsent().projects).toEqual({});
+    expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+  });
+
+  it('sets up an older Archive with store format 1', async () => {
+    makeStore(true);
+    const file = join(key, 'archive-store', 'curation', 'curation.db');
+    mkdirSync(dirname(file));
+    const header = Buffer.alloc(4096);
+    header.write('SQLite format 3\0');
+    header.writeUInt32BE(1, 60);
+    writeFileSync(file, header);
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(ready('module-hooks')).toBe(true);
+    expect(readFileSync(file)).toEqual(header);
+  });
+
+  it('sets up a newer Archive without a project refusal for other sessions', async () => {
+    const month = makeSessionFolder();
+    writeFileSync(join(month, 'other.jsonl'), 'Other session');
+    writeFileSync(join(month, 'other.agent.json'), '{}');
+    expect(consent.machineYes(devflow, NEW_VERSION).ok).toBe(true);
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(latestConsent().projects[key]?.state).toBe('on');
+    expect(ready('module-hooks')).toBe(true);
+    expect(readFileSync(join(month, 'other.jsonl'), 'utf8')).toBe('Other session');
   });
 
   it('keeps the stand-alone archive hooks when the project does not permit the Devflow archive', async () => {
@@ -415,7 +468,7 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     if (!setup.ok) throw new Error('Cannot load archive setup');
 
     try {
-      expect(setup.value.checkArchiveStore({ root: repo, key })).toEqual({
+      expect(setup.value.checkArchiveStore({ root: repo, key }, VERSION)).toEqual({
         kind: mode === 'stand-alone' ? 'stand-alone' : 'store-unavailable', code: 'ARCHIVE_NEEDS_UPDATE',
       });
     } finally {
@@ -427,7 +480,7 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     const folder = makeSessionFolder();
     for (let index = 0; index < 4097; index++) writeFileSync(join(folder, `${index}.jsonl`), '');
     const setup = loadArchiveSetup();
-    expect(setup.ok && setup.value.checkArchiveStore({ root: repo, key })).toEqual({ kind: 'ready' });
+    expect(setup.ok && setup.value.checkArchiveStore({ root: repo, key }, VERSION)).toEqual({ kind: 'ready' });
   });
 
   it('checks the year, month and session within one limit', () => {
@@ -435,9 +488,9 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     const setup = loadArchiveSetup();
     if (!setup.ok) throw new Error('Cannot load archive setup');
     const project = { root: repo, key };
-    expect(setup.value.checkArchiveStore(project, 3)).toEqual({ kind: 'ready' });
+    expect(setup.value.checkArchiveStore(project, VERSION, 3)).toEqual({ kind: 'ready' });
     for (const limit of [2, -1, 100_001, NaN]) {
-      expect(setup.value.checkArchiveStore(project, limit)).toEqual({ kind: 'store-unavailable', code: 'ARCHIVE_NEEDS_UPDATE' });
+      expect(setup.value.checkArchiveStore(project, VERSION, limit)).toEqual({ kind: 'store-unavailable', code: 'ARCHIVE_NEEDS_UPDATE' });
     }
   });
 

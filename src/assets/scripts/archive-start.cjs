@@ -26,10 +26,11 @@ function stillConsented(devflowDir, key) {
 
 function finish(devflowDir, project, code) {
   if (code === 'LOCK_BUSY') return;
-  if (stillConsented(devflowDir, project.key)) {
+  const latest = readSelected(devflowDir);
+  if (latest !== undefined && consent.projectHasConsent(latest, project.key)) {
     recordCode(project.key, code);
   } else {
-    const store = setup.checkArchiveStore(project);
+    const store = setup.checkArchiveStore(project, latest?.bundle);
     if (store.kind === 'stand-alone') { recordCode(project.key, store.code); return; }
     // Off can race with init. Only the installed entry can remove its hooks.
     setup.uninstallArchiveProject(devflowDir, project);
@@ -66,9 +67,9 @@ function start(devflowDir, cwd, key) {
   if (selected === undefined || (entry === undefined ? !selected.all : !consent.projectHasConsent(selected, key))) {
     if (entry?.state === 'no') {
       const notice = setup.readArchiveNotice(key);
-      if (notice === 'ARCHIVE_CLEANUP_PENDING\n') { retryCleanup(devflowDir, project, entry); return; }
+      if (notice === 'ARCHIVE_CLEANUP_PENDING\n') { retryCleanup(devflowDir, project, entry, selected.bundle); return; }
       if (notice === 'ARCHIVE_OTHER_SESSIONS\n') {
-        const current = setup.checkArchiveStore(project);
+        const current = setup.checkArchiveStore(project, selected.bundle);
         if (current.kind === 'other-sessions' && current.storeId === undefined) return;
       }
     }
@@ -76,7 +77,7 @@ function start(devflowDir, cwd, key) {
     return;
   }
 
-  const store = setup.checkArchiveStore(project);
+  const store = setup.checkArchiveStore(project, selected.bundle);
   // A project off must not depend on the package or on a policy read.
   if (store.kind === 'other-sessions') { recordStoreBlock(devflowDir, project, store); return; }
   const policy = setup.checkArchiveProjectPolicy(devflowDir, project);
@@ -102,8 +103,8 @@ function start(devflowDir, cwd, key) {
   let grantId;
   if (entry === undefined) {
     let block;
-    const change = consent.automaticYes(devflowDir, key, { check() {
-      const current = setup.checkArchiveStore(project);
+    const change = consent.automaticYes(devflowDir, key, { check(version) {
+      const current = setup.checkArchiveStore(project, version);
       if (current.kind === 'ready') return true;
       block = current;
       return false;

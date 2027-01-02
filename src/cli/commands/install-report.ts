@@ -23,7 +23,6 @@ import type { ArchiveBundleError, KeptArchiveBundle } from '../../core/archive-b
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { ARCHIVE_LESSONS_LINE, ARCHIVE_NAME, ARCHIVE_STORAGE_LINE } from './archive-copy.js';
 import { DEFAULT_GATE_LEVEL, MALFORMED_GATE_LEVEL_READS_AS, parseGateLevel } from '../../core/gate-level.js';
-import { formatArchiveError } from './archive.js';
 import type { SafeDeleteInfo } from '../../core/safe-delete.js';
 import type { ProfileChange, ProfileRemoval, SafeDeleteState } from '../../core/safe-delete-install.js';
 import { INIT_SETTINGS, MOVED_DEFAULT_SWITCHES } from './init-seed.js';
@@ -46,6 +45,14 @@ export function formatArchiveBundleKept({ saved, packaged, comparison }: KeptArc
     ? `This DevFlow has the older ${packagedName}.`
     : `This DevFlow has ${packagedName} and does not know if both have the same limits.`;
   return `${outcome}${damaged ? ' The saved copy is damaged.' : ''} ${reason} To update DevFlow: npx devflow-kit@latest init`;
+}
+
+export function formatArchiveError(issue: ArchiveBundleError): string {
+  if (typeof issue === 'object') return `Replace the symbolic link at ${describeEchoedValue(issue.path, 4096)} with a regular directory to use ${ARCHIVE_NAME}.`;
+  if (issue === 'ARCHIVE_PACKAGE_UNAVAILABLE') return 'The archive package is not available.';
+  if (issue === 'UNSUPPORTED_PLATFORM') return `${ARCHIVE_NAME} needs macOS or Linux.`;
+  if (issue === 'UNSUPPORTED_NODE') return `${ARCHIVE_NAME} needs Node 22.22 or later.`;
+  return `${ARCHIVE_NAME} is not available (${issue}). Run devflow init.`;
 }
 
 export function formatInitArchiveUnavailable(error: ArchiveBundleError, staysOn: boolean): SummaryLine[] {
