@@ -2480,30 +2480,38 @@ describe('full uninstall with a routing check', () => {
 
   it.each(['full', 'local', 'plugin', 'plugin-local'])('keeps the install when the second copy fails (%s)', async mode => {
     const { repo, file } = await seedLocalCommand();
-    const local = mode === 'local' || mode === 'plugin-local';
-    const first = mode === 'local' ? file : path.join(claudeDir, 'commands', 'devflow', 'bug-analysis.md');
-    const second = mode === 'full' ? agent : path.join(local ? repo : home, '.claude', 'agents', 'devflow', 'debug.md');
-    const settings = path.join(path.dirname(path.dirname(path.dirname(second))), 'settings.json');
+    const local = mode.endsWith('local');
+    const root = local ? path.join(repo, '.claude') : claudeDir;
+    const command = local ? file : path.join(root, 'commands', 'devflow', 'bug-analysis.md');
+    const listedAgent = mode === 'full' ? agent : path.join(root, 'agents', 'devflow', 'debug.md');
+    const settings = path.join(root, 'settings.json');
     const hud = scriptCommand(path.join(local ? path.join(repo, '.devflow') : devflowDir, 'scripts', 'hud.sh'));
     const bytes = JSON.stringify({ statusLine: { type: 'command', command: hud } });
     await fs.writeFile(settings, bytes);
-    await fs.mkdir(path.dirname(first), { recursive: true });
-    await fs.mkdir(path.dirname(second), { recursive: true });
-    await fs.writeFile(first, 'user edit');
-    await fs.writeFile(second, 'second edit');
+    await fs.mkdir(path.dirname(command), { recursive: true });
+    await fs.mkdir(path.dirname(listedAgent), { recursive: true });
+    await fs.writeFile(command, 'command edit');
+    await fs.writeFile(listedAgent, 'agent edit');
     const open = fs.open.bind(fs);
+    const copies: string[] = [];
+    const backupRoot = path.join(devflowDir, BACKUP_ROOT_NAME);
     vi.spyOn(fs, 'open').mockImplementation(async (dest, flags, mode) => {
-      if (flags === 'wx' && String(dest).endsWith(path.basename(second))) throw Object.assign(new Error(), { code: 'EACCES' });
+      if (flags === 'wx' && String(dest).startsWith(backupRoot + path.sep)) {
+        copies.push(String(dest));
+        if (copies.length === 2) throw Object.assign(new Error(), { code: 'EACCES' });
+      }
       return open(dest, flags, mode);
     });
     const error = vi.spyOn(clack.log, 'error').mockImplementation(() => undefined);
-    const args = mode.startsWith('plugin') ? ['--plugin', 'bug-analysis'] : ['--scope', mode === 'local' ? 'local' : 'user'];
-    expect(await runCommand(false, [...args, '--yes'], repo)).toBe(1);
-    expect(error.mock.calls.flat().join('\n')).toContain(second);
+    const args = ['--scope', local ? 'local' : 'user', '--yes'];
+    if (mode.startsWith('plugin')) args.push('--plugin', 'bug-analysis');
+    expect(await runCommand(false, args, repo)).toBe(1);
+    expect(copies).toHaveLength(2);
+    await expect(fs.readFile(copies[0], 'utf8')).resolves.toBe('agent edit');
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`Could not save ${command} in ${copies[1]} (EACCES)`));
     await expect(fs.readFile(settings, 'utf8')).resolves.toBe(bytes);
-    await expect(fs.readFile(first, 'utf8')).resolves.toBe('user edit');
-    await expect(fs.readFile(second, 'utf8')).resolves.toBe('second edit');
-    if (mode !== 'local') await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+    await expect(fs.readFile(command, 'utf8')).resolves.toBe('command edit');
+    await expect(fs.readFile(listedAgent, 'utf8')).resolves.toBe('agent edit');
   });
 
   it('previews both scopes with their own manifest and does not heal either file', async () => {
