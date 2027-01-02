@@ -77,17 +77,29 @@ const hasOwner = stat => stat.uid === process.getuid?.();
 const isPrivateDirectory = stat => stat.isDirectory() && (isWindows() || (hasOwner(stat) && (stat.mode & 0o7777) === 0o700));
 const isPrivateFile = stat => stat.isFile() && (isWindows() ? stat.nlink === 1n : hasOwner(stat) && stat.nlink === 1 && (stat.mode & 0o7777) === 0o600);
 const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
-function whileBusy(run) {
+function stamp(path) {
+  const stat = lstatSync(path, { ...IF_ABSENT, bigint: true });
+  return stat && (stat.isDirectory() ? `${stat.dev}:${stat.ino}` : `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}:${stat.mtimeNs}`);
+}
+function watchPaths(...paths) {
+  const before = isWindows() && paths.map(stamp);
+  return () => !before || paths.every((path, i) => before[i] === stamp(path));
+}
+function whileBusy(run, ...paths) {
   if (!isWindows()) return run();
+  const unchanged = watchPaths(...paths);
   let remaining = 500;
   for (let delay = 5; remaining > 0; delay = Math.min(2 * delay, 50)) {
-    try { return run(); } catch (error) { if (!['EPERM', 'EBUSY', 'EACCES'].includes(error?.code)) throw error; }
-    const pause = Math.min(delay, remaining);
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
-    remaining -= pause;
+    try { return run(); } catch (error) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(error?.code)) throw error;
+      const pause = Math.min(delay, remaining);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+      remaining -= pause;
+      if (!unchanged()) throw error;
+    }
   }
   return run();
 }
 const gitPathToNative = (path, platform) => isWindows(platform) ? win32.normalize(path.replace(/^\/([a-z])(?:\/|$)/iu, '$1:/')) : path;
 module.exports = { isArchiveVersion, checkArchivePlatform, checkArchiveRuntime, inspectBundlePath, checkInstalledArchive,
-  isWindows, isPrivateDirectory, isPrivateFile, sameFile, whileBusy, gitPathToNative };
+  isWindows, isPrivateDirectory, isPrivateFile, sameFile, watchPaths, whileBusy, gitPathToNative };

@@ -128,6 +128,38 @@ describe('archive consent with Windows file rules', () => {
     expect(fs.readdirSync(dir)).toEqual(['consent.json']);
   });
 
+  it('does not publish or delete a replacement temporary file after a wait', () => {
+    put(JSON.stringify(model));
+    const other = join(root, 'replacement.json');
+    writeFileSync(other, 'replacement');
+    const rename = fs.renameSync;
+    let temp = '';
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(from => {
+      temp = String(from);
+      throw busyError('EPERM');
+    });
+    vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      rename(other, temp);
+      return 'timed-out';
+    });
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(saved()).toEqual(model);
+    expect(readFileSync(temp, 'utf8')).toBe('replacement');
+  });
+
+  it('uses one wait budget to remove a busy temporary file after a consent change', () => {
+    put(JSON.stringify(model));
+    const waits = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+    vi.spyOn(fs, 'unlinkSync').mockImplementation(() => { throw busyError('EBUSY'); });
+    const result = withWindows(() => consent().automaticYes(root, b, { randomId() {
+      writeFileSync(file, JSON.stringify({ ...model, all: false }));
+      return id;
+    } }));
+    expect(result).toEqual({ ok: false, error: 'WRITE_FAILED' });
+    expect(waits.mock.calls.reduce((total, call) => total + (call[3] ?? 0), 0)).toBe(500);
+    expect(saved().all).toBe(false);
+  });
+
   it('keeps a replacement consent file with the same contents', () => {
     put(JSON.stringify(model));
     const other = join(root, 'replacement.json');

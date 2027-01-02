@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { isUtf8 } = require('node:buffer');
 const { isAbsolute, join, normalize } = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
-const { isWindows, isPrivateDirectory, isPrivateFile, sameFile, whileBusy } = require('./archive-runtime.cjs');
+const { isWindows, isPrivateDirectory: privateDirectory, isPrivateFile: privateFile, sameFile, watchPaths, whileBusy } = require('./archive-runtime.cjs');
 
 const MAX_BYTES = 256 * 1024;
 const MAX_GRANT_BYTES = MAX_BYTES - 16 * 1024; // Keep room for an off: each project can add one byte.
@@ -65,16 +65,7 @@ function parseBytes(bytes) {
   return remaining === 0 ? { ok: true, value: { kind: 'valid', consent } } : invalid;
 }
 
-function privateDirectory(stat) {
-  return isPrivateDirectory(stat);
-}
-
-function privateFile(stat) {
-  return isPrivateFile(stat);
-}
-
 const ifPresent = () => ({ throwIfNoEntry: false, bigint: isWindows() });
-const fileStamp = stat => stat && [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs];
 function sameArchiveDirectory(devflowDir, parent) {
   const folder = fs.lstatSync(join(devflowDir, 'archive'), { bigint: true });
   return folder.isDirectory() && sameFile(parent, folder) && fs.lstatSync(devflowDir).isDirectory();
@@ -172,29 +163,31 @@ function publish(devflowDir, consent, stillHeld, previous, maxBytes) {
   const temp = `${path}.${defaults.randomId()}.tmp`;
   const windows = isWindows();
   const fd = fs.openSync(temp, 'wx', 0o600);
-  const clear = () => whileBusy(() => fs.unlinkSync(temp));
+  let ownTemp, clearing = false;
+  const clear = () => whileBusy(() => { if (!windows || ownTemp?.()) fs.unlinkSync(temp); });
   try {
     try {
       if (!windows) fs.fchmodSync(fd, 0o600);
       fs.writeFileSync(fd, text);
     } finally {
       fs.closeSync(fd);
+      ownTemp = watchPaths(devflowDir, join(devflowDir, 'archive'), temp);
     }
-    const before = windows ? fileStamp(fs.lstatSync(path, ifPresent())) : undefined;
+    const unchanged = watchPaths(path);
     const result = whileBusy(() => {
       // A manual edit or removal does not take our lock.
       const same = isDeepStrictEqual(readConsent(devflowDir), previous);
       const current = windows ? fs.lstatSync(path, ifPresent()) : undefined;
-      if (!same || !isDeepStrictEqual(before, fileStamp(current))) return { ok: false, error: 'CONSENT_CHANGED' };
+      if (!same || !unchanged() || !ownTemp()) return { ok: false, error: 'CONSENT_CHANGED' };
       if (!stillHeld()) return { ok: false, error: 'LOCK_BUSY' };
       if (current !== undefined && !privateFile(current)) return invalid;
       fs.renameSync(temp, path);
       return null;
     });
-    if (result !== null) clear();
+    if (result !== null) { clearing = true; clear(); }
     return result;
   } catch {
-    try { clear(); } catch { /* The consent file was not replaced. */ }
+    try { if (!windows || !clearing) clear(); } catch { /* The consent file was not replaced. */ }
     return { ok: false, error: 'WRITE_FAILED' };
   }
 }

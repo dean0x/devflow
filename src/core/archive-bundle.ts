@@ -24,13 +24,14 @@ export interface ArchiveRuntimeModule {
   checkInstalledArchive(devflowDir: string, version: string, runtime?: PlatformRuntime): Result<string, RuntimeError | ArchiveLinkError>;
   isWindows(): boolean;
   isPrivateDirectory(stat: Stats): boolean;
-  whileBusy<T>(run: () => T): T;
+  watchPaths(...paths: string[]): () => boolean;
+  whileBusy<T>(run: () => T, ...paths: string[]): T;
 }
 
 const RUNTIME_SURFACE = {
   isArchiveVersion: 'function', checkArchivePlatform: 'function', checkArchiveRuntime: 'function',
   inspectBundlePath: 'function', checkInstalledArchive: 'function',
-  isWindows: 'function', isPrivateDirectory: 'function', whileBusy: 'function',
+  isWindows: 'function', isPrivateDirectory: 'function', watchPaths: 'function', whileBusy: 'function',
 } as const satisfies Record<keyof ArchiveRuntimeModule, SurfaceKind>;
 
 export function loadArchiveRuntime(dir = scriptsDir()): Result<ArchiveRuntimeModule, EvidencePolicyLoadError> {
@@ -119,9 +120,10 @@ export function installArchiveBundle(
   if (!runtime.value.isArchiveVersion(version)) return failure;
   const supported = runtime.value.checkArchiveRuntime(binPath, undefined, version);
   if (!supported.ok) return supported;
-  const { isWindows, whileBusy } = runtime.value;
+  const { isWindows, watchPaths, whileBusy } = runtime.value;
   let stage: string | undefined;
   let displaced: string | undefined;
+  let stageIsOurs = () => false, backupIsOurs = () => !isWindows();
   let keepDisplaced = false;
   try {
     const location = runtime.value.inspectBundlePath(devflowDir, version);
@@ -144,23 +146,25 @@ export function installArchiveBundle(
     if (before.value === 'ready') return success;
 
     stage = mkdtempSync(join(dir, '.stage-'));
+    stageIsOurs = watchPaths(devflowDir, dir, stage);
     if (!stageArchiveFiles(dirname(binPath), stage, copyFile) || !lstatSync(join(stage, 'bin.js'), IF_ABSENT)?.isFile()) return failure;
     writeFileSync(join(stage, 'package.json'), '{"type":"module"}\n', { flag: 'wx', mode: 0o600 });
     if (lstatSync(target, IF_ABSENT) !== undefined) {
       const backup = mkdtempSync(join(dir, '.stage-'));
       displaced = backup;
-      if (isWindows()) whileBusy(() => rmdirSync(backup));
+      if (isWindows()) whileBusy(() => rmdirSync(backup), devflowDir, dir, backup);
       const latest = whileBusy(() => {
         const state = targetState();
         if (state.ok && state.value === 'damaged') renameSync(target, backup);
         return state;
-      });
+      }, devflowDir, dir, target, backup);
       if (!latest.ok) return latest;
       if (latest.value === 'ready') return success;
       keepDisplaced = latest.value === 'damaged';
+      if (keepDisplaced) backupIsOurs = watchPaths(devflowDir, dir, backup);
     }
     try {
-      whileBusy(renameSync.bind(undefined, stage, target));
+      whileBusy(renameSync.bind(undefined, stage, target), devflowDir, dir, stage, join(stage, 'bin.js'), join(stage, 'package.json'), target);
       stage = undefined;
     } catch {
       // A simultaneous install can publish this version first.
@@ -174,7 +178,8 @@ export function installArchiveBundle(
   } finally {
     for (const path of [stage, keepDisplaced ? undefined : displaced]) {
       if (path === undefined) continue;
-      try { whileBusy(() => rmSync(path, { recursive: true, force: true })); } catch { /* Uninstall also removes stages. */ }
+      const ours = path === stage ? stageIsOurs : backupIsOurs;
+      try { whileBusy(() => { if (ours()) rmSync(path, { recursive: true, force: true }); }); } catch { /* Uninstall also removes stages. */ }
     }
   }
 }

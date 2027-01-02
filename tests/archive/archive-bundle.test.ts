@@ -158,6 +158,40 @@ describe('archive bundle', () => {
     expect(readdirSync(archive).sort()).toEqual([V1, 'consent.json']);
   });
 
+  it.each(['publish', 'cleanup'])('leaves a replacement stage alone after a busy %s on Windows', async operation => {
+    const source = await resolveArchivePackage(fixture(V1));
+    if (!source.ok) throw new Error('Cannot resolve archive fixture');
+    const platform = process.platform;
+    const move = fs.renameSync;
+    let stage = '';
+    const busy = (path: fs.PathLike) => {
+      stage = String(path);
+      throw Object.assign(new Error('Stage is busy'), { code: 'EBUSY' });
+    };
+    const change = operation === 'publish'
+      ? vi.spyOn(fs, 'renameSync').mockImplementationOnce(busy)
+      : vi.spyOn(fs, 'rmSync').mockImplementationOnce(busy);
+    syncBuiltinESMExports();
+    const wait = vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      move(stage, join(home, 'original'));
+      mkdirSync(stage);
+      writeFileSync(join(stage, 'keep'), 'replacement');
+      return 'timed-out';
+    });
+    const copy = operation === 'cleanup' ? () => { throw new Error('Copy stopped'); } : copyFileSync;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(installArchiveBundle(devflow, source.value, copy)).toEqual({ ok: false, error: 'ARCHIVE_COPY_FAILED' });
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      wait.mockRestore();
+      change.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(existsSync(join(archive, V1))).toBe(false);
+    expect(readFileSync(join(stage, 'keep'), 'utf8')).toBe('replacement');
+  });
+
   it('accepts a bundle that another install publishes at the same time', async () => {
     const source = await resolveArchivePackage(fixture(V1));
     const winnerPackage = fixture(V1);
@@ -215,7 +249,9 @@ describe('archive bundle', () => {
     await seed(V1);
     const file = consent().consentPath(devflow);
     const bytes = readFileSync(file, 'utf8');
-    expect(await updateArchiveBundle(devflow, { packageDir: join(home, 'missing') })).toEqual({ ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' });
+    expect(await updateArchiveBundle(devflow, { packageDir: join(home, 'missing') })).toEqual({
+      ok: false, error: onWindows ? 'UNSUPPORTED_PLATFORM' : 'ARCHIVE_PACKAGE_UNAVAILABLE',
+    });
     expect(readFileSync(file, 'utf8')).toBe(bytes);
   });
 
