@@ -230,6 +230,7 @@ describe('on Windows, devflow starts only programs of the system path', { timeou
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'devflow-git-path-')));
     try {
       const repo = join(home, 'project');
+      mkdirSync(join(home, '.claude'));
       mkdirSync(repo);
       execFileSync('git', ['init', '-q'], { cwd: repo, env: sandboxEnv(home), timeout: SUBPROCESS_TIMEOUT_MS });
       copyFileSync(process.execPath, join(repo, 'git.exe'));
