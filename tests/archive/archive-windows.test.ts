@@ -301,11 +301,13 @@ describe('Windows archive store cleanup', () => {
     if (cause === 'project consent lock') {
       status = disableArchive(ctx, project, true, options);
     } else {
-      const resolve = ctx.setup.resolveArchiveProject;
-      vi.spyOn(ctx.setup, 'resolveArchiveProject').mockImplementationOnce(cwd => {
-        fs.writeFileSync(anchor, OLDER_ID);
-        return resolve(cwd);
-      });
+      if (cause === 'Git') {
+        const resolve = ctx.setup.resolveArchiveProject;
+        vi.spyOn(ctx.setup, 'resolveArchiveProject').mockImplementationOnce(cwd => {
+          fs.writeFileSync(anchor, OLDER_ID);
+          return resolve(cwd);
+        });
+      }
       expect(consent().machineOff(devflow).ok).toBe(true);
       status = cleanDisabledArchiveProjects(ctx, options);
     }
