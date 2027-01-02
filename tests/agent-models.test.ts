@@ -50,6 +50,7 @@ import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { getAllAgentNames } from '../src/core/plugins.js';
 import { resolveAgentSource } from './helpers.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as locks from '../src/core/proxy-update-lock.js';
 import { PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS } from '../src/core/provider-state-file.js';
 import { reapplyAgentMappingLocked } from '../src/core/agent-models.js';
 import { buildPickerAxes } from '../src/cli/agents-view/state.js';
@@ -722,6 +723,19 @@ describe('reapplyAgentMapping', async () => {
   }
 
   const reapplyOpts = () => ({ installDir: tmpInstallDir, devflowDir: tmpDevflowDir, proxyEnabled: true });
+
+  it('reports the lock path and code when it cannot reapply saved models', async () => {
+    const lock = path.join(tmpDevflowDir, locks.PROXY_UPDATE_LOCK_NAME);
+    const failure = { ok: false, error: 'refused', path: lock, code: 'EPERM' } as const;
+    const takeLock = vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+    try {
+      const result = await reapplyAgentMapping(reapplyOpts());
+      expect(result.warnings.join('\n')).toContain(`"${lock}" (EPERM)`);
+      expect(result.updated).toEqual([]);
+    } finally {
+      takeLock.mockRestore();
+    }
+  });
   const codeFile = () => path.join(tmpInstallDir, 'code.md');
   const savedFile = () => path.join(tmpDevflowDir, 'agent-models.json');
   const externalModel = 'kimi:k2.5';

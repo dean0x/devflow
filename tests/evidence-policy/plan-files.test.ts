@@ -1213,13 +1213,22 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       expect(fs.readFileSync(final, 'utf8') === text, 'the promoted bytes must match').toBe(true);
       expect(fs.existsSync(file)).toBe(false);
     };
-    const expectKept = (text: string, reason = 'check failed'): void => {
-      const file = stageAt(claimRun());
+    const expectSavedCut = (file: string, text: string, source: string, length: number, preview: string): void => {
+      const name = path.basename(file, '.md.part');
+      const cut = file.replace(/\.part$/, '.cut');
+      fs.writeFileSync(file, source);
+      expectPromoted(file, text,
+        `plan-files: KEPT ${name}: ${JSON.stringify(cut)}\n`
+        + `plan-files: NOTE ${name}: ${length} characters after the end line were left out: ${preview}\n`);
+      expect(fs.readFileSync(cut)).toEqual(Buffer.from(source));
+    };
+    const expectKept = (text: string, reason = 'check failed', family = 'reviews', name = 'security'): void => {
+      const file = stageAt(claimRun(family), name);
       fs.writeFileSync(file, text);
       const result = promote(file);
       const cut = file.replace(/\.part$/, '.cut');
-      expectRefusal(result, 'security', reason);
-      expect(result.stderr).toContain(`plan-files: KEPT security: ${JSON.stringify(cut)}\n`);
+      expectRefusal(result, name, reason);
+      expect(result.stderr).toContain(`plan-files: KEPT ${name}: ${JSON.stringify(cut)}\n`);
       expect(fs.existsSync(cut)).toBe(true);
       expect(fs.readFileSync(cut, 'utf8') === text, 'the staging bytes must match').toBe(true);
       expect(fs.existsSync(file)).toBe(false);
@@ -1314,6 +1323,109 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       ['research', 'research-summary', '# Research Summary\nBody\n<!-- end of research summary -->\n'],
     ] as const;
 
+    it('saves a review summary from its title after a mode heading', () => {
+      const text = '# Code Review Summary\nNo findings.\n<!-- end of review summary -->\n';
+      const file = stageAt(claimRun(), 'review-summary');
+      fs.writeFileSync(file, `## Mode: Review\n\n${text}`);
+      expectPromoted(file, text,
+        'plan-files: NOTE review-summary: 17 characters before the start line were left out: ## Mode: Review\n');
+    });
+
+    it.each(reportKinds)('saves %s/%s after a line of text', (family, name, text) => {
+      const file = stageAt(claimRun(family), name);
+      fs.writeFileSync(file, `Report follows.\n${text}`);
+      expectPromoted(file, text,
+        `plan-files: NOTE ${name}: 16 characters before the start line were left out: Report follows.\n`);
+    });
+
+    it('uses the frame at the title and keeps CRLF line ends', () => {
+      const text = cleanReview.replaceAll('\n', '\r\n');
+      const file = stageAt(claimRun());
+      fs.writeFileSync(file, `Report follows.\r\n${frame(text)}`);
+      expectPromoted(file, text,
+        'plan-files: NOTE security: 17 characters before the start line were left out: Report follows.\n');
+    });
+
+    it('keeps a research title that is also the start line of another report', () => {
+      const text = '<!-- trust: untrusted -->\n# Code Review Summary\nBody\n<!-- end of research report -->\n';
+      const file = stageAt(claimRun('research'), 'external');
+      fs.writeFileSync(file, `Report follows.\n${text}`);
+      expectPromoted(file, text,
+        'plan-files: NOTE external: 16 characters before the start line were left out: Report follows.\n');
+    });
+
+    it('keeps a second title inside a code fence after the start line', () => {
+      const text = cleanReview.replace('No findings.', '```md\n# Bug Analysis Summary\n```\nNo findings.');
+      const file = stageAt(claimRun());
+      fs.writeFileSync(file, `Report follows.\n${text}`);
+      expectPromoted(file, text,
+        'plan-files: NOTE security: 16 characters before the start line were left out: Report follows.\n');
+    });
+
+    it('keeps the exact source after a title with no end line', () => {
+      expectKept(`\nReport follows.\n${reviewStart}\nNo findings.\n\n`, 'no end line');
+    });
+
+    it.each([
+      ['a title inside a code block', `Report follows.\n\`\`\`md\n${cleanReview}\`\`\`\n`],
+      ['a second title after a draft', `Report follows.\n${reviewStart}\nDraft.\n${cleanReview}`],
+      ['a title of another kind after a draft', `Report follows.\n${reviewStart}\nDraft.\n# Bug Analysis Summary\n${reviewEnd}\n`],
+      ['a finding label before the title', `Report follows.\n- **[I1] Finding**\n${cleanReview}`],
+      ['a confidence line before the title', `Report follows.\nConfidence: 75%\n${cleanReview}`],
+      ['an end line of another kind before the title', `Report follows.\n<!-- end of bug analysis report -->\n${cleanReview}`],
+    ])('keeps the exact source with %s', (_reason, text) => {
+      expectKept(text, 'no start line');
+    });
+
+    it.each([
+      ['a plain finding label after an introduction', 'Intro.\n- [I1] HIGH: Drops updates\n'],
+      ['an indented finding label after an introduction', 'Intro.\n - **[I1] HIGH: Drops updates**\n'],
+      ['a draft for another focus', '# Performance Review Report  \nDraft.\n'],
+      ['a list fence', '- ```md\n'],
+      ['a tilde fence', '- ~~~md\n'],
+      ['a finding label', '- [I1] HIGH: Drops updates\n'],
+      ['a confidence line', 'Proof (98% cOnFiDeNcE, Functional)\n'],
+      ['a confidence word in underscores', 'Drops updates \u2014 _Confidence: 99%_\n'],
+      ['rows with a bare carriage return', 'Intro.\r# Performance Review Report\rDraft.\n'],
+      ['an end line of another kind with trailing spaces', '<!-- end of bug analysis report -->  \n'],
+      ['another focus title with trailing spaces', '# Performance Review Report  \n'],
+      ['two lines of plain text', 'Report follows.\nDetails below.\n'],
+    ])('keeps the exact source before %s', (_reason, prefix) => {
+      expectKept(prefix + cleanReview, 'no start line');
+    });
+
+    it('keeps the exact source when a list fence contains the report title', () => {
+      expectKept(`Here is an example:\n- \`\`\`md\n${frame(cleanReview)}`, 'no start line');
+    });
+
+    it('keeps the exact source when a bug finding precedes the summary', () => {
+      const text = '## Critical & High Bugs\n**Drops updates** — `file.js:9` (98% confidence, Functional)\n'
+        + '# Bug Analysis Summary\nNo findings.\n<!-- end of bug analysis summary -->\n';
+      expectKept(text, 'no start line', 'bug-analysis', 'bug-analysis-summary');
+    });
+
+    it.each([
+      ['a draft of another trust tier', 'Report follows.\n<!-- trust: untrusted -->  \n# External Research\nDraft.\n'],
+      ['a trust line with trailing spaces', '<!-- trust: untrusted -->  \n'],
+    ])('keeps the exact research source with %s before it', (_reason, prefix) => {
+      const text = prefix + '<!-- trust: trusted -->\n# Codebase Research\nOK\n<!-- end of research report -->\n';
+      expectKept(text, 'no start line', 'research', 'codebase');
+    });
+
+    it('saves after one line of text with blank lines around it', () => {
+      const file = stageAt(claimRun());
+      fs.writeFileSync(file, ` \t\r\n\nReport follows.\n\n \t\n${cleanReview}`);
+      expectPromoted(file, cleanReview,
+        'plan-files: NOTE security: 20 characters before the start line were left out: Report follows.\n');
+    });
+
+    it('keeps a second title when the report starts at the first title', () => {
+      const text = `${reviewStart}\nDraft.\n${cleanReview}`;
+      const file = stageAt(claimRun());
+      fs.writeFileSync(file, text);
+      expectPromoted(file, text);
+    });
+
     describe.each([{ form: 'clean', encode: (s: string) => s }, { form: 'framed', encode: frame }])('$form reports', ({ encode }) => {
       it.each(reportKinds)('promotes %s/%s as clean text', (family, name, text) => {
         const dir = claimRun(family);
@@ -1339,6 +1451,7 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         const file = stageAt(claimRun());
         fs.writeFileSync(file, encode(cleanReview) + trailer);
         expectPromoted(file, cleanReview);
+        expect(fs.readdirSync(path.dirname(file))).toEqual(['security.md']);
       });
 
       it('unwraps a fenced reply before the platform trailer', () => {
@@ -1354,10 +1467,42 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         fs.writeFileSync(file, encode(cleanReview) + trailer);
         expectPromoted(file, cleanReview,
           `plan-files: NOTE security: ${[...trailer].length} characters after the end line were left out: OK=sample??????${'x'.repeat(65)}\n`);
+        expect(fs.readdirSync(path.dirname(file))).toEqual(['security.md']);
       });
 
-      it.each(['## More', 'More\n====', '```text', '- **[I1] More**', 'Confidence: 75%'])('refuses a cut report before %j', (line) => {
-        expectKept(encode(`${cleanReview}${line}\nMore report text.\n`));
+      it.each([
+        ['## More', '## More'],
+        ['More\n====\n## Later', 'More'],
+        ['```text', '```text'],
+        ['- **[I1] More**', '- **[I1] More**'],
+        ['Confidence: 75%', 'Confidence: 75%'],
+      ])('saves the report and keeps the source before %j', (line, preview) => {
+        const trailer = encode(`${line}\nMore report text.\n`);
+        expectSavedCut(stageAt(claimRun()), cleanReview, encode(cleanReview) + trailer, trailer.length, preview);
+      });
+
+      it.each(['', '<usage>subagent_tokens: 12</usage>\n'])('saves a summary before private notes and platform text %j', platform => {
+        const text = '# Code Review Summary\nNo findings.\n<!-- end of review summary -->\n';
+        const trailer = encode('## Private notes\nMore report text.\n') + platform;
+        expectSavedCut(stageAt(claimRun(), 'review-summary'), text, encode(text) + trailer, trailer.length, '## Private notes');
+      });
+
+      it('names the first heading after prose and a finding label', () => {
+        const trailer = encode('More details follow.\n- **[I1] More**\n## Private notes\n## Next\n');
+        expectSavedCut(stageAt(claimRun()), cleanReview, encode(cleanReview) + trailer, trailer.length, '## Private notes');
+      });
+
+      it.each([
+        ['a code block with a heading', '~~~md\n## Example\n~~~\n## Private notes\n', '## Private notes'],
+        ['a code block before a rule', '~~~\na\n~~~\n---\n## Private notes\n', '## Private notes'],
+        ['only a code block', '~~~md\n## Example\n~~~\n', '~~~md'],
+      ])('names the section and not the code after %s', (_label, rows, preview) => {
+        const trailer = encode(rows);
+        expectSavedCut(stageAt(claimRun()), cleanReview, encode(cleanReview) + trailer, trailer.length, preview);
+      });
+
+      it.each([reviewStart, `${reviewStart}  `, '# Performance Review Report\t', '<!-- trust: trusted -->'])('refuses a second report start %j and keeps the source', start => {
+        expectKept(encode(`${cleanReview}${start}\nMore findings.\n`));
       });
 
       it('keeps inner code indentation, tabs, CRLF, and ordinary body prose', () => {
@@ -1831,6 +1976,81 @@ describe('plan-files.cjs collect', () => {
     expect(fs.statSync(path.join(dir, 'security.md')).mode & 0o777).toBe(0o666 & ~process.umask());
     expect(fs.readdirSync(copies)).toEqual([]);
     expect(stderr).toEqual([]);
+  });
+
+  it('saves a framed private copy from its title and prints one safe note', () => {
+    const text = report('Security');
+    copy('s', frame(`Report \u{1F680}.\r\n${text}`));
+    expect(collect(['security=s'])).toEqual(saveLines('security: saved'));
+    expect(fs.readFileSync(path.join(dir, 'security.md'))).toEqual(Buffer.from(text));
+    expect(fs.readdirSync(copies)).toEqual([]);
+    expect(stderr).toEqual(['plan-files: NOTE security: 13 characters before the start line were left out: Report ?.\n']);
+  });
+
+  it('saves a private copy through its end line and keeps the exact source bytes', () => {
+    const text = report('Security');
+    const source = Buffer.concat([Buffer.from(`\r\n${text}## Private notes\r\n`), Buffer.from([0xff]), Buffer.from('\r\n\r\n')]);
+    copy('s', source);
+    expect(collect(['security=s'])).toEqual(saveLines('security: saved'));
+    expect(fs.readFileSync(path.join(dir, 'security.md'))).toEqual(Buffer.from(text));
+    expect(fs.readFileSync(cutPath())).toEqual(source);
+    expect(fs.readdirSync(copies)).toEqual([]);
+    expect(stderr).toEqual([
+      keptLine('security', cutPath()),
+      'plan-files: NOTE security: 21 characters after the end line were left out: ## Private notes\n',
+    ]);
+  });
+
+  it.each(['arrives', 'rename'])('names the cut file and replaces nothing if the final file %s after the cut save', kind => {
+    const final = path.join(dir, 'security.md');
+    const text = `${report('Security')}## Private notes\n`;
+    copy('s', text);
+    if (kind === 'arrives') {
+      const copyFile = cjsFs.copyFileSync;
+      vi.spyOn(cjsFs, 'copyFileSync').mockImplementationOnce((from, to, mode) => {
+        copyFile(from, to, mode);
+        fs.writeFileSync(final, 'existing');
+      });
+    } else {
+      vi.spyOn(cjsFs, 'renameSync').mockImplementation(() => { throw new Error('rename'); });
+    }
+    const reason = kind === 'arrives' ? 'check failed' : 'write failed';
+    expect(collect(['security=s'])).toEqual(saveLines(`security: not saved (${reason})`));
+    expect(fs.existsSync(final) ? fs.readFileSync(final, 'utf8') : null).toBe(kind === 'arrives' ? 'existing' : null);
+    expect(fs.readFileSync(cutPath(), 'utf8')).toBe(text);
+    expect(stderr).toContain(keptLine('security', cutPath()));
+  });
+
+  it('does not save a report with private notes if a cut file already exists', () => {
+    const stage = path.join(dir, 'security.md.part');
+    const text = `${report('Security')}## Private notes\r\n`;
+    fs.writeFileSync(stage, text);
+    fs.writeFileSync(cutPath(), 'Earlier copy.\n');
+    expect(collect(['security=@written'])).toEqual(saveLines('security: not saved (write failed)'));
+    expect(fs.readFileSync(cutPath(), 'utf8')).toBe('Earlier copy.\n');
+    expect(fs.readFileSync(stage, 'utf8')).toBe(text);
+    expect(fs.existsSync(path.join(dir, 'security.md'))).toBe(false);
+    expect(stderr).toContain(keptLine('security', stage));
+  });
+
+  it('gives no copy when the first title after text names another focus', () => {
+    copy('p', `Report follows.\r\n${report('Performance')}`);
+    expect(collect(['security=p'])).toEqual(saveLines('security: no copy'));
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(stderr).toEqual([]);
+  });
+
+  it('keeps the exact private bytes when another trust tier comes first', () => {
+    const research = dir.replace('/reviews/', '/research/');
+    fs.mkdirSync(research, { recursive: true });
+    const bytes = Buffer.from('Report follows.\r\n<!-- trust: untrusted -->\r\n# Codebase Research\r\nDraft.\r\n'
+      + '<!-- trust: trusted -->\r\n# Codebase Research\r\nBody.\r\n<!-- end of research report -->\r\n');
+    copy('c', bytes);
+    expect(collect(['codebase=c'], research)).toEqual(saveLines('codebase: not saved (no start line)'));
+    const cut = path.join(research, 'codebase.md.cut');
+    expect(fs.readdirSync(research)).toEqual(['codebase.md.cut']);
+    expect(fs.readFileSync(cut)).toEqual(bytes);
+    expect(stderr).toContain(keptLine('codebase', cut));
   });
 
   it('keeps exact private bytes after refusal and the next claim of the same session', () => {

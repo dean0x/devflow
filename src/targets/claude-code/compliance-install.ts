@@ -27,8 +27,8 @@ import { ALWAYS_PRESENT_REFS, COMPLIANCE_FRAMEWORKS, normalizeFrameworks, type C
 import { parseComplianceFragment, composeComplianceSkill, composeComplianceRule, type ComplianceFragment } from '../../core/compliance-compose.js';
 import { skillFolderName } from '../../core/plugins.js';
 import { swapFolderIn } from './folder-swap.js';
-import { installedPromptText } from './prompt-text.js';
-import type { BackupSession } from './install-backup.js';
+import { copyPromptFile } from './prompt-text.js';
+import { escapeName, type BackupSession } from './install-backup.js';
 import { copyDirectory, validateSkillShadow, validateRuleShadow } from './installer.js';
 import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 
@@ -209,16 +209,15 @@ async function installSkillDir(
     const refDst = path.join(tmpTarget, 'references');
     await fs.mkdir(refDst, { recursive: true });
 
-    // SKILL.md: compose from template (shadow or canonical) + fragments.
-    // C1: a shadow without tokens passes through byte-identical.
-    const templateContent = await fs.readFile(skillMdSrc, 'utf-8');
-    const { content: composedSkill, warnings: skillWarnings } = composeComplianceSkill(
-      templateContent,
-      stampFrameworks,
-      fragments,
-    );
-    for (const w of skillWarnings) warn(`compliance: ${w}`);
-    await fs.writeFile(path.join(tmpTarget, 'SKILL.md'), installedPromptText('SKILL.md', composedSkill), 'utf-8');
+    await copyPromptFile(skillMdSrc, path.join(tmpTarget, 'SKILL.md'), process.platform, {
+      skillName: 'compliance',
+      warn,
+      compose: template => {
+        const { content, warnings } = composeComplianceSkill(template, stampFrameworks, fragments);
+        for (const warning of warnings) warn(`compliance: ${warning}`);
+        return content;
+      },
+    });
 
     // Always-present reference files (detection.md, sources.md) from the canonical
     // references/ directory — these are not framework-specific.
@@ -265,7 +264,7 @@ async function installSkillDir(
   } catch (err) {
     // Clean up tmp on failure (best-effort) so no orphan is left behind.
     await fs.rm(tmpTarget, { recursive: true, force: true }).catch(() => undefined);
-    warn(`compliance: skill install failed — ${String(err)}`);
+    warn(`compliance: could not install skill "compliance" with template ${escapeName(skillMdSrc)} — ${String(err)}`);
   }
 }
 

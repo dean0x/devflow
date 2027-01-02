@@ -10,9 +10,10 @@ import {
 } from './flags.js';
 import { normalizeComplianceFeature, type ComplianceFeatureState } from './compliance.js';
 import { normalizeTrackerFeature, type TrackerFeatureState } from './tracker.js';
-import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { jsonFileText, writeFileAtomicExclusive } from './fs-atomic.js';
 import { isMachineFeatureOn } from './feature-switch.js';
 import { withManifestLock } from './manifest-lock.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from './read-file-bytes.js';
 
 /**
  * Where the Devflow security deny list is installed.
@@ -148,6 +149,8 @@ export interface ManifestData {
   installedVariants?: unknown;
   installedAt: string;
   updatedAt: string;
+  /** The TMPDIR Devflow last wrote to user settings on Windows. */
+  windowsTmpdir?: string;
 }
 
 /**
@@ -262,14 +265,25 @@ export async function readManifest(
   opts?: {
     readonly onWarning?: (message: string) => void;
     readonly heal?: boolean;
+    readonly onReadError?: (code: string) => void;
     /** Partial init must keep the plugin list when it cannot verify the installed version. */
     readonly allowUnknownVersion?: boolean;
   },
 ): Promise<ManifestData | null> {
   const manifestPath = path.join(devflowDir, 'manifest.json');
   try {
-    const content = await fs.readFile(manifestPath, 'utf-8');
-    const raw: unknown = JSON.parse(content);
+    let content: string;
+    if (opts?.heal === false) {
+      const read = await readRegularFileBytes(manifestPath, MAX_PREFLIGHT_FILE_BYTES);
+      if (!read.ok) {
+        if (read.code !== 'ENOENT') opts.onReadError?.(read.code);
+        return null;
+      }
+      content = read.bytes.toString('utf8');
+    } else {
+      content = await fs.readFile(manifestPath, 'utf-8');
+    }
+    const raw: unknown = JSON.parse(jsonFileText(content));
     if (typeof raw !== 'object' || raw === null || !('features' in raw)) return null;
     const rawFeatures = raw.features;
     if (typeof rawFeatures !== 'object' || rawFeatures === null || Array.isArray(rawFeatures)) return null;
@@ -384,6 +398,7 @@ export async function readManifest(
       },
       installedAt: data.installedAt as string,
       updatedAt: data.updatedAt as string,
+      ...(typeof data.windowsTmpdir === 'string' && /^\/[a-z]\//.test(data.windowsTmpdir) ? { windowsTmpdir: data.windowsTmpdir } : {}),
       // The install record of the prompt variants, raw (see the field's doc comment). Last, where
       // the writer that records it puts it, so a read and a write never move the key.
       ...(Object.hasOwn(data, 'installedVariants') ? { installedVariants: data.installedVariants } : {}),
@@ -531,7 +546,9 @@ export async function removeManifestPlugins(
   const manifestPath = path.join(devflowDir, 'manifest.json');
   let raw: unknown;
   try {
-    raw = JSON.parse(await fs.readFile(manifestPath, 'utf-8'));
+    const read = await readRegularFileBytes(manifestPath, MAX_PREFLIGHT_FILE_BYTES);
+    if (!read.ok) return { ok: true, removed: [] };
+    raw = JSON.parse(jsonFileText(read.bytes.toString('utf8')));
   } catch {
     // ENOENT, EACCES or SyntaxError — no usable manifest, so nothing to record.
     return { ok: true, removed: [] };
@@ -562,7 +579,9 @@ export async function removeManifestPlugins(
 export async function readManifestPlugins(devflowDir: string): Promise<string[] | null> {
   let raw: unknown;
   try {
-    raw = JSON.parse(await fs.readFile(path.join(devflowDir, 'manifest.json'), 'utf-8'));
+    const read = await readRegularFileBytes(path.join(devflowDir, 'manifest.json'), MAX_PREFLIGHT_FILE_BYTES);
+    if (!read.ok) return null;
+    raw = JSON.parse(jsonFileText(read.bytes.toString('utf8')));
   } catch {
     return null;
   }

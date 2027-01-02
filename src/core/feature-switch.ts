@@ -1,6 +1,5 @@
-import { promises as fs } from 'fs';
 import * as path from 'path';
-import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { readSettingsFile, writeFileAtomicExclusive } from './fs-atomic.js';
 import { MANIFEST_LOCK_WAIT_MS, withManifestLock } from './manifest-lock.js';
 
 /**
@@ -108,9 +107,9 @@ const LEGACY_KEYS: Readonly<Partial<Record<MachineFeature, string>>> = {
  *
  * Only an explicit boolean `false` switches a feature off. A missing key, a
  * non-boolean value, or anything that is not a manifest-shaped object reads as
- * ON — fail-open, and the exact rule `queue_read_gates` applies in the
- * shell hooks, so the CLI's status and the runtime never disagree about the
- * same file.
+ * ON. `queue_read_gates` applies the same rule in the shell hooks to a manifest
+ * that is a JSON object. If the manifest is there but is not a readable JSON
+ * object, the hooks keep memory and curation off.
  *
  * The machine rule (issue #529), identical in every reader —
  * this function, resolve-settings.cjs and the shell gates:
@@ -206,21 +205,25 @@ function isMachineFeatureRecorded(
   return CURRENT_KEYS[feature].every((key) => features[key] === enabled);
 }
 
-async function readRawManifest(devflowDir: string): Promise<unknown> {
+/** The parsed manifest, `whenMissing` if there is no file, or undefined if it is not usable. */
+async function readRawManifest(devflowDir: string, whenMissing?: unknown): Promise<unknown> {
   try {
-    return JSON.parse(await fs.readFile(path.join(devflowDir, 'manifest.json'), 'utf-8'));
-  } catch {
-    // ENOENT, EACCES or SyntaxError — no usable manifest.
-    return undefined;
+    return JSON.parse(await readSettingsFile(path.join(devflowDir, 'manifest.json')));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? whenMissing : undefined;
   }
 }
 
+/** With no manifest, the hooks save nothing for curation. The other switches read as ON. */
+const MISSING_MANIFEST = { features: { curation: false } };
+
 /**
- * Read the machine-wide switch from `<devflowDir>/manifest.json`. Read-only (no
- * heal write); an absent, unreadable or malformed manifest reads as ON.
+ * Read the machine-wide switch from `<devflowDir>/manifest.json` for a `--status`.
+ * Read-only (no heal write). A missing manifest reads as the hooks read it
+ * ({@link MISSING_MANIFEST}); an unreadable or malformed one reads as ON.
  */
 export async function readMachineFeature(devflowDir: string, feature: MachineFeature): Promise<boolean> {
-  return isMachineFeatureOn(await readRawManifest(devflowDir), feature);
+  return isMachineFeatureOn(await readRawManifest(devflowDir, MISSING_MANIFEST), feature);
 }
 
 /**

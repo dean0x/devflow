@@ -742,6 +742,9 @@ function parseArgs(argv) {
     const name = rest[i];
     const value = rest[i + 1];
     if (!allowed.includes(name) || typeof value !== 'string' || flags.has(name)) return { kind: 'usage' };
+    if ((name === '--file' || name === '--traced-file') && process.platform === 'win32' && /^[\\/]{2}/.test(value)) {
+      return { kind: 'usage' };
+    }
     flags.set(name, value);
   }
   const from = flags.get('--from');
@@ -1189,6 +1192,10 @@ function settleOutcome(outcome, shippedGrammar) {
 // ---------------------------------------------------------------------------
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+  }
   let outcome;
   let shippedGrammar;
   try {

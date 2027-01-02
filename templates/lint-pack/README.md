@@ -115,7 +115,7 @@ Each pattern matches as a whole word on added lines.
 
 ### Check 3: function size
 
-The script runs your linter on the work tree, from the repository root. It keeps only the `path:line:` diagnostics that fall inside the lines the branch added. It strips the absolute repository root from a path. A diagnostic on a path that is not in the diff is counted on the `unmatched-diagnostics` line.
+The script runs your linter on the work tree, from the repository root. It keeps only the `path:line:` diagnostics that fall inside the lines the branch added. It strips the absolute repository root from a path. If the repository root has a drive letter, diagnostic paths can use that drive letter and either slash. A diagnostic on a path that is not in the diff is counted on the `unmatched-diagnostics` line.
 
 | Key | Meaning |
 |---|---|

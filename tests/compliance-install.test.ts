@@ -292,6 +292,30 @@ describe('shadow paths', () => {
     expect(installedSkillMd).toContain('Custom Shadow Skill');
   });
 
+  it('names the compliance skill and its shadow file when a read fails without a path', async () => {
+    const shadowDir = path.join(devflowDir, 'skills', 'compliance');
+    const file = path.join(shadowDir, 'SKILL.md');
+    await fs.mkdir(shadowDir, { recursive: true });
+    await fs.writeFile(file, 'Personal compliance skill.');
+    const warn = vi.fn();
+    const read = fs.readFile.bind(fs);
+    const spy = vi.spyOn(fs, 'readFile').mockImplementation(async (source, options) => {
+      if (source === file) throw Object.assign(new Error('read failed'), { code: 'EIO' });
+      return read(source, options);
+    });
+    try {
+      const result = await converge({
+        claudeDir, devflowDir, enabled: true, frameworks: ['gdpr'], rulesEnabled: true, warn,
+      });
+      expect(result.converged).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`skill "compliance"`));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(file));
+      expect(await ruleExists()).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('placeholder-less rule shadow installed byte-identical (no-op stamp)', async () => {
     const shadowContent = '# Custom Rule\nNo placeholder here.';
     await fs.mkdir(path.join(devflowDir, 'rules'), { recursive: true });

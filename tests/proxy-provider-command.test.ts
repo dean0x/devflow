@@ -135,6 +135,52 @@ it('refuses to stage a new Gemini block', async () => {
   expect(bytes(routing)).toBe(base);
 });
 
+describe('proxy on Windows', () => {
+  const limit = 'External model routing does not work on Windows. Routing stays off.';
+
+  it.each(['win32', 'darwin'] as const)('reports the saved Codex mode without a write on %s', async platform => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    const config = '{ "version": 1, "providers": { "codex": "on" } }\n';
+    seed(override, config);
+    await run('codex');
+    const status = 'Codex: mode on (stored), sign-in status unavailable';
+    expect(output()).toBe(platform === 'win32' ? `${limit}\n${status}` : status);
+    expect(bytes(override)).toBe(config);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it.each(['--off', '--on', '--auto'])('refuses Codex %s before it changes a file', async mode => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    seed(override, '{ "version": 1, "providers": { "codex": "on" } }\n');
+    seed(routing, { providers: { kimi: {} } });
+    seed('.devflow/manifest.json', { features: { proxy: true } });
+    seed(snapshot, '{}');
+    pin('codex:gpt-fixture');
+    const files = [override, routing, snapshot, mapping, agent, '.claude/settings.json', '.devflow/proxy.json', '.devflow/manifest.json'];
+    const before = files.map(bytes);
+
+    await run('codex', mode);
+
+    expect(files.map(bytes)).toEqual(before);
+    expect(process.exitCode).toBe(1);
+    expect(output()).toBe(limit);
+  });
+
+  it('still clears routing settings on disable', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    seed('.claude/settings.json', { env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}` } });
+    for (const option of proxyCommand.options) proxyCommand.setOptionValue(option.attributeName(), undefined);
+    process.exitCode = 0;
+
+    await proxyCommand.parseAsync(['--disable'], { from: 'user' });
+
+    expect(process.exitCode).toBe(0);
+    expect(output()).toContain('External model routing disabled');
+    expect(json('.devflow/proxy.json')).toMatchObject({ enabled: false });
+    expect(json('.claude/settings.json')).not.toHaveProperty('env.ANTHROPIC_BASE_URL');
+  });
+});
+
 describe('proxy provider modes', () => {
   it.each([['together', '--on'], ['invalid', '--on'], ['kimi', '--on', '--off'], ['kimi', '--auto', '--status'],
     ['kimi', '--on', '--refresh-state'], ['kimi', '--off', '--port', String(port)]])('refuses invalid flags %j %j %j', async (...args) => {
@@ -932,12 +978,15 @@ describe('the Antigravity sign-in step', () => {
   const report = (state: string) => seed(snapshot, { schema: 1, resultAt: Date.now(), checkStatus: 'ok', pendingSince: null,
     relayCapable: true, providers: [{ id: 'agy', state, expiresAt: null, renewable: false, active: true }] });
 
-  it('is the second line of the Antigravity query when the program is installed', async () => {
+  it.each(['win32', 'darwin'] as const)('gives the sign-in step only on a supported platform (%s)', async platform => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
     seed(routing, { port, providers: { agy: {} } });
     report('installed');
     await run('agy');
-    expect(vi.mocked(p.log.info).mock.calls.flat()).toEqual([
-      expect.stringMatching(/^Antigravity: mode auto \(default\), installed, sign-in not checked \(\d+s ago\)$/), step]);
+    const status = expect.stringMatching(/^Antigravity: mode auto \(default\), installed, sign-in not checked \(\d+s ago\)$/);
+    expect(vi.mocked(p.log.info).mock.calls.flat()).toEqual(platform === 'win32'
+      ? ['External model routing does not work on Windows. Routing stays off.', status]
+      : [status, step]);
   });
 
   it.each(['not proven', 'off', 'a change of mode'])('is not shown when the route is %s', async kind => {

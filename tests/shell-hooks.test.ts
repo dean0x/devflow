@@ -675,6 +675,7 @@ describe('hooks anchor .devflow/ to the project root (no stray nested .devflow/)
     const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-anchor-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
     try {
+      seedMachineManifest(homeDir);
       execFileSync('git', ['init', '-q', repo], { stdio: 'pipe' });
       const real = fs.realpathSync(repo);
 
@@ -693,13 +694,14 @@ describe('hooks anchor .devflow/ to the project root (no stray nested .devflow/)
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
-      // Queue written at the REAL repo root .devflow/memory/ ...
-      const rootQueue = path.join(real, '.devflow', 'memory', '.pending-turns.jsonl');
-      expect(fs.existsSync(rootQueue)).toBe(true);
-      const entry = JSON.parse(fs.readFileSync(rootQueue, 'utf-8').trim().split('\n').filter(Boolean)[0]);
-      expect(entry.role).toBe('assistant');
+      for (const area of ['memory', 'curation']) {
+        const rootQueue = path.join(real, '.devflow', area, '.pending-turns.jsonl');
+        expect(fs.existsSync(rootQueue), `${area} queue is at the project root`).toBe(true);
+        const entry = JSON.parse(fs.readFileSync(rootQueue, 'utf-8').trim().split('\n')[0]);
+        expect(entry.role).toBe('assistant');
+      }
 
-      // ... and NO stray nested .devflow/ was scaffolded under the nested cwd.
+      // No nested .devflow/ folder appears under the current directory.
       expect(fs.existsSync(path.join(nestedCwd, '.devflow'))).toBe(false);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
@@ -716,6 +718,10 @@ describe('hooks anchor .devflow/ to the project root (no stray nested .devflow/)
  * A real repository with no commit, in a folder that is its own realpath. git answers every
  * question about it, so the session start hook can tell that git tracks nothing there.
  */
+function seedMachineManifest(home: string): void {
+  fs.writeFileSync(path.join(home, '.devflow', 'manifest.json'), '{}');
+}
+
 function initEmptyRepo(dir: string): void {
   execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'pipe' });
 }
@@ -777,6 +783,7 @@ describe('D-HOOKS-GIT-ONLY: no project scaffolding outside a git project or at H
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-gitonly-'));
     homeDir = path.join(base, 'home');
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
   });
 
   afterEach(() => {
@@ -877,6 +884,7 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ledger-'));
     homeDir = path.join(base, 'home');
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     main = path.join(base, 'main');
     initCommittedRepo(main);
     wt = path.join(base, 'wt');
@@ -924,6 +932,7 @@ describe('D-LEDGER-MAIN-WORKTREE: one ledger per repository (TP-17, TP-18, TP-19
     const dotHome = path.join(base, 'dothome');
     initCommittedRepo(dotHome);
     fs.mkdirSync(path.join(dotHome, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(dotHome);
     const dotWt = path.join(base, 'dotwt');
     execFileSync('git', ['worktree', 'add', '-q', dotWt, '-b', 'dots'], { cwd: dotHome, stdio: 'pipe' });
     const dotWtReal = fs.realpathSync(dotWt);
@@ -1769,22 +1778,24 @@ describe('preamble — orchestrator charter mode', () => {
 describe('git-marker helper: df_has_git_marker', () => {
   const GIT_MARKER_SRC = path.resolve(__dirname, '..', 'src', 'assets', 'scripts', 'hooks', 'git-marker');
 
-  /**
-   * Source git-marker and run df_has_git_marker on the given directory.
-   * Returns true (exit 0) when a .git marker is found, false (exit 1) when not.
-   * The directory is passed via the DEVFLOW_GM_TEST_DIR env var to avoid
-   * shell-quoting issues with special characters in tmpdir paths.
-   */
+  function runGitMarker(dir: string, options?: { cwd: string; windows: 'true' | 'false'; trace?: boolean }) {
+    const run = spawnSync('bash', [
+      options?.trace ? '-xc' : '-c',
+      'source "$1" || exit 2; df_has_git_marker "$2"',
+      'git-marker-test', GIT_MARKER_SRC, dir,
+    ], {
+      cwd: options?.cwd,
+      env: { ...process.env, _DF_WINDOWS: options?.windows },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    expect(run.error).toBeUndefined();
+    expect([0, 1], run.stderr).toContain(run.status);
+    return run;
+  }
+
   function hasGitMarker(dir: string): boolean {
-    try {
-      execSync(
-        `bash -c 'source "${GIT_MARKER_SRC}"; df_has_git_marker "$DEVFLOW_GM_TEST_DIR"'`,
-        { stdio: 'pipe', env: { ...process.env, DEVFLOW_GM_TEST_DIR: dir } },
-      );
-      return true; // exit 0 → found
-    } catch {
-      return false; // exit 1 → not found
-    }
+    return runGitMarker(dir).status === 0;
   }
 
   let repoDir: string; // has a .git dir
@@ -1806,6 +1817,35 @@ describe('git-marker helper: df_has_git_marker', () => {
     const subDir = path.join(repoDir, 'src', 'auth');
     fs.mkdirSync(subDir, { recursive: true });
     expect(hasGitMarker(subDir)).toBe(true);
+  });
+
+  describe.skipIf(process.platform === 'win32')('with a simulated Windows drive', () => {
+    beforeEach(() => {
+      fs.mkdirSync(path.join(repoDir, 'C:', 'repo', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'C:', 'repo', 'sub', 'deep'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'C:', 'other', 'sub'), { recursive: true });
+    });
+
+    it.each([String.raw`C:\repo\sub\deep`, 'C:/repo/sub'])('finds the repository from %s', (dir) => {
+      expect(runGitMarker(dir, { cwd: repoDir, windows: 'true' }).status).toBe(0);
+    });
+
+    it.each([
+      [String.raw`C:\other\sub`, 3],
+      ['C:\\', 1],
+    ])('checks the drive root once from %s', (dir, probeCount) => {
+      const run = runGitMarker(dir, { cwd: repoDir, windows: 'true', trace: true });
+
+      expect(run.status).toBe(1);
+      const probes = run.stderr.split('\n').filter(line => line.includes(' -e ') && line.includes('/.git'));
+      expect(probes).toHaveLength(probeCount);
+      expect(probes.at(-1)).toContain('C:/.git');
+    });
+
+    it('does not treat backslashes as separators outside Windows', () => {
+      const dir = String.raw`C:\repo\sub\deep`;
+      expect(runGitMarker(dir, { cwd: repoDir, windows: 'false' }).status).toBe(1);
+    });
   });
 
   it('returns true when .git is a plain file (worktree / submodule style)', () => {
@@ -4231,6 +4271,7 @@ describe('session-start-context root .gitignore (memory-independent)', { timeout
   });
 
   it('a linked .devflow gets no carve-out marker and no curation folder where the link points (D-HOOKS-NO-SYMLINK)', () => {
+    seedMachineManifest(homeDir);
     const outsideDir = path.join(homeDir, 'outside');
     fs.mkdirSync(outsideDir);
     fs.symlinkSync(outsideDir, path.join(tmpDir, '.devflow'));
@@ -4322,6 +4363,7 @@ describe('session-start-context: curation maintenance directive (Section 2)', { 
     initEmptyRepo(tmpDir);
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-curation-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     fs.mkdirSync(path.join(tmpDir, '.devflow', 'curation'), { recursive: true });
   });
 
@@ -4340,6 +4382,19 @@ describe('session-start-context: curation maintenance directive (Section 2)', { 
   function contextOf(stdout: string): string {
     return JSON.parse(stdout).hookSpecificOutput.additionalContext;
   }
+
+  it.each([undefined, '{"features":{"curation":false'])('does not ask for Curate with an unavailable manifest (%j)', (manifest) => {
+    seedQueue(tmpDir);
+    const file = path.join(homeDir, '.devflow', 'manifest.json');
+    if (manifest === undefined) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, manifest);
+
+    const { stdout, stderr, exitCode } = runHook(CONTEXT_HOOK, { cwd: tmpDir }, homeDir);
+    expect(exitCode).toBe(0);
+    expect(stderr).toBe('');
+    expect(stdout).not.toContain('CURATION MAINTENANCE');
+    expect(fs.existsSync(queuePath(tmpDir))).toBe(true);
+  });
 
   it('emits the directive when the queue is non-empty: Curate agent, background, no model argument when nothing configures one', () => {
     seedQueue(tmpDir);
@@ -4925,6 +4980,7 @@ describe('session-start-context never reads through a symbolic link under .devfl
     initEmptyRepo(tmpDir);
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-nolink-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     curationDir = path.join(tmpDir, '.devflow', 'curation');
     fs.mkdirSync(curationDir, { recursive: true });
     outsideDir = path.join(homeDir, 'outside');
@@ -5335,23 +5391,20 @@ describe('ensure-proxy behavioral tests', () => {
     expect(stdout).toBe('');
   });
 
-  it('exits 0 silently when proxy.json contains malformed JSON (TEST-6)', () => {
-    // Regression: a corrupted proxy.json (partial write, manual edit) must never
-    // crash the hook or emit any output. json_field_file returns the default value
-    // ("false") when parsing fails, so PROXY_ENABLED!="true" → early silent exit.
-    fs.writeFileSync(
-      path.join(homeDir, '.devflow', 'proxy.json'),
-      'not-json{{{',
-    );
+  it.each(['not-json{{{', '{"enabled":true,"port":0}\n{'])('starts no relay and emits no notice (%#)', (bytes) => {
+    fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy.json'), bytes);
+
     const result = spawnSync('bash', [PROXY_HOOK], {
       input: JSON.stringify(SESSION_INPUT),
-      env: { ...process.env, HOME: homeDir },
-      encoding: 'utf-8',
+      env: { ...process.env, ...withoutRelayResolvers(), HOME: homeDir },
+      encoding: 'utf-8', timeout: NODE_RUN_MS, killSignal: 'SIGKILL',
     });
+
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe('');
-  });
+    expect(fs.existsSync(claimDir())).toBe(false);
+  }, NODE_RUN_MS);
 
   it('exits 0 silently when proxy is disabled', async () => {
     writeProxyJson({ enabled: false, port: await allocateFreePort() });
@@ -7134,6 +7187,7 @@ describe('TP-9: the hooks move the old ledger folder before any creator makes th
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-cmove-hooks-'));
     homeDir = path.join(base, 'home');
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     main = path.join(base, 'main');
     initCommittedRepo(main);
     execFileSync('git', ['worktree', 'add', '-q', path.join(base, 'wt'), '-b', 'feat'], { cwd: main, stdio: 'pipe' });
@@ -7437,6 +7491,7 @@ describe('session-start-context: the notice of a skipped move', { timeout: GIT_F
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-cmove-notice-')));
     homeDir = path.join(base, 'home');
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    seedMachineManifest(homeDir);
     main = path.join(base, 'main');
     initCommittedRepo(main);
     fs.mkdirSync(path.join(main, '.devflow', OLD), { recursive: true });

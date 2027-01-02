@@ -15,8 +15,7 @@ import { spawnSync, execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli } from './helpers.js';
-import { assertTempHome } from './setup/home-isolation.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 
@@ -67,12 +66,11 @@ function makeRepo(files: { project?: string; personal?: string } = {}): string {
 }
 
 function status(feature: Feature, cwd: string): string {
-  assertTempHome(tmpHome);
-  const r = spawnSync(process.execPath, [CLI, feature, '--status'], {
+  const r = spawnSync(process.execPath, managedCliArgs([CLI, feature, '--status']), {
     encoding: 'utf-8',
     timeout: 60_000,
     cwd,
-    env: { ...process.env, HOME: tmpHome, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1' },
+    env: sandboxEnv(tmpHome),
   });
   expect(r.status, `${feature} --status failed:\n${r.stdout}${r.stderr}`).toBe(0);
   return `${r.stdout ?? ''}${r.stderr ?? ''}`;

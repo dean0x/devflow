@@ -76,7 +76,7 @@ function acquireMkdirLock(lockDir, timeoutMs = 30000, staleMs = 60000) {
       try {
         const stat = fs.statSync(lockDir);
         const age = Date.now() - stat.mtimeMs;
-        if (age > staleMs && breakStaleLock(lockDir)) continue;
+        if (stat.isDirectory() && age > staleMs && breakStaleLock(lockDir)) continue;
       } catch { /* lock gone between check and stat */ }
       if (Date.now() - start >= timeoutMs) return false;
       _idleSleep50();

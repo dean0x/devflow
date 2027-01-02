@@ -7,16 +7,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Devflow now installs on Windows. Before, `devflow init` stopped there with an error and `devflow uninstall` refused to run.
+---
 
-### Fixed
-- **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. On macOS and Linux nothing changes.
-- **`devflow uninstall` works on Windows** — it also removes what a stopped install of an earlier version left.
-- **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
-- **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
+## [3.40.0] - 2027-01-02
+
+Devflow now works on Windows, with [Git for Windows](https://git-scm.com/downloads/win). Run `npx devflow-kit@latest init`. It also repairs an install that stopped. Before, `devflow init` stopped there with an error and `devflow uninstall` refused to run.
+
+On macOS and Linux, `init` and `uninstall` are more careful with your own files and settings. If something is wrong, they stop and say what to do. Some exit codes and outputs change: see "Changed".
+
+### Added
+- **You can install, update and uninstall Devflow on Windows** — each skill is in a folder `devflow.<name>` there, because Windows allows no `:` in a folder name. The names that you type do not change. Skill folder names stay the same on macOS and Linux. `uninstall` also removes what a stopped install of an earlier version left.
+- **The hooks and the status line start on Windows** — also when your home folder has a space in its name.
+- **`init` checks Git Bash on Windows before it writes files** — it stops if it cannot find Git Bash, if the home paths differ, or if the home path has an apostrophe. The text says what to do.
+- **Workflow commands can pass temporary files between their steps on Windows** — `init` sets a temporary folder that Git Bash and Claude Code can both use. `uninstall` removes only this value and keeps your own.
+- **Workflow commands save their reports themselves on Windows** — the checks and the result are the same as on macOS and Linux.
+- **More that works on Windows** — long prompts go into curation without loss of text. Ambient mode works from a subfolder of a project. `devflow debug --status` shows the log folder that the hooks use. The safe-delete `rm` function in PowerShell 7 obeys its options.
+- **Devflow keeps the form of your files on Windows** — a `settings.json` with a UTF-8 byte-order mark works, and the mark stays. Files that are not UTF-8 stay as they are.
+- **Devflow starts Git and the GitHub program from the system path only on Windows.**
+- **`init` and `uninstall` name the path and the error if Windows refuses an update lock** — they also say how to try again.
+- **Failed steps on Windows are reported** — `init` and `hud --disable` report an error if they cannot update your settings. `init` also reports when it cannot load its settings template, and it gives the command to repair the install. `uninstall` reports failure if it cannot finish a removal that you confirmed.
+- **`init` keeps and reports waiting memory prompts on Windows** — pass `--no-memory` to remove them.
 
 ### Changed
-- **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](docs/cli-reference.md#windows) lists each part that does not work on Windows.
+- **Commands stop if they cannot read `settings.json`** — `init`, `uninstall` and each command that changes settings stop before the first change if the file cannot be read or is not valid JSON. They name the file, say what to do and end with exit code 1. On macOS and Linux, this is also true for a file with a byte-order mark: save it as UTF-8 without the mark. A full uninstall and the removal of Ambient also stop if the file is empty.
+- **`devflow ambient --status` ends with exit code 1 if `settings.json` is damaged.** Before, the exit code was 0.
+- **`devflow skills unshadow` removes only the shadow that you name** — a name that has no shadow and is not a known skill gives an error and exit code 1. Before, the exit code was 0. It also gives an error if the search exceeds 10,000 entries.
+- **`init` stops if it cannot install one of its scripts** — it shows the error of the system, names the file and ends with exit code 1.
+- **`uninstall` ends with exit code 1 if it did not complete** — for example, if it loses its update lock or cannot remove the deny list from your user settings. Before, it gave a warning and exit code 0.
+- **`uninstall` keeps your files if there is no install** — if you have files in Devflow folders but no install, it keeps the files and ends with exit code 1. This is also true for `uninstall --dry-run`.
+- **`uninstall --dry-run` lists each file, not each folder.** The list is longer.
+- **`uninstall --verbose` no longer lists the commands, agents, rules and number of skills that it removed.** In all modes, the line for a kept item is now `<path> (kept: <reason>)`, not `Kept <path>: <reason>`.
+- **`uninstall` can name a part of an earlier install after `init --hud-only`.** The exit code does not change.
+- **Some parts are off on Windows, and each command says so in one line** — external model routing, the session archive, working memory and the update of feature knowledge do not start there. `init` does not offer them or safe-delete. If you request managed settings, `init` puts the deny list in your user settings. The [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#windows) lists each part.
+
+### Fixed
+- **`uninstall` keeps your own files** — it names the files of yours that it finds in Devflow folders. If a check stops the preview, it shows why instead of a removal list.
+- **`uninstall` saves changed Devflow files in `~/.devflow/install-backups` and names them** — it also saves old Devflow skill folders and some files that `init` built, so you can find a few copies there if you changed nothing. If a copy fails, it stops before it changes the install. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list.
+- **`init` keeps your files when no install record exists** — it keeps copies of files that have Devflow names and other content, and lists them. If a file exceeds the copy limits, `init` names it and keeps all complete copies.
+- **`init` stops before its first change if it cannot check the install** — this is true for the manifest, the shared skills folder and each selected skill shadow. It names the path.
+- **`init` names the skill and file if it cannot read the compliance skill's shadow.** The rest of the install continues.
+- **`init` tells you the next step if the install stops part of the way** — run `devflow init` again to repair the install. If it loses its update lock, it says "Init ran in part."
+- **`init` sets file modes only on its own scripts** — your files in its scripts folder keep their modes.
+- **Curation saves nothing if Devflow cannot find or cannot read its own settings** — the file is `~/.devflow/manifest.json`. If it is missing, `devflow curation --status` says "disabled". To repair it, run `devflow init`. Then run `devflow curation --enable` if you want curation on. Working memory also saves nothing if the file is there but Devflow cannot read it.
+- **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. It also leaves a store as it is if it cannot check the folder. `npx devflow-kit archive --status` shows the cause and the next step.
+- **Devflow sets up the session archive in a linked worktree only if its project lists it** — if you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
+- **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title** — before, they refused the report. The saved file starts at the title, and a note shows what was left out.
+- **They also save a complete report with an extra section after its end line** — the saved report ends at that line. A note names the extra section, and a `.md.cut` file keeps the full reply.
+
+### Known limits
+- **Names of user folders on Windows** — on Windows, if the name of your user folder has `'`, `;`, `[`, `]` or a backtick, or starts with `~`, the workflow commands, curation and the status line do not work.
+- **Git outside Git Bash on Windows** — Git that starts outside Git Bash, for example from an MCP server or the PowerShell tool, stops with an error when it makes a signed commit or shows a diff of a file with a text converter, such as `.rtf`. You lose no data, and the commands work in Git Bash. The [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#windows) shows how to set your own temporary folder.
+- **Network paths on Windows** — a project must be on a drive with a letter. The workflow commands refuse a network path such as `\\server\share`.
+- **Project paths on all systems** — if the path of a project has a space or a letter with an accent, curation pauses there. This is as in 3.39.1.
+- **A damaged `~/.devflow/manifest.json` on all systems** — `--status` still shows curation and working memory as on, but the hooks save nothing. Run `devflow init` to repair the file.
+- **A `settings.json` that is not UTF-8 on all systems** — the message says "is not valid JSON". Save the file as UTF-8.
+
+---
+
+## [3.40.0-beta.2] - 2027-01-02
+
+Run `npx devflow-kit@beta init` to install, update or repair Devflow on Windows with [Git for Windows](https://git-scm.com/downloads/win). This version has the changes and the known limits of [3.40.0-beta.1](https://github.com/dean0x/devflow/releases/tag/v3.40.0-beta.1), but uninstall now keeps your own files.
+
+### Fixed
+
+- **Uninstall keeps your own files.** It names your files that it finds in Devflow folders. If a check stops the preview, it shows why instead of a removal list.
+- **Uninstall saves and names changed Devflow files.** It also saves old Devflow skill folders and some files that `init` built. If a copy fails, uninstall stops before it changes the install. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list.
+
+---
+
+## [3.40.0-beta.1] - 2027-01-02
+
+This is a test version for Windows. Devflow now installs, updates and uninstalls there, with [Git for Windows](https://git-scm.com/downloads/win). Before, `devflow init` stopped with an error and `devflow uninstall` refused to run.
+
+Run `npx devflow-kit@beta init`. It also repairs an install of an earlier version that stopped. Put `@beta` in each `npx devflow-kit` command, also when a Devflow message shows the command without it or with `@latest`. To remove Devflow, run `npx devflow-kit@beta uninstall`. When version 3.40.0 is released, run `npx devflow-kit@latest init`. The status line does not tell you about that release.
+
+### Known limits
+- **Some steps of the workflow commands lose temporary files on Windows.** For example, `/devflow:implement` can lose the branch name, and a pull request can lose its test plan.
+- **`devflow uninstall` can remove your own files in a Devflow folder, and it keeps no copy.** Make a copy of them first. On Windows, these are the folders `devflow.<name>` in `.claude/skills`. On all systems, these are also the folders `devflow` in `.claude/agents`, `.claude/commands` and `.claude/rules`.
+- **Some parts are off on Windows:** external model routing, the session archive, working memory and the update of feature knowledge.
+
+### Fixed
+- **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. Skill folder names stay the same on macOS and Linux.
+- **`devflow uninstall` works on Windows** — it also removes what a stopped install of an earlier version left.
+- **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
+- **`devflow init` tells you what to do if the install stops part of the way.** Correct the problem. Run `devflow init` again to repair the install.
+- **`init` keeps and lists copies of files with Devflow names and different content when no install record exists.** If a file exceeds the copy check limits, `init` names it and keeps all complete copies.
+- **`init` stops before it changes the install if it cannot inspect the manifest or the shared skills folder.** It shows the path and error code.
+- **`init` checks each selected skill shadow before it changes the install.** Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
+- **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries, or if the name has no shadow and is not a known skill.
+- **`init` names the folder if a selected skill shadow exceeds the copy limits.** It stops before it changes the install.
+- **`init` names the skill and file if it cannot read the compliance skill's shadow.** The rest of the install continues.
+
+### Changed
+- **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#windows) lists each part that does not work on Windows.
 
 ---
 
@@ -3235,7 +3318,10 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.39.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.40.0...HEAD
+[3.40.0]: https://github.com/dean0x/devflow/compare/v3.39.1...v3.40.0
+[3.40.0-beta.2]: https://github.com/dean0x/devflow/compare/v3.40.0-beta.1...v3.40.0-beta.2
+[3.40.0-beta.1]: https://github.com/dean0x/devflow/compare/v3.39.1...v3.40.0-beta.1
 [3.39.1]: https://github.com/dean0x/devflow/compare/v3.39.0...v3.39.1
 [3.39.0]: https://github.com/dean0x/devflow/compare/v3.38.0...v3.39.0
 [3.38.0]: https://github.com/dean0x/devflow/compare/v3.37.0...v3.38.0

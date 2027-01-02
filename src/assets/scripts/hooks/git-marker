@@ -5,9 +5,20 @@
 # The -e test covers both .git directories and worktree/submodule .git files.
 df_has_git_marker() {
   local _dir="$1" _i=0
+  if [ "${_DF_WINDOWS:-}" = "true" ]; then
+    # Use a quoted pattern for a literal backslash in Bash 3.2.
+    local _backslash='\'
+    _dir="${_dir//"$_backslash"//}"
+    _dir="${_dir%/}"
+  fi
   while [ "$_i" -lt 64 ]; do
     [ -e "$_dir/.git" ] && return 0
     if [ "$_dir" = "/" ] || [ -z "$_dir" ]; then return 1; fi
+    if [ "${_DF_WINDOWS:-}" = "true" ]; then
+      case "$_dir" in
+        [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]:) return 1 ;;
+      esac
+    fi
     _dir="${_dir%/*}"
     [ -z "$_dir" ] && _dir="/"
     _i=$((_i + 1))

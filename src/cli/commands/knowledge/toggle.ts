@@ -5,7 +5,7 @@
  * switched for the whole machine by `features.knowledge` in
  * ~/.devflow/manifest.json. `--enable`/`--disable` write that value — the same
  * one `devflow init --knowledge / --no-knowledge` writes — and `--status`
- * reports it, plus the repository's narrowing when a repo layer narrows it.
+ * reports it on supported systems, plus any limit from the repository.
  */
 import { promises as fs } from 'fs';
 import * as path from 'path';
@@ -51,9 +51,9 @@ export async function handleToggle(options: { enable?: boolean; disable?: boolea
   if (options.status) {
     p.intro(color.cyan('Feature Knowledge Status'));
     if (limit !== null) p.log.info(limit);
-    const enabled = await readMachineFeature(devflowDir, 'knowledge');
+    const enabled = limit === null && await readMachineFeature(devflowDir, 'knowledge');
     const kbCount = await countKnowledgeBases(await getWorktreePath());
-    p.log.info(`Status: ${enabled ? color.green('enabled') : color.yellow('disabled')}`);
+    if (limit === null) p.log.info(`Status: ${enabled ? color.green('enabled') : color.yellow('disabled')}`);
     const settingsModule = loadSettingsModule();
     const narrowed = enabled ? narrowedSwitchLabel(settingsModule, { dir: process.cwd() }, 'knowledge') : null;
     if (narrowed !== null) p.log.info(`Effective here: ${color.yellow(narrowed)}`);

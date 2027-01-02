@@ -32,6 +32,7 @@ import {
   type ConvergeCurationVariantsResult,
 } from '../../src/targets/claude-code/curation-install.js';
 import { reapplyAgentMapping, saveAgentMapping } from '../../src/core/agent-models.js';
+import * as locks from '../../src/core/proxy-update-lock.js';
 import { modelCacheDir, writeCache } from '../../src/core/cache.js';
 import * as relayIdentity from '../../src/core/relay-identity.js';
 import type { RoutingProviderId } from '../../src/core/routing-providers.js';
@@ -983,6 +984,20 @@ describe('applyVariantToggle with a saved agent override (D-AGENT-OVERRIDE-CARRY
     expect(describeCurationConverge(outcome.result, false)).toBeNull();
     expect((await fs.stat(installedAgent('code'))).ino).toBe(before.ino);
     expect(warnings).toEqual([]);
+  });
+
+  it('warns with the lock path and code when the toggle cannot reapply the saved override', async () => {
+    await write(installedAgent('code'), agent('ON', 'opus', 'low'));
+    const lock = path.join(devflowDir, locks.PROXY_UPDATE_LOCK_NAME);
+    const failure = { ok: false, error: 'refused', path: lock, code: 'EBUSY' } as const;
+    const takeLock = vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+    try {
+      expect(await toggle(false)).toMatchObject({ kind: 'converged', agentMappingReapplied: false });
+      expect(warnings.join('\n')).toContain(`"${lock}" (EBUSY)`);
+      expect(await read(installedAgent('code'))).toBe(agent('OFF', 'opus', 'low'));
+    } finally {
+      takeLock.mockRestore();
+    }
   });
 
   it('a real toggle leaves the saved override on the file, and the reapply that follows finds nothing to change', async () => {
