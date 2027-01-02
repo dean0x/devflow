@@ -261,7 +261,7 @@ describe('full archive uninstall', () => {
     for (const name of [regular, ...others]) writeFileSync(at(name), 'keep private');
     symlinkSync(at(others[0]!), at(linked));
     mkdirSync(at(folder));
-    await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [], installedPlugins: [] });
+    await runDryRunPhase({ scopesToUninstall: ['user'], isSelectiveUninstall: false, selectedPlugins: [] });
     const preview = output.join('');
     expect(preview).toContain(at(regular));
     for (const name of [...others, linked, folder]) expect(preview).not.toContain(at(name).trimEnd());

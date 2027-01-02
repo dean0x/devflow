@@ -6,7 +6,7 @@ import * as path from 'path';
 import { type ConfirmPrompt, formatProjectDataPlan, partitionProjectData, resolveProjectDataPlan, computeAssetsToRemove, resolveSecurityRemovalDecision, enumerateUserDevFlowContent, userContentPaths, resolveDevflowDirCleanup, resolveProjectDataCleanup, removeDevFlowInstallArtifacts, installArtifactPaths, resolveInstallArtifactPaths, enumerateDryRunExtras, isDevFlowInstalled, runDryRunPhase, runSelectivePhaseForScope, runFullPhaseForScope, runCleanupPhase, resolveInstalledPlugins, uninstallCommand } from '../src/cli/commands/uninstall.js';
 import * as clack from '@clack/prompts';
 import { isSameLocation } from '../src/core/same-location.js';
-import { DEVFLOW_PLUGINS, parsePluginSelection, skillsOf, type PluginDefinition } from '../src/core/plugins.js';
+import { DEVFLOW_PLUGINS, parsePluginSelection, skillFolderName, skillsOf, type PluginDefinition } from '../src/core/plugins.js';
 import { TRACKER_ATTEMPTS_NAMES, TRACKER_PROVIDER_IDS, TRACKER_STAGED_PREFIX } from '../src/core/tracker.js';
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
@@ -2386,7 +2386,7 @@ describe('full uninstall with a routing check', () => {
   it('previews selected files in both scopes and keeps files it does not own', async () => {
     const { repo, file } = await seedLocalCommand();
     const localSkills = path.join(repo, '.claude', 'skills');
-    const retired = path.join(localSkills, 'devflow:agent-teams');
+    const retired = path.join(localSkills, skillFolderName('agent-teams'));
     const localManifest = path.join(repo, '.devflow', 'manifest.json');
     const userManifest = path.join(devflowDir, 'manifest.json');
     const manifest = (...plugins: string[]) => JSON.stringify({ version: '3.5.0', plugins,
@@ -2448,7 +2448,8 @@ describe('full uninstall with a routing check', () => {
     const first = mode === 'local' ? file : path.join(claudeDir, 'commands', 'devflow', 'bug-analysis.md');
     const second = mode === 'full' ? agent : path.join(local ? repo : home, '.claude', 'agents', 'devflow', 'debug.md');
     const settings = path.join(path.dirname(path.dirname(path.dirname(second))), 'settings.json');
-    const bytes = JSON.stringify({ statusLine: { type: 'command', command: 'bash /home/user/.devflow/scripts/hud.sh' } });
+    const hud = scriptCommand(path.join(local ? path.join(repo, '.devflow') : devflowDir, 'scripts', 'hud.sh'));
+    const bytes = JSON.stringify({ statusLine: { type: 'command', command: hud } });
     await fs.writeFile(settings, bytes);
     await fs.mkdir(path.dirname(first), { recursive: true });
     await fs.mkdir(path.dirname(second), { recursive: true });
@@ -2749,7 +2750,8 @@ describe('runFullPhaseForScope (A8)', () => {
     await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(first, 'first edit');
     await fs.writeFile(second, 'second edit');
-    const original = JSON.stringify({ statusLine: { type: 'command', command: 'bash /home/user/.devflow/scripts/hud.sh' } });
+    const hud = scriptCommand(path.join(devflowDir, 'scripts', 'hud.sh'));
+    const original = JSON.stringify({ statusLine: { type: 'command', command: hud } });
     await fs.writeFile(settings, original);
     const open = fs.open.bind(fs);
     let reads = 0;
