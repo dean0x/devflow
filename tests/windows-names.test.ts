@@ -364,7 +364,7 @@ describe('prompt text on Windows', () => {
 
   it.each([
     ['---\ndescription: x\nname: "old"\n---\n', '---\ndescription: x\nname: devflow:git\n---\n'],
-    ['\uFEFF---\r\nname: devflow:old\r\n---\r\n', '\uFEFF---\r\nname: devflow:git\r\n---\r\n'],
+    ['\uFEFF---\r\nname: devflow:testing\r\n---\r\n', '\uFEFF---\r\nname: devflow:git\r\n---\r\n'],
     ['---\ndescription: x\n---\nname: old\n', '---\nname: devflow:git\ndescription: x\n---\nname: old\n'],
     ['Skill body\n', '---\nname: devflow:git\n---\nSkill body\n'],
   ])('uses the registry name for %j', (source, wanted) => {

@@ -72,7 +72,9 @@ describe('countDenyEntries', () => {
 describe('security command', () => {
   const limit = 'Devflow managed settings do not work on Windows. Use user settings instead.';
   const unix = ['darwin', 'linux'] as const;
-  const platforms = [...unix, 'win32'] as const;
+  // A simulated Unix platform still needs a Unix path for its fixture.
+  const nativeWindows = process.platform === 'win32';
+  const platforms = nativeWindows ? ['win32'] as const : [...unix, 'win32'] as const;
   const entry = 'Bash(rm -rf /*)';
   const settings = JSON.stringify({ permissions: { deny: [entry] }, model: 'sonnet' }, null, 2) + '\n';
   const originalExitCode = process.exitCode;
@@ -135,7 +137,7 @@ describe('security command', () => {
     expect(await Promise.all(files.map(file => fs.readFile(file)))).toEqual(before);
   });
 
-  it.each(unix)('enables managed settings on %s', async platform => {
+  it.skipIf(nativeWindows).each(unix)('enables managed settings on %s', async platform => {
     await run(platform, '--enable', '--managed');
 
     expect(output).toEqual([
@@ -147,7 +149,7 @@ describe('security command', () => {
     expect((await readManifest(devflowDir))?.features.security).toBe('managed');
   });
 
-  it.each(unix)('reports a failed managed write on %s', async platform => {
+  it.skipIf(nativeWindows).each(unix)('reports a failed managed write on %s', async platform => {
     vi.mocked(installManagedSettings).mockResolvedValueOnce(false);
 
     await run(platform, '--enable', '--managed');
