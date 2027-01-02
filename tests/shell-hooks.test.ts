@@ -675,6 +675,7 @@ describe('hooks anchor .devflow/ to the project root (no stray nested .devflow/)
     const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-anchor-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
     try {
+      seedMachineManifest(homeDir);
       execFileSync('git', ['init', '-q', repo], { stdio: 'pipe' });
       const real = fs.realpathSync(repo);
 
@@ -693,13 +694,14 @@ describe('hooks anchor .devflow/ to the project root (no stray nested .devflow/)
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
-      // Queue written at the REAL repo root .devflow/memory/ ...
-      const rootQueue = path.join(real, '.devflow', 'memory', '.pending-turns.jsonl');
-      expect(fs.existsSync(rootQueue)).toBe(true);
-      const entry = JSON.parse(fs.readFileSync(rootQueue, 'utf-8').trim().split('\n').filter(Boolean)[0]);
-      expect(entry.role).toBe('assistant');
+      for (const area of ['memory', 'curation']) {
+        const rootQueue = path.join(real, '.devflow', area, '.pending-turns.jsonl');
+        expect(fs.existsSync(rootQueue), `${area} queue is at the project root`).toBe(true);
+        const entry = JSON.parse(fs.readFileSync(rootQueue, 'utf-8').trim().split('\n')[0]);
+        expect(entry.role).toBe('assistant');
+      }
 
-      // ... and NO stray nested .devflow/ was scaffolded under the nested cwd.
+      // No nested .devflow/ folder appears under the current directory.
       expect(fs.existsSync(path.join(nestedCwd, '.devflow'))).toBe(false);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
@@ -4269,6 +4271,7 @@ describe('session-start-context root .gitignore (memory-independent)', { timeout
   });
 
   it('a linked .devflow gets no carve-out marker and no curation folder where the link points (D-HOOKS-NO-SYMLINK)', () => {
+    seedMachineManifest(homeDir);
     const outsideDir = path.join(homeDir, 'outside');
     fs.mkdirSync(outsideDir);
     fs.symlinkSync(outsideDir, path.join(tmpDir, '.devflow'));

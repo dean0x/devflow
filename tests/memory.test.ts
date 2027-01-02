@@ -702,6 +702,7 @@ describe('session-start-context hook integration', { timeout: CONTEXT_HOOK_RUN_M
   beforeEach(async () => {
     tmpDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-context-hook-test-')));
     tmpHome = await mkTmpHome();
+    await fs.writeFile(path.join(tmpHome, '.devflow', 'manifest.json'), '{}');
     // Project context is injected only in a git project (D-HOOKS-GIT-ONLY). The project is a
     // real repository: an empty `.git` folder is none, git would not answer the check of the
     // curation folders, and curation would pause.

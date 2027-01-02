@@ -382,11 +382,12 @@ echo "$_QG_MEMORY $_QG_CURATION"`, [manifest, projectDir]);
     const env = platformEnv('x86_64-pc-cygwin', 'linux-gnu', backend);
     const manifest = path.join(homeDir, '.devflow', 'manifest.json');
 
+    writeMachineFeatures(homeDir, { memory: true, curation: true });
     expect.soft(readGates(env)).toBe('false true');
     writeMachineFeatures(homeDir, { memory: true, curation: false });
     expect.soft(readGates(env)).toBe('false false');
     fs.writeFileSync(manifest, '{"features":{"curation":false');
-    expect(readGates(env)).toBe('false true');
+    expect(readGates(env)).toBe('false false');
   }, HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS);
 
   it.each([
@@ -394,7 +395,12 @@ echo "$_QG_MEMORY $_QG_CURATION"`, [manifest, projectDir]);
     ['x86_64-pc-linux-gnu', 'msys', 'true', 'true true'],
   ])('sets the gate from %s even without a parser', (machine, osType, fromEnv, gates) => {
     const env = platformEnv(machine, osType, 'none');
+    writeMachineFeatures(homeDir, { memory: true, curation: true });
     expect(readGates({ ...env, _DF_WINDOWS: fromEnv })).toBe(gates);
+  });
+
+  it('keeps both gates off on Windows without a manifest', () => {
+    expect(readGates(platformEnv('x86_64-pc-cygwin', '', 'none'))).toBe('false false');
   });
 
   it.each(['jq', 'node'] as const)('does not try to start the relay on Windows (%s)', (backend) => {
