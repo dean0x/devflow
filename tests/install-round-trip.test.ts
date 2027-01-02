@@ -71,17 +71,29 @@ function installedHooks(): Hook[] {
     groups.flatMap(group => group.hooks.map(hook => ({ event, command: hook.command }))));
 }
 
-/** Start each hook as Claude Code does. No hook may fail, print an error or say that the project is paused. */
+function runBash(command: string, cwd: string, input = '') {
+  const script = join(base, 'round-trip.sh');
+  writeFileSync(script, `${command}\n`);
+  return spawnSync('bash', [script], {
+    cwd, env: { ...childEnv(), HOME: home.replaceAll(sep, '/') }, encoding: 'utf-8', input,
+    timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL',
+  });
+}
+
+/** Start a hook as Claude Code does. */
+function runHook({ event, command }: Hook, cwd = repo): string {
+  const input = JSON.stringify({
+    session_id: 'round-trip', hook_event_name: event, cwd, source: 'startup', prompt: 'hello', transcript_path: join(base, 'none.jsonl'),
+  });
+  const run = runBash(command, cwd, input);
+  expect(run.status, `${event}: ${command}\n${run.stderr}`).toBe(0);
+  expect(run.stderr, `${event}: ${command}`).toBe('');
+  expect(run.stdout, event).not.toContain('is paused for this project');
+  return run.stdout;
+}
+
 function runHooks(hooks: readonly Hook[]): void {
-  for (const { event, command } of hooks) {
-    const input = JSON.stringify({
-      session_id: 'round-trip', hook_event_name: event, cwd: repo, source: 'startup', prompt: 'hello', transcript_path: join(base, 'none.jsonl'),
-    });
-    const run = spawnSync('bash', ['-c', command], { cwd: repo, env: childEnv(), encoding: 'utf-8', input, timeout: RUN_TIMEOUT_MS });
-    expect(run.status, `${event}: ${command}\n${run.stderr}`).toBe(0);
-    expect(run.stderr, `${event}: ${command}`).toBe('');
-    expect(run.stdout, event).not.toContain('is paused for this project');
-  }
+  for (const hook of hooks) runHook(hook);
 }
 
 /** What devflow owns in the two home folders after an uninstall. Empty folders do not count. */
@@ -91,9 +103,9 @@ const leftovers = (): string[] => [
 ];
 
 beforeEach(() => {
-  // A home folder on Windows often has a space. On macOS and Linux the hook commands do not quote their path.
+  // On macOS and Linux the installed hook commands do not quote the home path.
   base = realpathSync.native(mkdtempSync(join(tmpdir(), 'devflow-round-trip-')));
-  home = join(base, process.platform === 'win32' ? 'home dir' : 'home');
+  home = join(base, process.platform === 'win32' ? 'First Last José' : 'home');
   repo = join(base, 'repo');
   mkdirSync(join(home, '.claude'), { recursive: true });
   mkdirSync(repo);
@@ -126,6 +138,37 @@ it('accepts a scratch home after Windows path expansion', () => {
 });
 
 describe('install, second install and uninstall', () => {
+  it('claims the project queue through the installed hook under a folder with spaces and accents', () => {
+    devflowOk('init', '--recommended', '--curation');
+    const root = join(home, 'Project José');
+    const cwd = join(root, 'sub');
+    const queue = join(root, '.devflow', 'curation');
+    mkdirSync(cwd, { recursive: true });
+    const git = spawnSync('git', ['init', '-q'], { cwd: root, env: childEnv(), encoding: 'utf8', timeout: RUN_TIMEOUT_MS });
+    expect(git.status, git.stderr).toBe(0);
+    mkdirSync(queue, { recursive: true });
+    const turn = '{"role":"user","content":"Use the same format","ts":1}\n';
+    writeFileSync(join(queue, '.pending-turns.jsonl'), turn);
+
+    const hook = installedHooks().find(({ event, command }) => event === 'SessionStart' && command.endsWith(' session-start-context'));
+    if (!hook) throw new Error('The installed session-start hook is missing');
+    const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, env: childEnv(), encoding: 'utf8', timeout: RUN_TIMEOUT_MS });
+    expect(top.status, top.stderr).toBe(0);
+    const out = runHook(hook, `${top.stdout.trimEnd()}/sub`);
+    const context: unknown = JSON.parse(out).hookSpecificOutput?.additionalContext;
+    if (typeof context !== 'string') throw new Error('The installed hook returned no context');
+    expect(context).toContain('--- CURATION MAINTENANCE ---');
+    const command = /Project root: ([^\r\n"]+)/.exec(context)?.[1];
+    expect(command).toBe('$(node ~/.devflow/scripts/resolve-root.cjs --ledger || echo /dev/null)');
+
+    const claim = runBash(`cd "${command}" && node "$HOME/.devflow/scripts/hooks/json-helper.cjs" claim-queue`, cwd);
+    expect(claim.status, claim.stderr).toBe(0);
+    expect(claim.stdout).toMatch(/^claimed [0-9a-f]{16}\r?\n$/);
+    expect(readFileSync(join(queue, '.pending-turns.processing'), 'utf8')).toBe(turn);
+    expect(readFileSync(join(home, '.claude', 'agents', 'devflow', 'curate.md'), 'utf8'))
+      .toContain('If the prompt gives the root as a command, follow its root instruction over any path instruction here.');
+  }, TEST_TIMEOUT_MS);
+
   it('installs, starts its hooks, and saves only generated files on uninstall', () => {
     devflowOk('init', '--recommended');
 

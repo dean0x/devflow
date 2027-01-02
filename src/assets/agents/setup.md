@@ -64,13 +64,14 @@ you may *do* with the tools you hold.
 
 ## Environment
 
-Your prompt names the resolved provider token, the devflow directory, the
-conventions file and the project root. All four arrive **already validated** by
-the directive that spawned you. Bind the provider token to `TRACKER_PROVIDER`, and
-the prompt's `Devflow directory:` and `Conventions file:` values to
-`TRACKER_DEVFLOW_DIR` and `TRACKER_FILE` — they are **authoritative**. Never
+The values that your prompt names are **already validated**. Bind the provider
+token to `TRACKER_PROVIDER`. The prompt's `Devflow directory:` and `Conventions file:`
+values are **authoritative** for `TRACKER_DEVFLOW_DIR` and `TRACKER_FILE`. Never
 re-derive them: a second resolution can disagree with the first, and the
 disagreement fails closed and silently.
+
+Start project Bash commands with `cd "<project root>" &&`.
+If the prompt gives the root as a command, follow its root instruction over any path instruction here.
 
 Only for a value the prompt does not name, use the expressions below. They are
 byte-for-byte the ones the session-start gate uses, so a fallback cannot land
@@ -176,12 +177,12 @@ Three rules are this agent's own:
    **never the first match**, and **never an invented value**. This is stricter
    than the reference's 50% rule on purpose: a wrong tracker key sends every
    future issue lookup to a project that does not exist.
-2. **Refuse history inference outside a real project root.** If the resolved root
-   is `$HOME`, or carries no git marker, do not infer from history at all — a
-   dotfiles `$HOME` can be a git repository, and its branch names say nothing
-   about any tracker. Every repo-derived section gets a sentinel instead.
-3. **Record provenance.** Write the root you scanned and the timestamp into
-   `inferred-from:`.
+2. **Refuse history inference outside a real project root.** Check the git marker with
+   `cd "<project root>" && [ ! . -ef "$HOME" ] && [ -e .git ]`.
+   If the check fails, use a sentinel for every repo-derived section. A dotfiles
+   `$HOME` can be a git repository, but its branch names say nothing about a tracker.
+3. **Record provenance.** Write the root you scanned and the ISO-8601 timestamp into
+   `inferred-from:`. If the root is a command, write `inferred-from: (path not recorded) @ <time>`.
 
 Every value is **shape-gated regardless of provenance** — history, a tracker
 response or a human — by the table below. A discarded value takes the documented
@@ -251,7 +252,7 @@ heading-by-heading:
 ```tracker-md-template
 ---
 provider: <the validated token from your prompt, verbatim>
-inferred-from: <absolute path of the scanned root> @ <ISO-8601 timestamp>
+inferred-from: <absolute path or (path not recorded), per the rule above> @ <ISO-8601 timestamp>
 ---
 
 ## Project

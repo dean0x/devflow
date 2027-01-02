@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { sandboxEnv } from './helpers.js';
+import { parseFences, readAgentReference, resolveAgentSource, sandboxEnv } from './helpers.js';
 import { HOOKS_DIR, HOOK_BASH, seedSetupAgent } from './shell-hooks-helpers.js';
 
 const WINDOWS = process.platform === 'win32';
@@ -50,7 +50,7 @@ function seedHome(home: string, locale = 'C') {
   fs.writeFileSync(join(devflow, 'manifest.json'), JSON.stringify({ features: { curation: true, memory: false } }));
   fs.writeFileSync(join(devflow, '.tracker.enabled'), 'jira\n');
   seedSetupAgent(join(home, '.claude'));
-  const env = { ...sandboxEnv(home, { LC_ALL: locale }), HOME: WINDOWS ? home.replaceAll('\\', '/') : home };
+  const env: NodeJS.ProcessEnv = { ...sandboxEnv(home, { LC_ALL: locale }), HOME: WINDOWS ? home.replaceAll('\\', '/') : home };
   return { scripts, env, devflow, attempts: join(devflow, '.tracker.jira.attempts') };
 }
 
@@ -105,6 +105,45 @@ function runFromDirective(home: Home, cwd: string, root: string, afterCd: string
 }
 
 const CLAIM = 'node "$HOME/.devflow/scripts/hooks/json-helper.cjs" claim-queue';
+const ROOT_PRIORITY = 'If the prompt gives the root as a command, follow its root instruction over any path instruction here.';
+
+const agentText = (name: string) => resolveAgentSource(name).content;
+
+function shellExamples(text: string): string[] {
+  const fences = parseFences(text);
+  const blocks = fences.filter(fence => fence.startsWith('```bash\n')).map(fence => fence.slice(8, -3));
+  const prose = fences.reduce((rest, fence) => rest.replace(fence, ''), text);
+  const inline = [...prose.matchAll(/`([^`\n]+)`/g)].map(match => match[1])
+    .filter(command => /^(?:d=|cd |git |rm -- )/.test(command) && !command.endsWith('&&'));
+  return [...blocks, ...inline];
+}
+
+describe('agent commands for project roots', () => {
+  it.each(['curate', 'setup'])('%s follows the root instruction in its prompt', name => {
+    expect(agentText(name)).toContain(ROOT_PRIORITY);
+  });
+
+  it('records a timestamp without the folder name when the tracker root is a command', () => {
+    expect(agentText('setup')).toContain('inferred-from: (path not recorded) @ <time>');
+  });
+
+  it.each([
+    ['Curate', () => agentText('curate'), ROOT_COMMAND.ledger, 7],
+    ['Setup', () => agentText('setup'), ROOT_COMMAND.worktree, 6],
+    ['maintenance', () => readAgentReference('curate/maintain.md'), ROOT_COMMAND.ledger, 2],
+  ] as const)('%s shell examples accept the root command', (_name, text, root, count) => {
+    const examples = shellExamples(text().replaceAll('\r\n', '\n'));
+    expect(examples.length).toBeGreaterThanOrEqual(count);
+    for (const example of examples) {
+      const script = join(base, 'example.sh');
+      fs.writeFileSync(script, example.replaceAll('<project root>', root)
+        .replaceAll('[<anchor>...]', 'PF-002').replaceAll('<anchor>', 'PF-001')
+        .replaceAll('<token>', '0123456789abcdef').replaceAll('<ref>:<path>', 'HEAD:README.md'));
+      const result = run(HOOK_BASH, ['-n', script], base, sandboxEnv(base));
+      expect(result.status, `${example}\n${result.stderr}`).toBe(0);
+    }
+  });
+});
 
 function expectClaim(home: Home, cwd: string, root: string, queue: Queue): void {
   const result = runFromDirective(home, cwd, root, CLAIM);
@@ -203,6 +242,20 @@ describe('session-start directives for folder names', { timeout: 60_000 }, () =>
     }
   });
 
+  it.skipIf(WINDOWS)('uses plain roots from a subfolder with a tab in its name', () => {
+    const home = seedHome(join(base, 'home'));
+    const root = initRepo(join(base, 'repo'), home.env);
+    const cwd = join(root, 'sub\tfolder');
+    fs.mkdirSync(cwd);
+    const queue = seedQueue(root);
+
+    const context = hook(home, cwd);
+    expect(directiveRoot(directive(context, CURATE))).toBe(root);
+    expect(directiveRoot(directive(context, SETUP))).toBe(root);
+    expect(context).not.toContain(ROOT_HELP);
+    expectClaim(home, cwd, root, queue);
+  });
+
   it.skipIf(WINDOWS).each([['line feed', '\n'], ['carriage return', '\r'], ['tab', '\t']])(
     'pauses both directives when a folder name has a %s', (_label, control) => {
       const { home, cwd, queue } = setupCase(`name-start${control}name-end`);
@@ -239,7 +292,8 @@ describe('session-start directives for folder names', { timeout: 60_000 }, () =>
     const bin = join(base, 'bin');
     fs.mkdirSync(bin);
     fs.writeFileSync(join(bin, 'node'), '#!/bin/bash\nexit 127\n', { mode: 0o755 });
-    const env = { ...home.env, PATH: `${bin}${WINDOWS ? ';' : ':'}${home.env.PATH}` };
+    const pathKey = Object.keys(home.env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH';
+    const env = { ...home.env, [pathKey]: `${bin}${WINDOWS ? ';' : ':'}${home.env[pathKey] ?? ''}` };
     const result = runFromDirective(home, cwd, command, `printf 'reached\\n' && ${CLAIM}`, env);
     expect(result.status).not.toBe(0);
     expect(result.stdout).toBe('');

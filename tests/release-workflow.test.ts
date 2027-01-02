@@ -89,6 +89,16 @@ function permissionsOf(job: string): string[] {
   return result;
 }
 
+describe('session-start folder names in CI', () => {
+  it.each(['windows-install', 'macos-bash32-hooks'])('runs the folder name suite in %s', job => {
+    const scripts = runScriptsOf(jobsOf(readWorkflow('ci.yml')).get(job) ?? '');
+    expect(scripts.some(script =>
+      /\bsuites="[^"]*\btests\/session-start-paths\.test\.ts(?=[\s"])/.test(script)
+      && /\bvitest run[^\n]*\$suites\b/.test(script),
+    )).toBe(true);
+  });
+});
+
 describe('release workflow: no stored token', () => {
   it('finds the workflow files', () => {
     expect(WORKFLOW_FILES).toContain('release.yml');

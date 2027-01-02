@@ -184,12 +184,12 @@ _sc_directive_root() {
   local root="$1" option="$2" answer
   DIRECTIVE_ROOT_TEXT=""
   DIRECTIVE_ROOT_NOTE=""
-  if [ -z "$root" ] || _sc_path_has_control "$root" || _sc_path_has_control "$CWD"; then
-    return 1
-  fi
   if _sc_plain_path "$root"; then
     DIRECTIVE_ROOT_TEXT="$root"
     return 0
+  fi
+  if [ -z "$root" ] || _sc_path_has_control "$root" || _sc_path_has_control "$CWD"; then
+    return 1
   fi
   answer=$(cd -- "$CWD" >/dev/null 2>&1 && node "$SCRIPT_DIR/../resolve-root.cjs" "$option" 2>/dev/null) || return 1
   [ -n "$answer" ] && [ "$answer" -ef "$root" ] || return 1
