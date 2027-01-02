@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Devflow keeps your settings if it cannot read settings.json or the file is not valid JSON.** The command names the file and exits with code 1.
+- **Init keeps your files under its hooks folder.** It sets file modes only on its own script copies.
 
 - **Curation saves nothing if Devflow cannot read its own settings.** Before, it saved prompts when `~/.devflow/manifest.json` was missing or damaged, also if you had switched curation off.
 - **Init stops if it cannot install one of its scripts.** It names the file and ends with exit code 1. Before, it ended with "Ready!" and kept the old script.

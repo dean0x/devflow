@@ -187,6 +187,16 @@ for (const name of ['open', 'readFile']) {
 });
 
 describe('install, second install and uninstall', () => {
+  it('keeps a user file nine levels below the hooks folder', () => {
+    const folder = join(home, '.devflow', 'scripts', 'hooks', ...Array<string>(9).fill('user'));
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, 'notes.txt');
+    writeFileSync(file, 'Keep this file.');
+
+    expect(devflowOk('init', '--recommended')).toContain('Ready!');
+    expect(readFileSync(file, 'utf-8')).toBe('Keep this file.');
+  }, TEST_TIMEOUT_MS);
+
   it('installs, starts its hooks, and saves only generated files on uninstall', () => {
     devflowOk('init', '--recommended');
 

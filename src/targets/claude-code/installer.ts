@@ -404,6 +404,7 @@ export async function copyDirectory(
   exclude?: ReadonlySet<string>,
   links?: LinkReport,
   skill?: { readonly name: string; readonly warn: (message: string) => void },
+  fileMode?: number,
 ): Promise<void> {
   await walkCopySource(src, exclude, {
     async enterDirectory(_source, relative) {
@@ -419,6 +420,7 @@ export async function copyDirectory(
         skillName: relative === 'SKILL.md' ? skill?.name : undefined,
         warn: skill?.warn,
       });
+      if (fileMode !== undefined) await fs.chmod(target, fileMode);
     },
   });
 }
@@ -445,8 +447,7 @@ export async function copyDirectory(
  * `failed` channel exists to prevent. The reference overlay — the walk this bound is for,
  * and the only one that crosses a tree the installer does not own — turns the throw into a
  * `warn(...)` line carrying the directory and the bound, through the channel it already
- * has for mode normalisation (see {@link overlayGeneratedReferences}). During script
- * install, the error stops init so it does not report a partial copy as complete.
+ * has for mode normalisation (see {@link overlayGeneratedReferences}).
  *
  * `skip` names the entries the walk leaves alone: a path it accepts keeps its mode, and a folder
  * it accepts is not entered. The reference overlay passes the backup session's `isKept`, so a file
@@ -1802,30 +1803,13 @@ function collectRelativeImports(source: string): string[] {
 export async function composeScripts(scriptsTarget: string): Promise<void> {
   await fs.mkdir(scriptsTarget, { recursive: true, mode: 0o700 });
 
-  // (a) src/assets/scripts/ verbatim
-  //
-  // D-SCRIPTS-EXEC-SCOPE: only what this step copied is made executable — each of the
-  // source tree's top-level entries, at its destination. A chmod over the whole target
-  // would also reach what (b) and (c) wrote there on an earlier run (package.json, the
-  // mirrored dist/hud/ closure), so a re-run gave package.json an exec bit the first
-  // run never did and re-init stopped being a no-op on disk (#388 AC-3). Scoping the
-  // chmod to the copied entries makes the first and every later run agree.
-  //
-  // D-CHARTER-INSTALL-RENDER: the orchestrator charter is NOT part of this verbatim copy.
-  // It is installed as a render of the packaged source for the installed plugin set;
-  // `installRenderedCharter` is its only writer, so no copy here can put the full source
-  // charter back over a render.
+  // (a) Set the mode only on files from the source. Keep other files as they are.
+  // The charter has a separate writer that renders it for the selected plugins.
   const srcScripts = scriptsDir();
   const rendered = new Set([path.join(srcScripts, CHARTER_RELPATH)]);
+  const fileMode = process.platform === 'win32' ? undefined : 0o755;
   try {
-    await copyDirectory(srcScripts, scriptsTarget, rendered);
-    if (process.platform !== 'win32') {
-      for (const entry of await fs.readdir(srcScripts, { withFileTypes: true })) {
-        const copied = path.join(scriptsTarget, entry.name);
-        if (entry.isDirectory()) await chmodRecursive(copied, 0o755);
-        else if (entry.isFile()) await fs.chmod(copied, 0o755);
-      }
-    }
+    await copyDirectory(srcScripts, scriptsTarget, rendered, undefined, undefined, fileMode);
   } catch (error) {
     const failure = error as NodeJS.ErrnoException;
     if (failure.code !== 'ENOENT' || failure.path !== srcScripts) throw error;
