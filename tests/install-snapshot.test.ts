@@ -129,6 +129,13 @@ describe('snapshot normaliser (TP-3)', () => {
       .toBe('<TIMESTAMP> <TIMESTAMP> <TIMESTAMP>')
   })
 
+  it('maps a generated backup run name only under install-backups', () => {
+    const n = buildNormaliser({ '<HOME>': '/home' }, VERSION)
+    const run = '20270102T040506Z-abcd0123'
+    expect(normaliseText(`/home/.devflow/install-backups/${run}/copies/file /home/${run}/file`, n))
+      .toBe(`<HOME>/.devflow/install-backups/<RUN>/copies/file <HOME>/${run}/file`)
+  })
+
   it('renders a release-bumped manifest identically once package.json carries the same bump (the release job tests after bumping)', () => {
     const manifest = (version: string): string =>
       JSON.stringify({ version, installedAt: '2026-09-27T21:11:01.985Z', features: { hud: true } })
