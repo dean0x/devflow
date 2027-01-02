@@ -99,7 +99,7 @@ devflow/
 │       │   ├── git/_ops_steps.mds      # Partial: the steps the tracker operations run under every provider (no output-dir:, never compiled directly)
 │       │   └── .mdsroot                # Pins the MDS project root to src/assets/mds/, so the tracker and git modules can import each other's partials
 │       └── scripts/                  # Installed verbatim to ~/.devflow/scripts/, except hooks/assets/orchestrator-charter.md, which devflow init writes
-│           ├── archive.mjs            # Starts the selected session archive bundle when the consent file is valid
+│           ├── archive.mjs            # Starts the selected bundle of Unified long-term memory when the consent file is valid
 │           ├── archive-start.cjs      # Checks archive consent and sets up a project after session start
 │           ├── hud.sh                # HUD status-line entry script
 │           ├── redact-secrets.cjs    # D11 secret scrubber for every posted body and notes file
@@ -209,9 +209,9 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Skills | `~/.claude/skills/devflow:*/` | Namespaced (`devflow:` prefix); installed from `src/assets/skills/`, scoped to the selected plugins and their declared `requires:` |
 | Rules | `~/.claude/rules/devflow/` | Flat `.md`; installed from `src/assets/rules/` (plugin-scoped) |
 | Scripts | `~/.devflow/scripts/` | Helper scripts |
-| Session archive | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
-| Session archive store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
-| Session archive code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
+| Unified long-term memory | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
+| Unified long-term memory store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
+| Unified long-term memory code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
 | Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Devflow moves files with other names here. With no install record, `init` saves copies in `copies/` under the run folder. |
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |

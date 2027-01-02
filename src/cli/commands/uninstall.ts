@@ -1406,6 +1406,40 @@ export async function enumerateDryRunExtras(
   return extras;
 }
 
+/** The `.claudeignore` that the cleanup phase asks about, or null. The preview reads the same answer. */
+async function findClaudeignore(gitRoot: string | null, cwd: string): Promise<string | null> {
+  const file = path.join(gitRoot ?? cwd, '.claudeignore');
+  return fs.access(file).then(() => file, () => null);
+}
+
+/** The deny list that the cleanup phase asks about, or null. The preview reads the same answer. */
+async function findDenyList(): Promise<{
+  readonly userSettingsPath: string;
+  readonly userJson: string | null;
+  readonly user: boolean;
+  readonly managedExists: boolean;
+  readonly label: string;
+} | null> {
+  const userSettingsPath = path.join(getClaudeDirectory(), 'settings.json');
+  const userSettings = await readRegularFileBytes(userSettingsPath, MAX_PREFLIGHT_FILE_BYTES);
+  const userJson = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
+  let managedJson: string | null = null;
+  try {
+    managedJson = await fs.readFile(getManagedSettingsPath(), 'utf-8');
+  } catch { /* absent or unsupported platform */ }
+  const managedExists = managedJson !== null;
+  const { user, managed } = detectDenyState(userJson, managedExists, managedJson);
+  const places = [...(user ? ['user settings'] : []), ...(managed ? ['managed settings'] : [])];
+  return places.length === 0 ? null : { userSettingsPath, userJson, user, managedExists, label: places.join(' + ') };
+}
+
+/** The shell profiles with the safe-delete function. The preview reads the same answer. */
+async function findSafeDeleteProfiles(): Promise<string[]> {
+  const candidates = allProfilePaths();
+  const holdsBlock = await Promise.all(candidates.map(isAlreadyInstalled));
+  return candidates.filter((_, index) => holdsBlock[index]);
+}
+
 /** List on-disk assets through the same plan as the removal. */
 export async function runDryRunPhase(opts: {
   scopesToUninstall: ReadonlyArray<UninstallScope>;
@@ -1463,6 +1497,16 @@ export async function runDryRunPhase(opts: {
     } else {
       const skipped = formatProjectDataSkip(projectData.reason, projectRoot);
       if (skipped !== null) extras.push(skipped);
+    }
+    const claudeignore = await findClaudeignore(projectRoot, process.cwd());
+    if (claudeignore !== null) extras.push(`${escapeName(claudeignore)} (if confirmed)`);
+    // The deny list and the shell profiles belong to the machine (D-LEGACY-LOCAL-CLEANUP).
+    if (scopesToUninstall.includes('user')) {
+      const denyList = opts.keepDocs ? null : await findDenyList();
+      if (denyList !== null) extras.push(`Security deny list in ${denyList.label} (if confirmed)`);
+      for (const profile of await findSafeDeleteProfiles()) {
+        extras.push(`Safe-delete function in ${escapeName(profile)} (if confirmed)`);
+      }
     }
   }
   for (const line of extras) p.log.info(`  ${line}`);
@@ -2425,17 +2469,8 @@ export async function runCleanupPhase(opts: {
   }
 
   // 2. .claudeignore
-  const claudeignorePath = gitRoot
-    ? path.join(gitRoot, '.claudeignore')
-    : path.join(cwd, '.claudeignore');
-
-  let claudeignoreExists = false;
-  try {
-    await fs.access(claudeignorePath);
-    claudeignoreExists = true;
-  } catch { /* doesn't exist */ }
-
-  if (claudeignoreExists) {
+  const claudeignore = await findClaudeignore(gitRoot, cwd);
+  if (claudeignore !== null) {
     if (isTTY) {
       const removeClaudeignore = await confirm({
         message: '.claudeignore found. Remove it? (may contain custom rules)',
@@ -2443,7 +2478,7 @@ export async function runCleanupPhase(opts: {
       });
 
       if (!p.isCancel(removeClaudeignore) && removeClaudeignore) {
-        await fs.rm(claudeignorePath, { force: true });
+        await fs.rm(claudeignore, { force: true });
         p.log.success('.claudeignore removed');
       } else {
         p.log.info('.claudeignore preserved');
@@ -2466,37 +2501,10 @@ export async function runCleanupPhase(opts: {
   if (!scopesToUninstall.includes('user')) return;
 
   // 4. Security deny list
-
-  // Detect what's installed
-  const userSettingsPathForSecurity = path.join(getClaudeDirectory(), 'settings.json');
-  const userSettings = await readRegularFileBytes(userSettingsPathForSecurity, MAX_PREFLIGHT_FILE_BYTES);
-  const userSettingsJsonForSecurity = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
-
-  let managedExistsForSecurity = false;
-  let managedContentForSecurity: string | null = null;
-  try {
-    const managedPath = getManagedSettingsPath();
-    managedContentForSecurity = await fs.readFile(managedPath, 'utf-8');
-    managedExistsForSecurity = true;
-  } catch { /* absent or unsupported platform */ }
-
-  const detectedSecurity = detectDenyState(
-    userSettingsJsonForSecurity,
-    managedExistsForSecurity,
-    managedContentForSecurity,
-  );
-
-  const anySecurityPresent = detectedSecurity.user || detectedSecurity.managed;
-  if (anySecurityPresent) {
-    const bothLocations = detectedSecurity.user && detectedSecurity.managed;
-    const locationLabel = bothLocations ? 'user settings + managed settings'
-      : detectedSecurity.user ? 'user settings' : 'managed settings';
-
-    const securityDecision = resolveSecurityRemovalDecision({
-      anySecurityPresent,
-      keepDocs,
-      isTTY: isTTY,
-    });
+  const denyList = await findDenyList();
+  if (denyList !== null) {
+    const locationLabel = denyList.label;
+    const securityDecision = resolveSecurityRemovalDecision({ anySecurityPresent: true, keepDocs, isTTY });
 
     let shouldRemoveSecurity = false;
 
@@ -2517,20 +2525,18 @@ export async function runCleanupPhase(opts: {
     // securityDecision === 'skip' when keepDocs is set — no message, no action
 
     if (shouldRemoveSecurity) {
-      if (detectedSecurity.user && userSettingsJsonForSecurity !== null) {
-        await removeConfirmedUserDenyList(userSettingsPathForSecurity, userSettingsJsonForSecurity);
+      if (denyList.user && denyList.userJson !== null) {
+        await removeConfirmedUserDenyList(denyList.userSettingsPath, denyList.userJson);
       }
       // Strip from managed settings (ENOENT-tolerant via removeManagedSettings)
-      if (managedExistsForSecurity) {
+      if (denyList.managedExists) {
         await removeManagedSettings(getPackageRoot(), verbose);
       }
     }
   }
 
   // 5. Safe-delete shell function
-  const candidates = allProfilePaths();
-  const holdsBlock = await Promise.all(candidates.map(isAlreadyInstalled));
-  const installedPaths = candidates.filter((_, index) => holdsBlock[index]);
+  const installedPaths = await findSafeDeleteProfiles();
   if (installedPaths.length > 0) {
     const files = installedPaths.join(' and ');
     if (isTTY) {

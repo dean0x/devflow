@@ -206,12 +206,13 @@ export function formatInitSettingsSkip(file: string, skipped: readonly string[],
 
 export function formatInitDenyList(
   mode: SecurityMode, notice: 'both' | 'kept' | 'removed' | undefined, recommended: boolean, showDetails: boolean,
+  wasOff: boolean,
 ): SummaryLine[] {
   if (notice === 'both') return showDetails ? [{ level: 'info', message: 'The deny list stays in both files.' }] : [];
   if (notice === 'kept' && mode !== 'none') {
     return showDetails ? [{ level: 'info', message: `The deny list stays in ${mode} settings.` }] : [];
   }
-  if (mode !== 'none') return [];
+  if (mode !== 'none' || wasOff) return [];
   const command = color.cyan(INIT_SETTINGS.security.command);
   if (recommended && notice !== 'removed') {
     return [{ level: 'info', message: `To turn on the deny list: ${command}` }];

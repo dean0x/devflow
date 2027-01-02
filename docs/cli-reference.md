@@ -918,8 +918,8 @@ npx devflow-kit uninstall
 | `--scope <user\|local>` | Select the machine-wide install (`user`) or the legacy install in the current repository (`local`). The local scope leaves your machine-wide install in place. It saves copies under your home directory. If there is no eligible repository, the local scope exits 1. By default, devflow detects both scopes. |
 | `--plugin <names>` | Remove the named plugins. Keep shared files that plugins in the manifest still need. |
 | `--keep-docs` | Keep project data. Do not ask to wipe the machine data. |
-| `--yes` | Permit a full uninstall without a terminal. In a terminal, devflow still asks for confirmation. |
-| `--dry-run` | Show what uninstall will remove, save or keep. Change nothing. If a settings check fails or archive cleanup cannot start, exit 1 without a removal list. |
+| `--yes` | Permit a full uninstall without a terminal. In a terminal it changes nothing. Devflow asks only about the parts that you can keep, for example project data, the deny list and safe-delete. It does not ask before it removes the install. |
+| `--dry-run` | Show what uninstall will remove, save or keep. A line with `(if confirmed)` names a part that uninstall asks about. Change nothing. If a settings check fails or archive cleanup cannot start, exit 1 without a removal list. |
 | `--verbose` | Show detailed output |
 
 **No terminal.** Without a terminal, a full uninstall needs `--yes`. If the flag is not there, uninstall changes nothing, names the flag and exits 1. `--plugin` and `--dry-run` do not need it.
@@ -937,7 +937,7 @@ It moves old skill folders to the backup run folder with all their contents. A b
 
 The backup is not encrypted. To delete a backup, delete its run folder in `~/.devflow/install-backups/`. To delete all backups, delete `~/.devflow/install-backups/`. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list. It keeps new copies of edits from a separate legacy local install.
 
-Uninstall names links whose targets are missing before removal starts. It leaves those links in place. If it cannot remove an installed file or folder, it names it and exits 1. Fix the problem and retry with the same scope.
+Uninstall names links whose targets are missing before removal starts. It leaves those links in place. If it cannot remove an installed file or folder in the Claude directory, it names it and exits 1. Fix the problem and retry with the same scope. If it cannot remove `~/.devflow/scripts`, it shows a warning, finishes the rest and can exit 0. Delete that folder by hand.
 
 **Unified long-term memory.** A full uninstall turns it off before it removes the project hooks. It keeps each store by default. Deletion of a clone deletes its store. Before an interactive run asks if you want to delete the stores, it shows their paths and sizes. All worktrees of each clone share its stores. A non-interactive run and `--keep-docs` do not ask and delete no store. If a project folder does not exist, uninstall shows how to remove its hooks and MCP entry if it comes back. If an archive setup is in progress, wait for it to finish, then run uninstall again. If project cleanup fails, uninstall keeps the archive files and scripts and exits 1. If it cannot restore the selected bundle from the same package version, it shows the steps for manual cleanup. If a full uninstall stops by force, wait one minute and run it again. If Devflow finds only an install record, run the `npx devflow-kit uninstall --scope` command that it shows. If uninstall still does not complete, run `devflow init` and then `devflow uninstall`.
 
