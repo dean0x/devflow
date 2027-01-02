@@ -97,7 +97,7 @@ devflow ships an `Explore` agent and a `Plan` agent. Each replaces Claude Code's
 
 ## Windows
 
-Devflow works on Windows from the test version 3.40.0-beta.1, with [Git for Windows](https://git-scm.com/downloads/win). Claude Code runs the Devflow hooks and the status line in its Git Bash. `npx devflow-kit@beta init` and `npx devflow-kit@beta uninstall` work in PowerShell, in the Command Prompt and in Git Bash.
+Devflow works on Windows from the test version 3.40.0-beta.2, with [Git for Windows](https://git-scm.com/downloads/win). Claude Code runs the Devflow hooks and the status line in its Git Bash. `npx devflow-kit@beta init` and `npx devflow-kit@beta uninstall` work in PowerShell, in the Command Prompt and in Git Bash.
 
 Windows does not allow `:` in a folder name. Thus each skill is in `~/.claude/skills/devflow.<name>/`, not in `devflow:<name>`. All names that you type stay the same, for example `/devflow:plan`. If you shadow a skill, you can keep `name: <name>` in its `SKILL.md`: init writes the full name.
 
