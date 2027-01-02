@@ -19,7 +19,7 @@ import { assertTempHome } from './setup/home-isolation.js';
 const CHILD_DEADLINE_MS = 10_000;
 // The app-server case starts the refresher and two fake Codex processes in sequence.
 const REFRESH_TIMEOUT_MS = 30_000;
-const TEST_TIMEOUT_MS = 45_000;
+const TEST_TIMEOUT_MS = 55_000;
 let root: string;
 
 beforeEach(async () => {
@@ -48,6 +48,14 @@ async function installFakeCodex(binDir: string): Promise<string> {
     }) + '\\n');
     if (arg === '--version') process.stdout.write('codex-cli 0.165.0\\n');
   `, { mode: 0o600 });
+  // macOS checks a new executable at its first start. This can take longer than the 2 s that tokenmeter
+  // gives `codex --version`. Complete one start here, then remove its record.
+  const first = spawnSync(codex, ['--version'], {
+    env: { HOME: root, PATH: binDir }, cwd: root, encoding: 'utf-8', timeout: CHILD_DEADLINE_MS,
+  });
+  expect(first.error).toBeUndefined();
+  expect(first.status).toBe(0);
+  await rm(join(binDir, 'invocations.jsonl'));
   return codex;
 }
 
