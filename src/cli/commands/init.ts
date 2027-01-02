@@ -901,7 +901,7 @@ export async function settleManifestStep<T>(input: {
   let captureMayBeOn = false;
   if (value === null) {
     io.stopSpinner();
-    const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock.error, 'init');
+    const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock, 'init');
     io.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
     io.setExitCode(1);
 
@@ -1130,6 +1130,17 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+async function checkInitUpdateLock(devflowDir: string): Promise<boolean> {
+  if (process.platform !== 'win32') return true;
+  const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
+  const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, () => undefined);
+  if (created) await fs.rmdir(devflowDir).catch(() => { /* Leave any new entries in place. */ });
+  if (lock.ok || lock.error === 'busy') return true;
+  p.log.error(proxyUpdateLockMessage(lock, 'init'));
+  process.exitCode = 1;
+  return false;
+}
+
 export const initCommand = new Command('init')
   .description('Initialize Devflow for Claude Code')
   .addOption(new Option('--scope <type>', 'Retired: Devflow installs machine-wide only').hideHelp())
@@ -1218,6 +1229,7 @@ export const initCommand = new Command('init')
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)
     if (options.hudOnly) {
+      if (!await checkInitUpdateLock(devflowDir)) return;
       // Save HUD config
       const existingHud = loadHudConfig();
       saveHudConfig({ ...existingHud, enabled: true });
@@ -1958,6 +1970,11 @@ export const initCommand = new Command('init')
     const { agentsMap } = buildAssetMaps(pluginsToInstall);
     // Rules: install only from selected plugins (plugin-scoped, not universal)
     const rulesMap = answers.rules ? buildRulesMap(pluginsToInstall) : new Map<string, string>();
+
+    if (!await checkInitUpdateLock(devflowDir)) {
+      s.stop('Installation failed');
+      return;
+    }
 
     // The one backup session of this run, made before any change. The install and the converge
     // after it share it, so the run makes at most one backup folder. When the shipped set cannot

@@ -162,6 +162,48 @@ describe('install, second install and uninstall', () => {
   }, TEST_TIMEOUT_MS);
 });
 
+function windowsLockFault(code: 'EPERM' | 'EBUSY', afterSettings = false): string {
+  const preload = join(base, 'lock-fault.cjs');
+  writeFileSync(preload, `const fs = require('node:fs');
+const { join } = require('node:path');
+Object.defineProperty(process, 'platform', { value: 'win32' });
+const holder = join(process.env.HOME, '.devflow', '.proxy-update.lock', 'holder');
+const settings = join(process.env.HOME, '.claude', 'settings.json');
+const open = fs.openSync;
+fs.openSync = (file, flags, ...args) => {
+  if (file === holder && flags === 'wx' && (!${afterSettings} || fs.existsSync(settings))) {
+    throw Object.assign(new Error('Could not open the holder'), { code: '${code}' });
+  }
+  return open(file, flags, ...args);
+};
+require('node:module').syncBuiltinESMExports();
+`);
+  return preload;
+}
+
+it.each([
+  { mode: 'standard', args: ['--recommended'], code: 'EPERM' },
+  { mode: 'HUD only', args: ['--hud-only'], code: 'EBUSY' },
+] as const)('$mode init leaves a new install unchanged when Windows refuses the update lock', ({ args, code }) => {
+  const preload = windowsLockFault(code);
+  const before = tree(home);
+  const run = runDevflow(['init', ...args], preload);
+  expect(run.code, run.out).toBe(1);
+  expect(run.out).toContain(`at "${join(home, '.devflow', '.proxy-update.lock', 'holder')}" (${code})`);
+  expect(run.out).not.toContain('Waiting for a background check');
+  expect(tree(home)).toEqual(before);
+}, TEST_TIMEOUT_MS);
+
+it('reports a partial install if Windows refuses the update lock after files change', () => {
+  const run = runDevflow(['init', '--recommended'], windowsLockFault('EPERM', true));
+  expect(run.code, run.out).toBe(1);
+  expect(run.out).toContain(`at "${join(home, '.devflow', '.proxy-update.lock', 'holder')}" (EPERM)`);
+  expect(run.out).toContain('Devflow installed files. Run `devflow init` again to finish.');
+  expect(run.out).not.toContain('No change was made');
+  devflowOk('init', '--recommended');
+  expect(list('.devflow')).toContain('manifest.json');
+}, TEST_TIMEOUT_MS);
+
 describe('uninstall preview and removal', () => {
   const edited = join('commands', 'devflow', 'implement.md');
   const ownSkill = join('skills', 'go', 'SKILL.md');
@@ -179,6 +221,43 @@ describe('uninstall preview and removal', () => {
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, bytes);
   };
+
+  it.each([
+    { mode: 'full', args: [], code: 'EBUSY' },
+    { mode: 'plugin', args: ['--plugin', 'implement'], code: 'EPERM' },
+    { mode: 'local', args: ['--scope', 'local'], code: 'EBUSY' },
+  ] as const)('$mode uninstall makes no copies or removals when Windows refuses the update lock', ({ args, code }) => {
+    if (args.length === 0 || args[0] === '--plugin') devflowOk('init', '--recommended');
+    put(repo, join('.devflow', 'manifest.json'), JSON.stringify(installRecord('2.0.0', 'devflow-implement')));
+    put(repo, join('.devflow', 'scripts', 'hooks', 'run-hook'), '#!/bin/bash\n');
+    put(repo, join('.claude', edited), 'Edited local command\n');
+    const preload = windowsLockFault(code);
+    const before = tree(base);
+    const preview = runDevflow(['uninstall', '--dry-run', ...args], preload);
+    expect(preview.code, preview.out).toBe(0);
+    expect(tree(base)).toEqual(before);
+    const run = runDevflow(['uninstall', '--yes', ...args], preload);
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(`at "${join(home, '.devflow', '.proxy-update.lock', 'holder')}" (${code})`);
+    expect(tree(base)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
+  it.runIf(process.platform === 'win32')('defers for a live update and finishes when the holder has exited', () => {
+    devflowOk('init', '--recommended');
+    const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+    const token = '0'.repeat(32);
+    put(home, relative(home, holder), `${process.pid} ${token}`);
+    const busy = devflow('uninstall', '--scope', 'user', '--yes');
+    expect(busy.code, busy.out).toBe(1);
+    expect(busy.out).toContain('A routing check is still running');
+    expect(readFileSync(holder, 'utf-8')).toBe(`${process.pid} ${token}`);
+
+    const child = spawnSync(process.execPath, ['--version'], { cwd: repo, env: childEnv(), timeout: RUN_TIMEOUT_MS });
+    expect(child.status).toBe(0);
+    writeFileSync(holder, `${child.pid} ${token}`);
+    devflowOk('uninstall', '--scope', 'user', '--yes');
+    expect(existsSync(holder)).toBe(false);
+  }, TEST_TIMEOUT_MS);
 
   it.each([
     { mode: 'full', args: [], removeHome: true, removeRepo: true },

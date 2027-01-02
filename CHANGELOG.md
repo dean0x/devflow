@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - On Windows, devflow starts Git and the GitHub program from the system path only.
+- On Windows, init and uninstall report an update lock refusal before they change files.
 
 ---
 
