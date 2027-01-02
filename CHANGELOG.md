@@ -37,6 +37,7 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 
 - On a new machine with no terminal, init installs four workflow commands instead of ten. Without `--recommended`, it uses the start values. The gate level is `standard`, feature knowledge and safe-delete are off, and the deny list goes in user settings.
 - After an update, init with no terminal names each new command or setting that needs a choice. It leaves that command or setting off. To restore a choice, use `--plugin` or the flag for the setting. To keep the earlier setup behavior, use the older Devflow version.
+- Init stops with exit code 1 if `--security` is not `user`, `managed` or `none`, or if `--plugin` is empty. It changes nothing then.
 
 ---
 

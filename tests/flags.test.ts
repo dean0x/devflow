@@ -25,8 +25,6 @@ import {
   isEnvBooleanFlag,
   // Kept verbatim
   VIEW_MODES,
-  resolveExistingViewMode,
-  resolveFinalViewMode,
   type ViewMode,
   type FlagsRecord,
   type ClaudeCodeFlag,
@@ -1538,81 +1536,6 @@ describe('migrateLegacyFlagsToRecord', () => {
     expect(Object.prototype.hasOwnProperty.call(record1, 'view-mode')).toBe(true);
     const record2 = migrateLegacyFlagsToRecord(['tui']);
     expect(Object.prototype.hasOwnProperty.call(record2, 'view-mode')).toBe(true);
-  });
-});
-
-// ─── resolveExistingViewMode ──────────────────────────────────────────────────
-
-describe('resolveExistingViewMode', () => {
-  it('returns "focus" when settings.json has viewMode: "focus"', () => {
-    const input = JSON.stringify({ viewMode: 'focus', hooks: {} }, null, 2);
-    expect(resolveExistingViewMode(input)).toBe('focus');
-  });
-
-  it('returns "verbose" when settings.json has viewMode: "verbose"', () => {
-    const input = JSON.stringify({ viewMode: 'verbose' }, null, 2);
-    expect(resolveExistingViewMode(input)).toBe('verbose');
-  });
-
-  it('returns undefined when viewMode key is absent', () => {
-    const input = JSON.stringify({ hooks: {} }, null, 2);
-    expect(resolveExistingViewMode(input)).toBeUndefined();
-  });
-
-  it('returns undefined when viewMode is "default"', () => {
-    const input = JSON.stringify({ viewMode: 'default', hooks: {} }, null, 2);
-    expect(resolveExistingViewMode(input)).toBeUndefined();
-  });
-
-  it('returns undefined for an unrecognised viewMode value', () => {
-    const input = JSON.stringify({ viewMode: 'ultra-verbose' }, null, 2);
-    expect(resolveExistingViewMode(input)).toBeUndefined();
-  });
-
-  it('returns undefined gracefully for malformed JSON (never throws)', () => {
-    expect(() => resolveExistingViewMode('not-json{{{')).not.toThrow();
-    expect(resolveExistingViewMode('not-json{{{')).toBeUndefined();
-  });
-
-  it('returns undefined for empty string input (never throws)', () => {
-    expect(() => resolveExistingViewMode('')).not.toThrow();
-    expect(resolveExistingViewMode('')).toBeUndefined();
-  });
-});
-
-// ─── resolveFinalViewMode (unchanged) ────────────────────────────────────────
-
-describe('resolveFinalViewMode', () => {
-  it('explicit=true: selected "default" beats current "focus"', () => {
-    expect(resolveFinalViewMode('focus', 'default', true)).toBe('default');
-  });
-
-  it('explicit=true: selected "verbose" beats current "focus"', () => {
-    expect(resolveFinalViewMode('focus', 'verbose', true)).toBe('verbose');
-  });
-
-  it('explicit=true: selected "focus" is used even when current is undefined', () => {
-    expect(resolveFinalViewMode(undefined, 'focus', true)).toBe('focus');
-  });
-
-  it('explicit=false: non-default current "focus" preserved', () => {
-    expect(resolveFinalViewMode('focus', 'default', false)).toBe('focus');
-  });
-
-  it('explicit=false: non-default current "verbose" preserved', () => {
-    expect(resolveFinalViewMode('verbose', 'default', false)).toBe('verbose');
-  });
-
-  it('explicit=false: undefined current → selected is used', () => {
-    expect(resolveFinalViewMode(undefined, 'verbose', false)).toBe('verbose');
-  });
-
-  it('explicit=false: undefined current + selected "default" → "default"', () => {
-    expect(resolveFinalViewMode(undefined, 'default', false)).toBe('default');
-  });
-
-  it('explicit=false: current "default" → selected wins', () => {
-    expect(resolveFinalViewMode('default', 'verbose', false)).toBe('verbose');
   });
 });
 

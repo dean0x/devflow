@@ -215,7 +215,7 @@ describe('init e2e — flags Phase 6 integration', () => {
 
     // Fold-before-strip: existing viewMode:'focus' in settings MUST be preserved.
     // If the fold-before-strip ordering is wrong, stripFlags runs first and strips
-    // viewMode before resolveExistingViewMode can read it → viewMode disappears.
+    // viewMode before the fold can read it → viewMode disappears.
     expect(settings['viewMode']).toBe('focus');
 
     // Custom env var preserved (Devflow only manages its own keys)

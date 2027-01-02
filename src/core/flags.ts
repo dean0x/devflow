@@ -692,8 +692,6 @@ export const FLAG_REGISTRY: readonly ClaudeCodeFlag[] = [
   },
   {
     // view-mode folded into the registry; neutralValue 'default' deletes the viewMode key.
-    // VIEW_MODES, ViewMode, resolveExistingViewMode, and resolveFinalViewMode remain exported
-    // for init.ts and other callers that read/resolve view-mode in the settings pipeline.
     id: 'view-mode',
     label: 'View mode',
     description: 'Interface view mode (default / verbose / focus)',
@@ -1478,64 +1476,11 @@ export function stripFlags(settingsJson: string, skip: ReadonlySet<string> = new
 
 // ─── viewMode helpers ─────────────────────────────────────────────────────────
 
-const VIEW_MODE_KEY = 'viewMode';
-
 /** All valid view mode values. Used for validation at manifest read boundaries. */
 export const VIEW_MODES = ['default', 'verbose', 'focus'] as const;
 
 /** The viewMode field type — a narrowed union of the three supported modes. */
 export type ViewMode = (typeof VIEW_MODES)[number];
-
-/**
- * Extract the non-default view mode from a settings JSON string.
- *
- * Returns the persisted ViewMode when it is a recognised non-default value
- * ('focus' or 'verbose'), so callers can chain with ?? to fall through to
- * a manifest value or the 'default' literal:
- *
- *   viewMode = resolveExistingViewMode(snapshot) ?? manifest?.features.viewMode ?? 'default'
- *
- * Returns undefined when:
- *   - JSON is malformed
- *   - the viewMode key is absent
- *   - viewMode is 'default' (no meaningful override to preserve)
- *   - viewMode is an unrecognised string
- */
-export function resolveExistingViewMode(settingsJson: string): ViewMode | undefined {
-  try {
-    const parsed: unknown = JSON.parse(settingsJson);
-    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const existing = (parsed as Record<string, unknown>)[VIEW_MODE_KEY];
-      if (
-        typeof existing === 'string' &&
-        (VIEW_MODES as readonly string[]).includes(existing) &&
-        existing !== 'default'
-      ) {
-        return existing as ViewMode;
-      }
-    }
-  } catch { /* malformed settings.json — treat as no opinion */ }
-  return undefined;
-}
-
-/**
- * Resolve the final view mode to write, combining an existing settings value,
- * an init-prompt-selected value, and whether the selection was explicit.
- *
- * Rules:
- *   1. explicit ⇒ selected wins (user intent is unambiguous, even 'default')
- *   2. non-default current ⇒ current wins (preserve externally-set mode)
- *   3. else ⇒ selected
- */
-export function resolveFinalViewMode(
-  current: ViewMode | undefined,
-  selected: ViewMode,
-  explicit: boolean,
-): ViewMode {
-  if (explicit) return selected;
-  if (current !== undefined && current !== 'default') return current;
-  return selected;
-}
 
 // ─── Fold-before-strip pipeline ───────────────────────────────────────────────
 

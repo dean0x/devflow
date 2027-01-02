@@ -611,7 +611,7 @@ describe('flags CLI — createFlagsCommand factory', () => {
       expect(process.exitCode).toBe(0);
 
       // Whole-post-state: complete settings.json and complete flags record.
-      // convergeFlagsIntoSettings always writes view-mode via resolveFinalViewMode,
+      // convergeFlagsIntoSettings always records view-mode,
       // so the flags record also contains 'view-mode':'default' (neutral → not written
       // to settings.json). toEqual on both artifacts catches unexpected extra writes.
       const settings = parseSettings(await fs.readFile(path.join(tmpClaudeDir, 'settings.json'), 'utf-8'));
