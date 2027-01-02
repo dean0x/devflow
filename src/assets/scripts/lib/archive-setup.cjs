@@ -50,8 +50,21 @@ function resolveArchiveProject(cwd) {
     const key = fs.realpathSync.native(common);
     const root = path.dirname(key);
     if (path.basename(key) !== '.git' || !plainAbsolutePath(key)) return fail('NO_PROJECT');
-    if (admin === common ? path.join(top, '.git') !== common
-      : path.dirname(admin) !== path.join(common, 'worktrees') || !fs.lstatSync(path.join(top, '.git'), IF_ABSENT)?.isFile()) return fail('NO_PROJECT');
+    const dotGit = path.join(top, '.git');
+    if (admin === common) {
+      if (dotGit !== common) return fail('NO_PROJECT');
+    } else {
+      if (path.dirname(admin) !== path.join(common, 'worktrees') || !fs.lstatSync(dotGit, IF_ABSENT)?.isFile()) return fail('NO_PROJECT');
+      const listing = settings.readBoundedRegularFile(path.join(admin, 'gitdir'), 64 * 1024, false);
+      if (listing.kind !== 'ok') return fail('NO_PROJECT');
+      const listed = listing.bytes.toString('utf8').replace(/\r?\n$/u, '');
+      if (listed === '' || CONTROL.test(listed)) return fail('NO_PROJECT');
+      try {
+        if (fs.realpathSync.native(path.resolve(admin, listed)) !== path.join(fs.realpathSync.native(top), '.git')) return fail('NO_PROJECT');
+      } catch {
+        return fail('NO_PROJECT');
+      }
+    }
     return ok({ key, root });
   } catch {
     return fail('GIT_FAILED');
