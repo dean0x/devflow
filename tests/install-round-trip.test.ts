@@ -406,6 +406,27 @@ it.runIf(process.platform === 'win32')('keeps foreign quoted commands in setting
   expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ statusLine, hooks: { UserPromptSubmit: [{ hooks: [hook(repo)] }] } });
 }, TEST_TIMEOUT_MS);
 
+it.runIf(process.platform === 'win32')('replaces paths after a home move and keeps the user hook', () => {
+  const settings = join(home, '.claude', 'settings.json');
+  const read = () => readFileSync(settings, 'utf8');
+  const root = '/home dir/.devflow/';
+  const oldRoot = '/home dir-old/.devflow/';
+  const command = `bash "${join(repo, 'scripts', 'hooks', 'run-hook').replaceAll('\\', '/')}" preamble`;
+  const own = { Notification: [{ hooks: [{ type: 'command', command }] }] };
+  devflowOk('init', '--recommended', '--hud');
+  const initial = JSON.parse(read()) as { hooks: Record<string, unknown>; statusLine: { command: string } };
+  expect(initial.statusLine.command).toContain(root);
+  expect(installedHooks().some(hook => hook.command.includes(root))).toBe(true);
+  const moved = JSON.parse(JSON.stringify(initial).replaceAll(root, oldRoot)) as typeof initial;
+  writeFileSync(settings, JSON.stringify({ ...moved, hooks: { ...moved.hooks, ...own } }));
+  devflowOk('init', '--recommended', '--hud');
+  expect(read()).not.toContain(oldRoot);
+  expect(JSON.parse(read())).toEqual(expect.objectContaining({ statusLine: initial.statusLine, hooks: { ...initial.hooks, ...own } }));
+  devflowOk('uninstall', '--scope', 'user', '--yes');
+  expect(JSON.parse(read())).not.toHaveProperty('statusLine');
+  expect(JSON.parse(read())).toHaveProperty('hooks', own);
+}, TEST_TIMEOUT_MS);
+
 describe('files with a shipped name', () => {
   it('copies an own skill file when there is no install record', () => {
     const parts = ['skills', skillFolderName('git'), 'SKILL.md'];
