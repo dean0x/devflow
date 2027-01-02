@@ -54,7 +54,7 @@ export interface ArchiveSetupModule {
   runArchiveEntry(devflowDir: string, cwd: string, argv: readonly string[]): ArchiveRun;
   diagnoseArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveDoctor;
   setupArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveSetupResult;
-  uninstallArchiveProject(devflowDir: string, project: ArchiveProject, purge?: boolean): ArchiveRun;
+  uninstallArchiveProject(devflowDir: string, project: ArchiveProject, purge?: boolean, cleanupVersion?: string): ArchiveRun;
   listArchiveSetupMarkers(devflowDir: string): Result<
     { readonly live: readonly string[]; readonly stale: readonly string[] }, 'SETUP_MARKERS_UNAVAILABLE'
   >;

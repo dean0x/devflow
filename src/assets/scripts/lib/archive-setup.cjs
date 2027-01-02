@@ -90,11 +90,28 @@ function failedArchiveRun(reason) {
   return { status: 1, stdout: '', stderr: `${reason}\n`, code: CALL_FAILED };
 }
 
+const CLEANUP_VERSION_FLAG = '--devflow-cleanup-version';
+const CLEANUP_CAPABILITY = `\nconst CLEANUP_VERSION_FLAG = '${CLEANUP_VERSION_FLAG}';\n`;
+
+function supportsCleanupVersion(entry) {
+  const before = fs.lstatSync(entry, IF_ABSENT);
+  if (!before?.isFile() || fs.realpathSync.native(entry) !== entry) return false;
+  const unchanged = stat => stat?.isFile() && sameFile(before, stat) &&
+    before.size === stat.size && before.mtimeMs === stat.mtimeMs && before.ctimeMs === stat.ctimeMs;
+  const read = settings.readBoundedRegularFile(entry, 16 * 1024, false, unchanged);
+  return read.kind === 'ok' && read.bytes.includes(CLEANUP_CAPABILITY) &&
+    unchanged(fs.lstatSync(entry, IF_ABSENT)) && fs.realpathSync.native(entry) === entry;
+}
+
 /** Run the installed entry so the archive records the hook path it will actually use. */
-function runArchiveEntry(devflowDir, cwd, argv) {
+function runArchiveEntry(devflowDir, cwd, argv, cleanupVersion) {
   try {
     const entry = path.join(devflowDir, 'scripts', 'archive.mjs');
-    const result = spawnSync(process.execPath, [entry, ...argv], {
+    if (cleanupVersion !== undefined && !supportsCleanupVersion(entry)) {
+      return failedArchiveRun('The installed archive launcher cannot use a one-time cleanup version.');
+    }
+    const args = cleanupVersion === undefined ? argv : [`${CLEANUP_VERSION_FLAG}=${cleanupVersion}`, ...argv];
+    const result = spawnSync(process.execPath, [entry, ...args], {
       cwd, encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: MAX_ARCHIVE_OUTPUT_MIB * 1024 * 1024,
     });
     if (result.error?.code === 'ENOBUFS') return failedArchiveRun(`The archive command exceeded the ${MAX_ARCHIVE_OUTPUT_MIB} MiB output limit.`);
@@ -382,8 +399,8 @@ function diagnoseArchiveProject(devflowDir, project) {
   };
 }
 
-function lifecycle(devflowDir, project, argv, answers) {
-  const run = runArchiveEntry(devflowDir, project.root, argv);
+function lifecycle(devflowDir, project, argv, answers, cleanupVersion) {
+  const run = runArchiveEntry(devflowDir, project.root, argv, cleanupVersion);
   if (run.status !== 0) return { ...run, code: run.code ?? CALL_FAILED };
   if (run.code === 'GIT_FAILED') return { ...run, status: 1 };
   if (!answers.some(answer => run.stdout.split('\n').includes(answer))) return { ...run, status: 1, code: 'NO_ANSWER' };
@@ -479,15 +496,15 @@ const PURGED = [
 ];
 
 /** The caller records off or no first. The entry can run with either state. */
-function uninstallArchiveProject(devflowDir, project, purge = false) {
-  if (purge) return lifecycle(devflowDir, project, ['uninstall', '--purge'], PURGED);
+function uninstallArchiveProject(devflowDir, project, purge = false, cleanupVersion) {
+  if (purge) return lifecycle(devflowDir, project, ['uninstall', '--purge'], PURGED, cleanupVersion);
   // Compatibility must not prevent an off. Check ownership before package cleanup.
   let store;
   try { store = activeArchiveStore(project); }
   catch { store = STORE_UNAVAILABLE; }
   if (store === STAND_ALONE) return { status: 0, stdout: '', stderr: '', code: undefined };
   if (store === STORE_UNAVAILABLE) return { status: 1, stdout: '', stderr: '', code: store.code };
-  return lifecycle(devflowDir, project, ['uninstall'], UNINSTALLED);
+  return lifecycle(devflowDir, project, ['uninstall'], UNINSTALLED, cleanupVersion);
 }
 
 const NOTICE_FILE = 'devflow-archive-code';
