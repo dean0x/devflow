@@ -87,9 +87,14 @@
 // @written, a refusal leaves a standing stage in place and names it. KEPT warns if the next
 // run can delete the named source copy.
 // Collect removes outer blank lines, one matching outer fence pair and one two-space frame.
+// It can omit one non-blank line before the first report start line.
+// It does not omit a report start line or a line with report or fence markers.
+// If it omits text, it requires one start outside code fences and prints a short note.
 // It checks the title, start and end lines, body, fences and any review or bug-analysis anchors.
 // It saves through the end line. It drops blank lines and platform trailers with no note.
-// If other text follows the end line, it either refuses the candidate or prints a short note.
+// A second report start line after the end line prevents the save.
+// For other text after the end line, it prints a short note. If that text has report structure,
+// it first saves the exact source as {name}.md.cut beside the report.
 // Stdout gives one closed answer per pair. Refusal details and notes go to stderr.
 //
 // `locate` tests each location against the files of one commit, never the working tree: the
@@ -219,6 +224,8 @@ const REPORT_FORMATS = Object.freeze({
   ]))),
   'research-summary': reportFormat(['# Research Summary'], '<!-- end of research summary -->'),
 });
+const REPORT_FORMAT_LIST = Object.freeze(Object.values(REPORT_FORMATS)
+  .flatMap(format => 'start' in format ? [format] : Object.values(format)));
 
 /**
  * @param {(string | RegExp)[]} start
@@ -266,6 +273,9 @@ const IMPLEMENTATION_PLAN_HEADING_RE = /^## (?:[0-9]{1,2}\. )?Implementation Pla
 
 /** A line that opens or closes a code fence. */
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+
+/** A line above a title that can hold a finding, a code block, a report marker or a hidden row. */
+const REPORT_PREFIX_MARKER_RE = /```|~~~|<!--|\r|\[I[0-9]+\]|confidence/i;
 
 // Match the anchor and line count that /resolve gets from grep.
 const REPORT_ANCHOR_RE = /^(?:- )?\*\*\[I([0-9]{1,3})\] /;
@@ -753,7 +763,7 @@ function storeReportCopy(context) {
     if (copy === null) return SILENT_OK;
     const file = path.join(folder.dir, copy.id + '.md');
     if (standingAt(file) !== 'absent') cancelChangedCopy(file, copy.bytes, folder.uid);
-    else if (startsAnyReport(reportText(copy.bytes))) {
+    else if (startsAnyReport(reportFromTitle(reportText(copy.bytes)).text)) {
       try {
         withCopyTemp(file, copy.bytes, temp => fs.linkSync(temp, file));
       } catch (error) {
@@ -995,6 +1005,7 @@ function collectRefusal(name, reason, detail) {
 function collectOne(dir, family, name, written, copy, uid, mark) {
   const stage = path.join(dir, name + STAGING_EXT);
   const final = path.join(dir, name + '.md');
+  const cut = path.join(dir, name + CUT_EXT);
   const source = written ? stage : copy;
   let checked;
   let answer;
@@ -1007,14 +1018,14 @@ function collectOne(dir, family, name, written, copy, uid, mark) {
       const { read, linked, mode } = checked;
       if (!written && (read.kind === 'absent' || linked || (read.kind === 'ok' && read.bytes.length === 0))) return 'no copy';
       answer = read.kind === 'ok'
-        ? collectPublish(reportText(read.bytes), family, name, written ? stage : null, final, mode, mark)
+        ? collectPublish(read.bytes, family, name, written ? stage : null, final, cut, mode, mark)
         : collectRefusal(name, 'check failed', 'the source is not a readable, owned report file');
     }
   } catch (_) {
     answer = collectRefusal(name, 'check failed', 'the report could not be checked');
   }
   if (answer.startsWith('not saved')) {
-    if (source !== null) keepRefusedReport(name, source, path.join(dir, name + CUT_EXT), written, uid, checked);
+    if (source !== null) keepRefusedReport(name, source, cut, written, uid, checked);
     if (!written && hasReportText(stage, true, uid)) printKept(name, stage);
   } else if (copy !== null && answer !== 'no copy') {
     try { fs.unlinkSync(copy); } catch (_) { /* cleanup does not change the answer */ }
@@ -1416,14 +1427,44 @@ function reportOpening(bytes, format, framed = false) {
   return { pos, valid, title };
 }
 
+/** @param {string} line */
+function reportFormatStartingWith(line) {
+  return REPORT_FORMAT_LIST.find(({ start: [expected] }) => typeof expected === 'string' ? line === expected : expected.test(line));
+}
+
 /** @param {Buffer} bytes */
 function startsAnyReport(bytes) {
-  const framed = bytes[0] === 32 && bytes[1] === 32;
-  const line = reportRow(bytes, 0, framed).line;
-  return Object.values(REPORT_FORMATS).some(format => {
-    const formats = 'start' in format ? [format] : Object.values(format);
-    return formats.some(({ start: [expected] }) => typeof expected === 'string' ? line === expected : expected.test(line));
-  });
+  return reportFormatStartingWith(reportRow(bytes, 0, true).line) !== undefined;
+}
+
+/** Omit only text before a single report opening. @param {Buffer} bytes */
+function reportFromTitle(bytes) {
+  const unchanged = { text: bytes, before: null };
+  let first = '';
+  for (let pos = 0; pos < bytes.length;) {
+    const { line, next, indented } = reportRow(bytes, pos, true);
+    const format = reportFormatStartingWith(line);
+    if (format !== undefined) {
+      if (pos === 0) return unchanged;
+      const text = bytes.subarray(pos);
+      let fence = '';
+      for (let tail = reportOpening(text, format, indented).pos; tail < text.length;) {
+        const row = reportRow(text, tail, indented);
+        const startLine = !indented && row.line.startsWith('  ') ? row.line.slice(2) : row.line;
+        if (fence === '' && reportFormatStartingWith(startLine) !== undefined) return unchanged;
+        fence = reportFenceAfter(fence, row.line);
+        tail = row.next;
+      }
+      return { text, before: first === '' ? null : { bytes: bytes.subarray(0, pos), first } };
+    }
+    const trimmed = line.trim();
+    if (trimmed !== '') {
+      if (first !== '' || REPORT_PREFIX_MARKER_RE.test(line) || reportFormatStartingWith(trimmed) !== undefined) return unchanged;
+      first = line;
+    }
+    pos = next;
+  }
+  return unchanged;
 }
 
 /**
@@ -1613,33 +1654,45 @@ function knownReportTrailer(text) {
 function reportTrailerState(text, framed) {
   if (knownReportTrailer(text)) return {};
   let first = '';
-  let previousFilled = false;
+  let fence = '';
+  let previous = '';
+  let heading = '';
+  let structure = '';
   for (let pos = 0; pos < text.length;) {
     const nl = text.indexOf('\n', pos);
     const end = nl < 0 ? text.length : nl - Number(text[nl - 1] === '\r');
     const line = text.slice(framed && text.startsWith('  ', pos) ? pos + 2 : pos, end);
     const filled = line.trim() !== '';
     if (first === '' && filled) first = line;
-    if (/^ {0,3}#{1,6}(?:[ \t]|$)/.test(line) || (previousFilled && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line))
-      || reportFenceAfter('', line) !== '' || /^[ \t]*(?:- )?(?:\*\*)?\[I[0-9]+\]/.test(line) || REPORT_CONFIDENCE_RE.test(line)) {
-      return { defect: 'report structure follows the end line' };
-    }
-    previousFilled = filled;
+    if (reportFormatStartingWith(line.trim()) !== undefined) return { defect: 'another report start line follows the end line' };
+    const code = fence !== '' || reportFenceAfter('', line) !== '';
+    fence = reportFenceAfter(fence, line);
+    if (heading === '' && !code && /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line)) heading = line;
+    if (heading === '' && !code && previous !== '' && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line)) heading = previous;
+    if (structure === '' && (code
+      || /^[ \t]*(?:- )?(?:\*\*)?\[I[0-9]+\]/.test(line) || REPORT_CONFIDENCE_RE.test(line))) structure = line;
+    previous = filled && !code ? line : '';
     pos = nl < 0 ? text.length : nl + 1;
   }
+  return { cut: heading !== '' || structure !== '', note: reportOmissionNote(text, heading || structure || first, 'after the end line') };
+}
+
+/** @param {string} text @param {string} first @param {'before the start line' | 'after the end line'} where */
+function reportOmissionNote(text, first, where) {
   const preview = Array.from(first.slice(0, 160)).slice(0, 80).join('').replace(/[^ -~]/gu, '?');
   let length = text.length;
   for (const ch of text) length -= ch.length - 1;
-  return { note: `${length} characters after the end line were left out: ${preview}` };
+  return `${length} characters ${where} were left out: ${preview}`;
 }
 
 /**
  * Judge a source title before its format can hide a swap.
- * @param {Buffer} bytes @param {ReportFamily} family @param {string} name
- * @param {string | null} stage @param {string} final @param {number} mode
+ * @param {Buffer} source @param {ReportFamily} family @param {string} name
+ * @param {string | null} stage @param {string} final @param {string} cut @param {number} mode
  * @param {LocationMarker | null} mark
  */
-function collectPublish(bytes, family, name, stage, final, mode, mark) {
+function collectPublish(source, family, name, stage, final, cut, mode, mark) {
+  const { text: bytes, before } = reportFromTitle(reportText(source));
   const format = reportFormatFor(family, name);
   const opening = reportOpening(bytes, format, bytes[0] === 32 && bytes[1] === 32);
   const title = opening.title === undefined ? {} : reportTitleState(family, name, opening.title);
@@ -1654,16 +1707,23 @@ function collectPublish(bytes, family, name, stage, final, mode, mark) {
   }
   const trailer = reportTrailerState(bytes.toString('utf8', split.end), split.framed);
   if (trailer.defect !== undefined) return collectRefusal(name, 'check failed', trailer.defect);
+  const marked = mark !== null && format.anchored ? mark(split.body) : { body: split.body };
+  if (trailer.cut) {
+    try { publishCleanReport(null, cut, source, mode, true); }
+    catch (_) { return collectRefusal(name, 'write failed', 'the cut file could not be saved'); }
+    printKept(name, cut);
+  }
   if (standingAt(final) !== 'absent' || (stage === null && standingAt(final + '.part') !== 'absent')) {
     return collectRefusal(name, 'check failed', 'the final or staging path has the wrong state');
   }
-  const marked = mark !== null && format.anchored ? mark(split.body) : { body: split.body };
   try {
     publishCleanReport(stage, final, marked.body, mode);
   } catch (_) {
     return collectRefusal(name, 'write failed', 'the report could not get its final name');
   }
-  for (const note of [title.note, trailer.note, marked.note]) {
+  const beforeNote = before === null ? undefined
+    : reportOmissionNote(before.bytes.toString('utf8'), before.first, 'before the start line');
+  for (const note of [title.note, beforeNote, trailer.note, marked.note]) {
     if (note !== undefined) process.stderr.write(`plan-files: NOTE ${name}: ${note}\n`);
   }
   if (state === 'format fault') {

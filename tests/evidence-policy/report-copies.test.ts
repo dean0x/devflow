@@ -372,6 +372,26 @@ describe('private report copies', () => {
     expect(fs.readdirSync(copies).sort()).toEqual(['agent-1.md', 'agent-2.md']);
   }, childTestTimeout(2));
 
+  it('stores the original bytes of a reply with text before its title', () => {
+    arm();
+    const message = `\r\n## Mode: Review\r\n\r\n${report}`;
+    send(handback(message));
+    expect(fs.readdirSync(copies)).toEqual(['agent-1.md']);
+    expect(fs.readFileSync(target)).toEqual(Buffer.from(message));
+  }, childTestTimeout(1));
+
+  it('does not store a reply with its title only inside a code block', () => {
+    arm();
+    send(handback(`Report follows.\r\n\`\`\`md\r\n${report}\`\`\`\r\n`));
+    expect(fs.readdirSync(copies)).toEqual([]);
+  }, childTestTimeout(1));
+
+  it('does not store a reply with a finding label before its title', () => {
+    arm();
+    send(handback(`- [I1] HIGH: Drops updates\r\n${report}`));
+    expect(fs.readdirSync(copies)).toEqual([]);
+  }, childTestTimeout(1));
+
   it('ignores inputs outside both event shapes', () => {
     arm();
     const invalid = [stop('auto'), stop(), stop(['default']), handback(report, ['agent-1']), handback(report, '../other'),
