@@ -23,8 +23,7 @@ import { spawnSync, execFileSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli } from './helpers.js';
-import { assertTempHome } from './setup/home-isolation.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 
@@ -36,21 +35,12 @@ let tmpHome: string;
 let tmpRepo: string;
 
 function runInit(...args: string[]): { status: number | null; stderr: string; out: string } {
-  // init converges a machine-wide tree, so the sandbox is asserted at the
-  // call site rather than trusted — a spawn against the real HOME never starts.
-  // `os.homedir()` is the setup file's temp HOME, so the real home comes from assertTempHome.
-  assertTempHome(tmpHome);
-  const result = spawnSync('node', [CLI, 'init', ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, 'init', ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
     cwd: tmpRepo,
-    env: {
-      ...process.env,
-      HOME: tmpHome,
-      FORCE_COLOR: '0',
-      NO_COLOR: '1',
-      CI: '1',
-    },
+    env: sandboxEnv(tmpHome),
   });
   return { status: result.status, stderr: result.stderr ?? '', out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }

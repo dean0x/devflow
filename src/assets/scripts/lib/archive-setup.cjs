@@ -1,7 +1,8 @@
 'use strict';
 
+const { isUtf8 } = require('node:buffer');
 const { spawnSync } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const consent = require('./archive-consent.cjs');
@@ -50,8 +51,21 @@ function resolveArchiveProject(cwd) {
     const key = fs.realpathSync.native(common);
     const root = path.dirname(key);
     if (path.basename(key) !== '.git' || !plainAbsolutePath(key)) return fail('NO_PROJECT');
-    if (admin === common ? path.join(top, '.git') !== common
-      : path.dirname(admin) !== path.join(common, 'worktrees') || !fs.lstatSync(path.join(top, '.git'), IF_ABSENT)?.isFile()) return fail('NO_PROJECT');
+    const dotGit = path.join(top, '.git');
+    if (admin === common) {
+      if (dotGit !== common) return fail('NO_PROJECT');
+    } else {
+      if (path.dirname(admin) !== path.join(common, 'worktrees') || !fs.lstatSync(dotGit, IF_ABSENT)?.isFile()) return fail('NO_PROJECT');
+      const listing = settings.readBoundedRegularFile(path.join(admin, 'gitdir'), 64 * 1024, false);
+      if (listing.kind !== 'ok') return fail('NO_PROJECT');
+      const listed = listing.bytes.toString('utf8').replace(/\r?\n$/u, '');
+      if (listed === '' || CONTROL.test(listed)) return fail('NO_PROJECT');
+      try {
+        if (fs.realpathSync.native(path.resolve(admin, listed)) !== path.join(fs.realpathSync.native(top), '.git')) return fail('NO_PROJECT');
+      } catch {
+        return fail('NO_PROJECT');
+      }
+    }
     return ok({ key, root });
   } catch {
     return fail('GIT_FAILED');
@@ -120,6 +134,188 @@ function doctorSection(stdout, section) {
 }
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const MAX_STORE_RECORD_BYTES = 64 * 1024;
+const MAX_SESSION_ENTRIES = 100_000;
+const AGENT_SUFFIX = '.agent.json';
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\s\S])/u;
+const PROJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\s\S])/u;
+const isPrivateArchiveFile = stat => stat.uid === process.getuid?.() && stat.nlink === 1 && (stat.mode & 0o7777) === 0o600;
+const STAND_ALONE = Object.freeze({ kind: 'stand-alone', code: 'ARCHIVE_NEEDS_UPDATE' });
+const STORE_UNAVAILABLE = Object.freeze({ kind: 'store-unavailable', code: 'ARCHIVE_NEEDS_UPDATE' });
+const OTHER_SESSIONS = Object.freeze({ kind: 'other-sessions', code: 'ARCHIVE_OTHER_SESSIONS' });
+const NO_STORE_RECORD = Object.freeze({ kind: 'absent' });
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
+
+function sameDirectory(dir, before) {
+  const after = fs.lstatSync(dir, IF_ABSENT);
+  return after?.isDirectory() && sameFile(before, after) && fs.realpathSync.native(dir) === dir;
+}
+
+function inspectArchiveStore(dir, legacy) {
+  try {
+    const before = fs.lstatSync(dir, IF_ABSENT);
+    if (before === undefined) return NO_STORE_RECORD;
+    if (fs.realpathSync.native(dir) !== dir) return STORE_UNAVAILABLE;
+    if (legacy && before.isFile()) {
+      const current = fs.lstatSync(dir, IF_ABSENT);
+      return current?.isFile() && sameFile(before, current) ? NO_STORE_RECORD : STORE_UNAVAILABLE;
+    }
+    if (!before.isDirectory()) return STORE_UNAVAILABLE;
+    const file = path.join(dir, 'project.json');
+    const identity = fs.lstatSync(file, IF_ABSENT);
+    const read = settings.readBoundedRegularFile(file, MAX_STORE_RECORD_BYTES, false,
+      stat => identity !== undefined && sameFile(identity, stat));
+    if (!sameDirectory(dir, before)) return STORE_UNAVAILABLE;
+    if (read.kind === 'absent' && identity === undefined && legacy) return NO_STORE_RECORD;
+    const current = fs.lstatSync(file, IF_ABSENT);
+    if (!current?.isFile() || identity === undefined || !sameFile(identity, current)) return STORE_UNAVAILABLE;
+    if (read.kind !== 'ok' || !isUtf8(read.bytes)) return STORE_UNAVAILABLE;
+    const record = JSON.parse(read.bytes.toString('utf8'));
+    if (legacy && (!isRecord(record) || !Object.hasOwn(record, 'project_id'))) return NO_STORE_RECORD;
+    if (!isRecord(record) || record.schema !== 1 || typeof record.project_id !== 'string' || record.project_id === '') {
+      return STORE_UNAVAILABLE;
+    }
+    return record.managed === true ? { kind: 'managed', dir, before, identity, id: record.project_id, legacy } : STAND_ALONE;
+  } catch {
+    return STORE_UNAVAILABLE;
+  }
+}
+
+/** Count each entry once across all months in the active store. */
+function sessionEntryReader(limit) {
+  let remaining = limit;
+  return function entries(dir, before) {
+    if (!before.isDirectory() || fs.realpathSync.native(dir) !== dir) return undefined;
+    const open = fs.opendirSync(dir);
+    try {
+      if (!sameDirectory(dir, before)) return undefined;
+      const list = [];
+      for (let index = 0; index <= MAX_SESSION_ENTRIES; index++) {
+        const entry = open.readSync();
+        if (entry === null) return sameDirectory(dir, before) ? list : undefined;
+        if (remaining === 0 || entry.isSymbolicLink()) return undefined;
+        remaining--;
+        list.push(entry);
+      }
+      return undefined;
+    } finally {
+      open.closeSync();
+    }
+  };
+}
+
+function otherSessionIds(files) {
+  const names = new Set(files.filter(file => file.isFile()).map(file => file.name));
+  const ids = [];
+  for (const name of names) {
+    if (!name.endsWith(AGENT_SUFFIX) || name.length === AGENT_SUFFIX.length) continue;
+    const id = name.slice(0, -AGENT_SUFFIX.length);
+    if (names.has(`${id}.jsonl`)) ids.push(id);
+  }
+  return ids;
+}
+
+function scanSessionFolders(store, entries, confirmOtherSession) {
+  const archive = path.join(store.dir, 'archive');
+  const before = fs.lstatSync(archive, IF_ABSENT);
+  if (before === undefined) return true;
+  if (!before.isDirectory() || fs.realpathSync.native(archive) !== archive) return false;
+  const sessions = path.join(archive, 'sessions');
+  const sessionDir = fs.lstatSync(sessions, IF_ABSENT);
+  if (sessionDir === undefined) return sameDirectory(archive, before);
+  const years = entries(sessions, sessionDir);
+  if (years === undefined) return false;
+  for (const year of years) {
+    if (!/^[0-9]{4}$/u.test(year.name)) continue;
+    const yearPath = path.join(sessions, year.name);
+    const yearStat = fs.lstatSync(yearPath);
+    const months = entries(yearPath, yearStat);
+    if (months === undefined) return false;
+    for (const month of months) {
+      if (!/^(?:0[1-9]|1[0-2])$/u.test(month.name)) continue;
+      const monthPath = path.join(yearPath, month.name);
+      const files = entries(monthPath, fs.lstatSync(monthPath));
+      if (files === undefined) return false;
+      for (const id of otherSessionIds(files)) confirmOtherSession(id);
+    }
+    if (!sameDirectory(yearPath, yearStat)) return false;
+  }
+  return sameDirectory(sessions, sessionDir) && sameDirectory(archive, before);
+}
+
+function readStoreAnchor(project) {
+  return settings.readBoundedRegularFile(path.join(project.key, 'archive-anchor'), 64, false, isPrivateArchiveFile);
+}
+
+function anchorMatches(anchor, id) {
+  return PROJECT_ID.test(id) && anchor.kind === 'ok' && anchor.bytes.toString('utf8').replace(/\n$/u, '') === id;
+}
+
+function canUseManagedStore(project, store) {
+  if (store.before.uid !== process.getuid?.() || (store.before.mode & 0o7777) !== 0o700 ||
+      !isPrivateArchiveFile(store.identity)) return false;
+  if (!store.legacy) return true;
+  const tracked = git(project.root, ['-c', 'core.fsmonitor=false', '--literal-pathspecs', 'ls-files', '-z', '--', '.archive'], 32768);
+  const ignored = git(project.root, ['-c', 'core.fsmonitor=false', 'check-ignore', '-q', '--', '.archive/archive'], 32768);
+  return !tracked.error && tracked.status === 0 && tracked.stdout.length === 0 &&
+    !ignored.error && ignored.status === 0 && ignored.stdout.length === 0 && ignored.stderr.length === 0;
+}
+
+function scanArchiveSessions(project, store, limit, onManaged) {
+  let found = false;
+  let allIds = true;
+  let firstId;
+  let complete = false;
+  try {
+    complete = scanSessionFolders(store, sessionEntryReader(limit), id => {
+      found = true;
+      if (!SESSION_ID.test(id)) allIds = false;
+      else firstId ??= id;
+    });
+  } catch { /* A folder can become unavailable during the check. */ }
+  const current = inspectArchiveStore(store.dir, store.legacy);
+  if (current === STAND_ALONE) return STAND_ALONE;
+  if (!complete || current.kind !== 'managed' || current.id !== store.id ||
+      !sameFile(current.before, store.before) || !sameFile(current.identity, store.identity)) {
+    return found ? OTHER_SESSIONS : STORE_UNAVAILABLE;
+  }
+  if (!found && onManaged === undefined) return { kind: 'ready' };
+  const { dev, ino } = store.before;
+  const storeId = createHash('sha256').update(JSON.stringify([store.dir, dev, ino, store.id])).digest('hex');
+  onManaged?.(storeId);
+  if (!found) return { kind: 'ready' };
+  const block = { ...OTHER_SESSIONS, storeId };
+  try {
+    if (!anchorMatches(readStoreAnchor(project), current.id)) return { ...block, forgetProblem: 'anchor' };
+    if (!canUseManagedStore(project, current)) return block;
+    return allIds ? { ...block, forgetId: firstId } : { ...block, forgetProblem: 'session-id' };
+  } catch {
+    return block;
+  }
+}
+
+/** Leave stand-alone stores as they are. Check sessions only in the active store. */
+function checkArchiveStore(project, maxSessionEntries = MAX_SESSION_ENTRIES, onManaged) {
+  const gitStore = inspectArchiveStore(path.join(project.key, 'archive-store'), false);
+  const olderStore = inspectArchiveStore(path.join(project.root, '.archive'), true);
+  if (gitStore === STAND_ALONE || olderStore === STAND_ALONE) return STAND_ALONE;
+  if (gitStore === STORE_UNAVAILABLE || olderStore === STORE_UNAVAILABLE) return STORE_UNAVAILABLE;
+  if (!Number.isSafeInteger(maxSessionEntries) || maxSessionEntries < 0 || maxSessionEntries > MAX_SESSION_ENTRIES) return STORE_UNAVAILABLE;
+  try {
+    if (gitStore.kind === 'managed') return scanArchiveSessions(project, gitStore, maxSessionEntries, onManaged);
+    if (olderStore.kind === 'managed') {
+      const anchor = readStoreAnchor(project);
+      if (anchor.kind === 'refused') return STORE_UNAVAILABLE;
+      if (anchor.kind === 'ok' && anchor.bytes.toString('utf8').replace(/\n$/u, '') === olderStore.id) {
+        return scanArchiveSessions(project, olderStore, maxSessionEntries, onManaged);
+      }
+    }
+    return { kind: 'ready' };
+  } catch {
+    return STORE_UNAVAILABLE;
+  }
+}
+
 const errorCode = value => typeof value === 'string' && CODE.test(value) ? value : undefined;
 const doctorCode = value => value === 'ok' ? value : errorCode(value);
 
@@ -226,9 +422,13 @@ function setupWithConsent(devflowDir, project) {
   if (selected.value.kind !== 'valid' || !consent.projectHasConsent(selected.value.consent, project.key)) return { kind: 'no-consent' };
   const bin = runtime.checkInstalledArchive(devflowDir, selected.value.consent.bundle);
   if (!bin.ok) return { kind: 'failed', code: typeof bin.error === 'string' ? bin.error : bin.error.code };
+  const store = checkArchiveStore(project);
+  if (store.kind !== 'ready') return store;
   const run = lifecycle(devflowDir, project, ['init', '--curator-model', 'claude-haiku-5-5'], ['initialized', 'already initialized']);
   const latest = consent.readConsent(devflowDir);
   if (!latest.ok || latest.value.kind !== 'valid' || !consent.projectHasConsent(latest.value.consent, project.key)) {
+    const currentStore = checkArchiveStore(project);
+    if (currentStore.kind === 'stand-alone') return currentStore;
     return { kind: 'turned-off', run: uninstallArchiveProject(devflowDir, project) };
   }
   if (run.code === 'LOCK_BUSY') return { kind: 'busy' };
@@ -251,7 +451,107 @@ function uninstallArchiveProject(devflowDir, project, purge = false) {
     : lifecycle(devflowDir, project, ['uninstall'], UNINSTALLED);
 }
 
+const NOTICE_FILE = 'devflow-archive-code';
+const CLEANUP_FILE = 'devflow-archive-cleanup';
+const CLEANUP_PENDING = 'ARCHIVE_CLEANUP_PENDING';
+
+/** Publish a private record in the common Git directory. */
+function writeMarker(key, name, value) {
+  const target = path.join(key, name);
+  let temp;
+  try {
+    if (!fs.lstatSync(key).isDirectory() || fs.realpathSync.native(key) !== key) return;
+    const before = fs.lstatSync(target, IF_ABSENT);
+    if (before !== undefined && !before.isFile()) return;
+    if (value === undefined) {
+      if (before !== undefined) fs.unlinkSync(target);
+      return;
+    }
+    const next = `${target}.${randomUUID()}.tmp`;
+    const fd = fs.openSync(next, 'wx', 0o600);
+    temp = next;
+    try {
+      fs.fchmodSync(fd, 0o600);
+      fs.writeFileSync(fd, value);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temp, target);
+    temp = undefined;
+  } catch {
+    // A blocked marker does not change consent or the module setup.
+  } finally {
+    if (temp !== undefined) {
+      try { fs.unlinkSync(temp); } catch { /* The temp file is gone or blocked. */ }
+    }
+  }
+}
+
+function recordCode(key, code) {
+  if (code === 'LOCK_BUSY') return code;
+  if (code === 'ok' || CODE.test(code)) writeMarker(key, NOTICE_FILE, code === 'ok' ? undefined : `${code}\n`);
+  if (code !== CLEANUP_PENDING) writeMarker(key, CLEANUP_FILE);
+  return code;
+}
+
+function readMarker(key, name, maxBytes) {
+  const result = settings.readBoundedRegularFile(path.join(key, name), maxBytes, false, isPrivateArchiveFile);
+  return result.kind === 'ok' ? result.bytes.toString('utf8') : undefined;
+}
+
+function readArchiveNotice(key) {
+  return readMarker(key, NOTICE_FILE, 41);
+}
+
+function readSelected(devflowDir) {
+  const selected = consent.readConsent(devflowDir);
+  return selected.ok && selected.value.kind === 'valid' ? selected.value.consent : undefined;
+}
+
+function cleanupHooks(devflowDir, project, intent) {
+  const entry = readSelected(devflowDir)?.projects[project.key];
+  if (entry?.state !== 'no' || !intent.startsWith(`${entry.id}\n`)) return;
+  const run = uninstallArchiveProject(devflowDir, project);
+  if (run.status === 0) return recordCode(project.key, 'ARCHIVE_OTHER_SESSIONS');
+  writeMarker(project.key, CLEANUP_FILE, intent);
+  return recordCode(project.key, CLEANUP_PENDING);
+}
+
+function retryCleanup(devflowDir, project, entry) {
+  const { key } = project;
+  const intent = readMarker(key, CLEANUP_FILE, 194);
+  if (intent === undefined || !intent.startsWith(`${entry.id}\n`)) { recordCode(key, 'ok'); return; }
+  let storeId;
+  const current = checkArchiveStore(project, undefined, id => { storeId = id; });
+  if (current.kind === 'stand-alone') { recordCode(key, current.code); return; }
+  if (current.kind === 'store-unavailable' || (current.kind === 'other-sessions' && storeId === undefined)) return;
+  if (storeId === undefined || intent !== `${entry.id}\n${storeId}\n`) { recordCode(key, 'ok'); return; }
+  cleanupHooks(devflowDir, project, intent);
+}
+
+function recordStoreBlock(devflowDir, project, store, grantId) {
+  const { key } = project;
+  if (store.kind !== 'other-sessions') {
+    if (grantId !== undefined) {
+      const change = consent.projectOff(devflowDir, key, { expectedGrantId: grantId });
+      if (!change.ok) return recordCode(key, change.error);
+    }
+    return recordCode(key, store.code);
+  }
+  const change = consent.projectOff(devflowDir, key, { expectedGrantId: grantId });
+  if (!change.ok) return recordCode(key, change.error);
+  if (grantId !== undefined && !change.value.changed) return;
+  if (store.storeId === undefined) return recordCode(key, store.code);
+  const entry = readSelected(devflowDir)?.projects[key];
+  let storeId;
+  const current = checkArchiveStore(project, undefined, id => { storeId = id; });
+  if (current.kind === 'stand-alone' || current.kind === 'store-unavailable') return recordCode(key, current.code);
+  if (entry?.state === 'no' && storeId === store.storeId) return cleanupHooks(devflowDir, project, `${entry.id}\n${storeId}\n`);
+  return recordCode(key, store.code);
+}
+
 module.exports = {
-  resolveArchiveProject, readArchiveProjectPolicy, checkArchiveProjectPolicy, runArchiveEntry, diagnoseArchiveProject,
+  resolveArchiveProject, readArchiveProjectPolicy, checkArchiveProjectPolicy, checkArchiveStore, runArchiveEntry, diagnoseArchiveProject,
   setupArchiveProject, uninstallArchiveProject, listArchiveSetupMarkers,
+  recordCode, readArchiveNotice, readSelected, retryCleanup, recordStoreBlock,
 };

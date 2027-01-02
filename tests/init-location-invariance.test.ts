@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawnSync } from 'child_process'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'fs'
 import * as path from 'path'
-import { requireBuiltCli, sandboxEnv } from './helpers.js'
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js'
 import { assertTempHome } from './setup/home-isolation.js'
 import {
   SUBPROCESS_TIMEOUT_MS, buildNormaliser, createSandbox, diffTree, excludeGitAndLogs, findConfig, normaliseText,
@@ -118,9 +118,9 @@ function runLocation(location: InitLocation, sb: Sandbox): LocationResult {
   const homeBefore = readTree(sb.home, excludeGitAndLogs, false)
   const restBefore = readTree(sb.root, excludeHome, true)
 
-  const r = spawnSync(process.execPath, [CLI, 'init', ...INIT_ARGS], {
+  const r = spawnSync(process.execPath, managedCliArgs([CLI, 'init', ...INIT_ARGS]), {
     cwd: layout.cwd,
-    env: sandboxChildEnv(sb, { HOME: layout.home, USERPROFILE: layout.home }),
+    env: sandboxChildEnv({ ...sb, home: layout.home }),
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
   })

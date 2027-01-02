@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, existsSync, realpathSync, statSync, promises as fsp } from 'fs'
+import { readFileSync, readdirSync, existsSync, statSync, promises as fsp } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { spawnSync } from 'child_process'
@@ -24,6 +24,11 @@ import { assertTempHome, GIT_NO_BACKGROUND_ENV } from './setup/home-isolation.js
 export const ROOT = path.resolve(import.meta.dirname, '..')
 
 const DIST_COMMANDS_DIR = path.join(ROOT, 'dist', 'commands')
+
+/** Put the managed-settings redirect before the CLI and any test-specific preloads. Use with sandboxEnv. */
+export function managedCliArgs(args: readonly string[]): string[] {
+  return ['--require', path.join(ROOT, 'tests', 'fixtures', 'managed-settings-preload.cjs'), ...args]
+}
 
 /** On commands and every emitted off command tree. Paths are relative to the repo. */
 export function compiledCommandTrees(root = ROOT): string[] {
@@ -259,7 +264,21 @@ export function collectStaleOutputs(root: string = ROOT): string[] {
  */
 export const SANDBOX_ENV_ALLOWLIST = [
   'PATH', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'SHELL', 'USER', 'LOGNAME',
+  'SYSTEMROOT', 'COMSPEC', 'PATHEXT', 'WINDIR', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432',
 ] as const
+
+/** Use one spelling per name. Prefer the canonical spelling when the parent has both. */
+export function sandboxInheritedEnv(parent: Readonly<NodeJS.ProcessEnv>): Record<string, string> {
+  const allowed = new Set<string>(SANDBOX_ENV_ALLOWLIST)
+  const inherited = new Map<string, string>()
+  for (const [name, value] of Object.entries(parent)) {
+    const key = name.toUpperCase()
+    if (value !== undefined && allowed.has(key) && (name === key || !inherited.has(key))) {
+      inherited.set(key, value)
+    }
+  }
+  return Object.fromEntries(inherited)
+}
 
 /**
  * Build a child-process env for a spawned devflow CLI or hook with HOME pinned to
@@ -268,20 +287,23 @@ export const SANDBOX_ENV_ALLOWLIST = [
  * `CLAUDE_CONFIG_DIR` cannot reach the child. Throws when `home` is a real home or
  * lies outside `os.tmpdir()` (asserted, not trusted). The allowlist holds no `GIT_*` key and no
  * `XDG_CONFIG_HOME`, and `GIT_CONFIG_NOSYSTEM=1` keeps a git call from reading the system config, so
- * git reads only the settings the test sets up in `home` and the repository, plus `GIT_NO_BACKGROUND_ENV`. `extra` is applied
- * last, so a caller that deliberately sets a variable does so in plain sight.
+ * git reads only the settings the test sets up in `home` and the repository, plus `GIT_NO_BACKGROUND_ENV`.
+ * Extras cannot replace HOME or USERPROFILE. An absolute CLAUDE_CONFIG_DIR must also pass assertTempHome.
  */
 export function sandboxEnv(home: string, extra: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
   assertTempHome(home)
-  const inherited: Record<string, string> = {}
-  for (const key of SANDBOX_ENV_ALLOWLIST) {
-    const value = process.env[key]
-    if (value !== undefined) inherited[key] = value
+  const base = {
+    ...sandboxInheritedEnv(process.env), HOME: home, USERPROFILE: home, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1',
+    GIT_CONFIG_NOSYSTEM: '1', ...GIT_NO_BACKGROUND_ENV,
   }
-  return {
-    ...inherited, HOME: home, USERPROFILE: home, FORCE_COLOR: '0', NO_COLOR: '1', CI: '1', GIT_CONFIG_NOSYSTEM: '1',
-    ...GIT_NO_BACKGROUND_ENV, ...extra,
+  const env = new Map(Object.entries(base).map(([name, value]) => [name.toUpperCase(), { name, value }]))
+  for (const [name, value] of Object.entries(extra)) {
+    const key = name.toUpperCase()
+    if (key === 'HOME' || key === 'USERPROFILE') continue
+    if (key === 'CLAUDE_CONFIG_DIR' && path.isAbsolute(value)) assertTempHome(value)
+    env.set(key, { name: env.get(key)?.name ?? name, value })
   }
+  return Object.fromEntries([...env.values()].map(({ name, value }) => [name, value]))
 }
 
 /** What {@link testBackups} lets a test change. Every field defaults to the layout of a temp home. */
@@ -299,17 +321,6 @@ export interface TestBackupOptions {
   now?: () => Date
   /** Defaults to bytes that differ at every call, so two sessions of one home never name the same run folder. */
   bytes?: (size: number) => Uint8Array
-}
-
-/**
- * `assertTempHome` for a folder that may not exist yet: the part that exists is resolved through
- * its links (macOS `/var` is `/private/var`), and the part that does not is kept as written.
- */
-function assertTempFolder(folder: string): void {
-  const resolved = path.resolve(folder)
-  let existing = resolved
-  while (!existsSync(existing)) existing = path.dirname(existing)
-  assertTempHome(path.join(realpathSync(existing), path.relative(existing, resolved)))
 }
 
 const TEST_BACKUP_CLOCK = new Date(Date.UTC(2026, 9, 30, 12, 0, 0))
@@ -330,8 +341,8 @@ export async function testBackups(home: string, options: TestBackupOptions = {})
   assertTempHome(home)
   const claudeDir = options.claudeDir ?? path.join(home, '.claude')
   const devflowDir = options.devflowDir ?? path.join(home, '.devflow')
-  assertTempFolder(claudeDir)
-  assertTempFolder(devflowDir)
+  assertTempHome(claudeDir)
+  assertTempHome(devflowDir)
   const { loadShippedSet } = await import('../src/targets/claude-code/shipped-set.js')
   const loaded = await loadShippedSet({
     devflowDir,

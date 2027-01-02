@@ -48,6 +48,7 @@ describe('capture writes nothing into a folder that git tracks', { timeout: TEST
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tracked-area-capture-')));
     home = path.join(base, 'home');
     fs.mkdirSync(path.join(home, '.devflow'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.devflow', 'manifest.json'), '{}');
     project = repo(path.join(base, 'project'));
   });
 

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertScratchTarget, BIN, freeLoopbackPort, spawnPinnedRelay, stopRelay, VERSION, waitForPinnedRelay } from './fixtures/pinned-relay.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { PROVIDER_STATE_FILE } from '../src/core/provider-state-file.js';
 import { limitHere } from '../src/core/windows-limits.js';
@@ -18,8 +18,6 @@ const INIT_MS = 60_000;
 const ROUTING_WORKS = limitHere('routing') === null;
 /** A test that turns routing on. It does not run where routing does not work. */
 const withRouting = it.skipIf(!ROUTING_WORKS);
-/** The short PATH hides the provider programs of this machine. With routing off, no step asks for them. */
-const childPath = (home: string) => ROUTING_WORKS ? { PATH: `${home}:/usr/bin:/bin` } : {};
 const REPAIR = 'These agents do not use their saved model yet: code. Devflow tries again when a later session starts. To apply it now, run `devflow proxy --enable`.';
 const CHOOSE = 'The saved model of these agents is not available from its provider: code. Run `devflow agents` to choose again.';
 const SIGN_IN = 'These agents wait for a Codex sign-in: code. Run `codex login`.';
@@ -34,8 +32,10 @@ describe('init with saved external models', () => {
   const code = () => fs.readFile(codeFile(), 'utf8');
 
   function run(...args: string[]): string {
-    const { status, stdout, stderr, error } = spawnSync(process.execPath, [requireBuiltCli(), ...args],
-      { cwd: home, env: sandboxEnv(home, childPath(home)), encoding: 'utf8', timeout: INIT_MS, killSignal: 'SIGKILL' });
+    // The short PATH hides the machine's provider programs. With routing off, init does not ask for them.
+    const extra = ROUTING_WORKS ? { PATH: `${home}:/usr/bin:/bin` } : {};
+    const { status, stdout, stderr, error } = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]),
+      { cwd: home, env: sandboxEnv(home, extra), encoding: 'utf8', timeout: INIT_MS, killSignal: 'SIGKILL' });
     if (error) throw error;
     const output = (stdout + stderr).replace(/\s+/g, ' ');
     expect(status, output).toBe(0);
@@ -172,9 +172,11 @@ describe('init with saved external models', () => {
     await cacheList(VERSION, 0);
     await fs.writeFile(codeFile(), shipped);
     const list = run('agents', '--list');
-    expect(list).toContain('code');
+    expect(list).toMatch(/\bcode \S+ Codex sol\b/);
     expect(list).not.toContain('These agents');
+    const saved = await fs.readFile(machine('agent-models.json'));
     run('tdd', '--disable');
+    expect(await fs.readFile(machine('agent-models.json'))).toEqual(saved);
     expect(await code()).not.toMatch(/^(?:model: sol|provider: codex)$/m);
     await fs.writeFile(codeFile(), routed());
     expect(run('agents', '--list')).not.toMatch(/code \S+ Codex sol .{0,40}? active/);

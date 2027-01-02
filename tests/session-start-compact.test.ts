@@ -148,6 +148,7 @@ describe('session-start-context: Sections 5 and 6', () => {
     home = path.join(tmp, 'home');
     machine = path.join(home, '.devflow');
     fs.mkdirSync(path.join(machine, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(machine, 'manifest.json'), '{}');
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
     repo = copyRepo(path.join(tmp, 'repo'));
     plain = path.join(tmp, 'plain');

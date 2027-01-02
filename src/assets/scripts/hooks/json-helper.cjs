@@ -333,6 +333,10 @@ function heartbeat(root) {
 // or when it, or .devflow, is a symbolic link (D-NO-LINKED-TREE).
 // A locked body returns its Result; emit prints it once the lock is released.
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('../lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+  }
 try {
   if (CURATION_OPS.has(op)) heartbeat(process.cwd());
   switch (op) {

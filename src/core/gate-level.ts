@@ -131,8 +131,7 @@ export function setMachineGateLevel(
  *   rejected   a plain object with a plain `features` object that
  *              readManifest() would still reject, because a required field is
  *              missing or mistyped (the fault lies in another key) or because
- *              the file starts with a byte-order mark, which readManifest()
- *              cannot parse
+ *              the file starts with a byte-order mark on a system other than Windows
  *   object     a plain object readManifest() would accept
  */
 export type GateManifestRead =
@@ -155,12 +154,13 @@ function startsWithBom(bytes: Uint8Array): boolean {
  * It follows the resolver library's rules, so the CLI and a prompt see the same
  * file: the path is followed through links, a missing path is absent, and every
  * other failure is corrupt. Bytes decode as UTF-8 with a fatal error, which also
- * strips a leading BOM, and then parse as JSON, so the level is read past a BOM
- * as it is in the resolver. A file with a BOM is still `rejected`, because
- * readManifest() parses the text as read and refuses it.
+ * strips one leading BOM before the JSON parse, as in the resolver. Only
+ * Windows accepts that mark in readManifest().
  * A missing `memory` key also yields `rejected` here, but readManifest() heals it.
  */
-export async function readGateManifest(devflowDir: string): Promise<GateManifestRead> {
+export async function readGateManifest(
+  devflowDir: string, platform: NodeJS.Platform = process.platform,
+): Promise<GateManifestRead> {
   const bytes = await readFileBytes(path.join(devflowDir, 'manifest.json'), MAX_MANIFEST_BYTES);
   if (bytes === 'absent' || bytes === 'not-directory') return ABSENT;
   if (bytes === 'unreadable') return CORRUPT;
@@ -171,7 +171,7 @@ export async function readGateManifest(devflowDir: string): Promise<GateManifest
     return CORRUPT;
   }
   if (!isPlainObject(parsed) || !isPlainObject(parsed.features)) return CORRUPT;
-  const readable = !startsWithBom(bytes) && hasRequiredManifestFields(parsed);
+  const readable = (platform === 'win32' || !startsWithBom(bytes)) && hasRequiredManifestFields(parsed);
   return { kind: readable ? 'object' : 'rejected', raw: parsed };
 }
 

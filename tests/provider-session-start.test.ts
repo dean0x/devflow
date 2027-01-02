@@ -15,9 +15,10 @@ import { PINNED_RELAY_VERSION } from '../src/core/relay-facts.js';
 import * as holdFile from '../src/core/relay-hold-file.js';
 import * as identity from '../src/core/relay-identity.js';
 import * as proxyState from '../src/core/proxy-state.js';
+import * as privateFolder from '../src/core/private-folder.js';
 import { readProviderState, writeProviderState, PROVIDER_STATE_FILE, type ProviderNotice } from '../src/core/provider-state-file.js';
 import * as upgrade from '../src/core/relay-upgrade.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const { agentModels, readAgentMapping, readHeldCount } = vi.hoisted(() => ({
   agentModels: { loaded: false },
@@ -320,6 +321,19 @@ describe('reset of files that name the removed Cursor route at session start', (
     expect(held).toEqual({ ok: true, value: 0 });
     expect(readFileSync(file, 'utf8')).toBe(old);
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it('logs the lock path and code when Windows refuses the reset lock', async () => {
+    const file = install(claudeDir);
+    const path = join(devflowDir, locks.PROXY_UPDATE_LOCK_NAME);
+    const failure = { ok: false, error: 'refused', path, code: 'EPERM' } as const;
+    vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+
+    await runSessionStart({ ...deps(), claudeDir });
+
+    expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining(`"${path}" (EPERM)`));
+    expect(readFileSync(file, 'utf8')).toBe(old);
+    expect(spawnRefresh).toHaveBeenCalledOnce();
   });
 
   it('writes one line and still launches the refresh when the reset fails', async () => {
@@ -803,6 +817,18 @@ describe('held-agent state at session start', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  it('logs the lock path and code if Windows refuses the hold-state lock', async () => {
+    seedRoutingClaims();
+    const path = join(devflowDir, locks.PROXY_UPDATE_LOCK_NAME);
+    const failure = { ok: false, error: 'refused', path, code: 'EBUSY' } as const;
+    vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+
+    await runSessionStart(deps());
+
+    expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining(`"${path}" (EBUSY)`));
+    expect(spawnRefresh).toHaveBeenCalledOnce();
+  });
+
   it.each(['write', 'clear', 'lock', 'throw'] as const)('logs a held-state %s failure without stopping the launch', async kind => {
     seedRoutingClaims();
     if (kind === 'write') {
@@ -907,6 +933,27 @@ async function publish(resultAt: number, notice: ProviderNotice | null, dir = de
   }));
   expect(wrote).toEqual({ ok: true, value: { ok: true, value: undefined } });
 }
+
+it('logs the lock path and code when Windows refuses a notice claim', async () => {
+  seedRoutingClaims();
+  const seeded = new Set([claimDir(), ...fixedClaims.map(name => join(claimDir(), name))]);
+  const prepare = privateFolder.preparePrivateFolder;
+  // The fixture marks these notices as seen, even on systems without POSIX modes.
+  vi.spyOn(privateFolder, 'preparePrivateFolder').mockImplementation((folder, options) =>
+    seeded.has(folder) ? { ok: true, value: statSync(folder) } : prepare(folder, options));
+  vi.mocked(identity.verifyRelayIdentity).mockResolvedValue(holdProbe(PINNED_RELAY_VERSION));
+  const now = Date.now();
+  await publish(now, fallBack(occurrence(now)));
+  const path = join(devflowDir, locks.PROXY_UPDATE_LOCK_NAME);
+  const failure = { ok: false, error: 'refused', path, code: 'EPERM' } as const;
+  vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+  const print = vi.fn();
+
+  await runSessionStart({ ...deps(), print });
+
+  expect(log).toHaveBeenCalledExactlyOnceWith(devflowDir, expect.stringContaining(`"${path}" (EPERM)`));
+  expect(print).not.toHaveBeenCalled();
+});
 
 it('prints one notice for two parallel starts and creates private claims', async () => {
   seedRoutingClaims();
@@ -1072,7 +1119,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
 
     expect(existsSync(record)).toBe(false);
     await run((node, [, ...args], options) => {
-      refreshChild = spawn(node, ['--require', preload, cli, ...args], { ...options, env: sandboxEnv(home) });
+      refreshChild = spawn(node, managedCliArgs(['--require', preload, cli, ...args]), { ...options, env: sandboxEnv(home) });
       return refreshChild;
     });
     const child = refreshChild;

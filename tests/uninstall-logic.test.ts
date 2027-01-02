@@ -3,18 +3,17 @@ import { promises as fs } from 'fs';
 import { execFileSync } from 'child_process';
 import * as os from 'os';
 import * as path from 'path';
-import { fileURLToPath } from 'url';
-import { type ConfirmPrompt, formatProjectDataPlan, partitionProjectData, resolveProjectDataPlan, computeAssetsToRemove, formatDryRunPlan, resolveSecurityRemovalDecision, enumerateUserDevFlowContent, userContentPaths, resolveDevflowDirCleanup, resolveProjectDataCleanup, removeDevFlowInstallArtifacts, installArtifactPaths, resolveInstallArtifactPaths, enumerateDryRunExtras, removeAllDevFlow, removeSelectedPlugins, sweepDevflowNamespaces, isDevFlowInstalled, runDryRunPhase, runSelectivePhaseForScope, runFullPhaseForScope, runCleanupPhase, resolveInstalledPlugins, uninstallCommand } from '../src/cli/commands/uninstall.js';
+import { type ConfirmPrompt, formatProjectDataPlan, partitionProjectData, resolveProjectDataPlan, computeAssetsToRemove, resolveSecurityRemovalDecision, enumerateUserDevFlowContent, userContentPaths, resolveDevflowDirCleanup, resolveProjectDataCleanup, removeDevFlowInstallArtifacts, installArtifactPaths, resolveInstallArtifactPaths, enumerateDryRunExtras, isDevFlowInstalled, runDryRunPhase, runSelectivePhaseForScope, runFullPhaseForScope, runCleanupPhase, resolveInstalledPlugins, uninstallCommand } from '../src/cli/commands/uninstall.js';
 import * as clack from '@clack/prompts';
 import { isSameLocation } from '../src/core/same-location.js';
-import { DEVFLOW_PLUGINS, getAllAgentNames, parsePluginSelection, skillsOf, type PluginDefinition } from '../src/core/plugins.js';
+import { atomicTempPath } from '../src/core/fs-atomic.js';
+import { DEVFLOW_PLUGINS, parsePluginSelection, skillFolderName, skillsOf, type PluginDefinition } from '../src/core/plugins.js';
 import { TRACKER_ATTEMPTS_NAMES, TRACKER_PROVIDER_IDS, TRACKER_STAGED_PREFIX } from '../src/core/tracker.js';
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '../src/core/claude-md-audit.js';
 import { createRequire } from 'module';
 import { PROJECT_PATHS, initGitRepo, pathWithFailingGit, trackInGit } from './decisions/curation-fixtures.js';
-import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import { DEVFLOW_GITIGNORE_BLOCK, DEVFLOW_TRACKED_PATHS, DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 import { BACKUP_ROOT_NAME } from '../src/targets/claude-code/install-backup.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
@@ -23,11 +22,13 @@ import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/prov
 import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { PROXY_UPDATE_LOCK_NAME, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as locks from '../src/core/proxy-update-lock.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
 import { addProxyHooks } from '../src/cli/commands/proxy.js';
-import type { Settings } from '../src/targets/claude-code/hooks.js';
-import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
+import { runHookCommand, scriptCommand, type Settings } from '../src/targets/claude-code/hooks.js';
+import { getDevFlowDirectory, getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
+import { getPackageRoot } from '../src/core/paths.js';
 
 vi.mock('../src/targets/claude-code/claude-paths.js', async importOriginal => {
   const paths = await importOriginal<typeof import('../src/targets/claude-code/claude-paths.js')>();
@@ -37,16 +38,8 @@ vi.mock('../src/targets/claude-code/claude-paths.js', async importOriginal => {
 vi.mock('@clack/prompts', async importOriginal => ({
   ...await importOriginal<typeof clack>(),
   confirm: vi.fn<typeof clack.confirm>(),
+  select: vi.fn<typeof clack.select>(),
 }));
-
-/** Plant `<skillsDir>/python/SKILL.md` with the bytes a release of devflow installed: a bare legacy folder that devflow made. */
-async function plantReleasedPython(skillsDir: string): Promise<void> {
-  await fs.mkdir(path.join(skillsDir, 'python'), { recursive: true });
-  await fs.copyFile(
-    fileURLToPath(new URL('./fixtures/released-legacy-skills/python.SKILL.md', import.meta.url)),
-    path.join(skillsDir, 'python', 'SKILL.md'),
-  );
-}
 
 /** The machine-side path helpers the hooks and the move share (the move lock and journal names). */
 const projectPaths = (): { curationMoveLockKey(root: string): string; curationMoveJournalPath(machineDir: string, realRoot: string): string } =>
@@ -256,96 +249,6 @@ describe('computeAssetsToRemove: the retained set comes from what is INSTALLED',
     const debugPlugin = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-debug')!;
     const { rules } = computeAssetsToRemove([debugPlugin], DEVFLOW_PLUGINS);
     expect(rules).toEqual([]);
-  });
-});
-
-describe('formatDryRunPlan', () => {
-  it('lists skills, agents, and commands', () => {
-    const plan = formatDryRunPlan({
-      skills: ['security', 'test-driven-development'],
-      requires: [],
-      agents: ['code'],
-      commands: ['/implement'],
-    });
-    expect(plan).toContain('security');
-    expect(plan).toContain('test-driven-development');
-    expect(plan).toContain('code');
-    expect(plan).toContain('/implement');
-  });
-
-  it('returns nothing-to-remove message for empty plan', () => {
-    const plan = formatDryRunPlan({ skills: [], agents: [], commands: [] });
-    expect(plan).toContain('Nothing to remove');
-  });
-
-  it('omits empty sections', () => {
-    const plan = formatDryRunPlan({
-      skills: ['software-design'],
-      requires: [],
-      agents: [],
-      commands: [],
-    });
-    expect(plan).toContain('software-design');
-    expect(plan).not.toContain('Agents');
-    expect(plan).not.toContain('Commands');
-  });
-
-  it('deduplicates skills, agents, and commands', () => {
-    const plan = formatDryRunPlan({
-      skills: ['software-design', 'software-design', 'testing'],
-      requires: [],
-      agents: ['code', 'code'],
-      commands: ['/implement', '/implement'],
-    });
-    // Should show count based on unique items, not duplicates
-    expect(plan).toContain('Skills (2)');
-    expect(plan).toContain('Agents (1)');
-    expect(plan).toContain('Commands (1)');
-  });
-
-  it('includes rules section when rules are provided', () => {
-    const plan = formatDryRunPlan({
-      skills: [],
-      requires: [],
-      agents: [],
-      commands: [],
-      rules: ['security', 'engineering'],
-    });
-    expect(plan).toContain('Rules (2)');
-    expect(plan).toContain('security');
-    expect(plan).toContain('engineering');
-  });
-
-  it('omits rules section when rules array is empty', () => {
-    const plan = formatDryRunPlan({
-      skills: ['software-design'],
-      requires: [],
-      agents: [],
-      commands: [],
-      rules: [],
-    });
-    expect(plan).not.toContain('Rules');
-  });
-
-  it('omits rules section when rules field is absent', () => {
-    const plan = formatDryRunPlan({
-      skills: ['software-design'],
-      requires: [],
-      agents: [],
-      commands: [],
-    });
-    expect(plan).not.toContain('Rules');
-  });
-
-  it('deduplicates rules', () => {
-    const plan = formatDryRunPlan({
-      skills: [],
-      requires: [],
-      agents: [],
-      commands: [],
-      rules: ['security', 'security', 'engineering'],
-    });
-    expect(plan).toContain('Rules (2)');
   });
 });
 
@@ -1538,55 +1441,6 @@ describe('resolveProjectDataCleanup (A7)', () => {
 
 // ─── TEST-4: removeDevFlowInstallArtifacts proxy artifact coverage ────────────
 //
-// Ordering invariant (executable guard below, in "revert-before-remove ordering"):
-//   revertExternalAgents MUST run before removeAllDevFlow so that agent files
-//   are still present when we attempt to revert their frontmatter.  If
-//   removeAllDevFlow runs first, revertExternalAgents silently skips the files
-//   (skippedMissing path) and leaves the user's install in an inconsistent
-//   state where ~/.claude/agents/devflow/code.md still has a GPT model line.
-
-// ---------------------------------------------------------------------------
-// revert-before-remove ordering — static guard
-//
-// The wrong order produces NO observable filesystem difference: the agent file is
-// deleted either way, and revertExternalAgents fails silently down its
-// skippedMissing path. A behavioural test cannot separate the two, so the source
-// order is the guard (same shape as the render.ts aliasToId guard).
-// ---------------------------------------------------------------------------
-
-describe('revert-before-remove ordering (phase runners)', () => {
-  async function phaseBody(fnName: string, nextDecl: string): Promise<string> {
-    const src = await fs.readFile(
-      new URL('../src/cli/commands/uninstall.ts', import.meta.url),
-      'utf-8',
-    );
-    const start = src.indexOf(`export async function ${fnName}`);
-    const end = src.indexOf(nextDecl, start);
-    expect(start, `${fnName} not found in source`).toBeGreaterThan(-1);
-    expect(end, `declaration after ${fnName} not found`).toBeGreaterThan(start);
-    return src.slice(start, end);
-  }
-
-  it('runSelectivePhaseForScope reverts agent frontmatter before removeSelectedPlugins', async () => {
-    const body = await phaseBody('runSelectivePhaseForScope', 'export async function runFullPhaseForScope');
-    const revertAt = body.indexOf('revertExternalAgents(');
-    const removeAt = body.indexOf('removeSelectedPlugins(');
-    // Non-vacuity: both calls must actually be present in the slice.
-    expect(revertAt).toBeGreaterThan(-1);
-    expect(removeAt).toBeGreaterThan(-1);
-    expect(revertAt).toBeLessThan(removeAt);
-  });
-
-  it('runFullPhaseForScope reverts agent frontmatter before removeAllDevFlow', async () => {
-    const body = await phaseBody('runFullPhaseForScope', 'export async function runCleanupPhase');
-    const revertAt = body.indexOf('revertExternalAgents(');
-    const removeAt = body.indexOf('removeAllDevFlow(');
-    expect(revertAt).toBeGreaterThan(-1);
-    expect(removeAt).toBeGreaterThan(-1);
-    expect(revertAt).toBeLessThan(removeAt);
-  });
-});
-
 describe('removeDevFlowInstallArtifacts — proxy artifact removal (TEST-4)', () => {
   let devflowDir: string;
 
@@ -1945,205 +1799,12 @@ describe('installArtifactPaths (A4)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// TEST-9a: removeAllDevFlow — full uninstall empties agents/devflow including
-//   retired and user-dropped files.
-// ---------------------------------------------------------------------------
-//
-// These tests call the exported function directly — no CLI spawn, so
-// no ~/.claude guard is needed.
+async function fullIn(claudeDir: string, devflowDir: string) {
+  return runFullPhaseForScope({ scope: 'user', claudeDir, devflowDir,
+    devflowScriptsDir: path.join(devflowDir, 'scripts'), verbose: false, keepDocs: true, isTTY: false });
+}
 
-describe('removeAllDevFlow — full uninstall (TEST-9a)', () => {
-  let claudeDir: string;
-
-  beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-test-claude-'));
-  });
-
-  afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-  });
-
-  it('(9a) agents/devflow is gone after full uninstall regardless of what files are inside', async () => {
-    const agentsDir = path.join(claudeDir, 'agents', 'devflow');
-    await fs.mkdir(agentsDir, { recursive: true });
-    // Registry agent — a real agent name from the registry
-    await fs.writeFile(path.join(agentsDir, 'code.md'), '---\nmodel: sonnet\n---\n', 'utf-8');
-    // Retired agent — a name no longer in any plugin
-    await fs.writeFile(path.join(agentsDir, 'old-retired-agent.md'), 'retired', 'utf-8');
-    // User-dropped file — arbitrary extra content in the dir
-    await fs.writeFile(path.join(agentsDir, 'user-notes.md'), 'notes', 'utf-8');
-
-    const devflowScriptsDir = path.join(claudeDir, 'scripts');
-    await removeAllDevFlow(claudeDir, devflowScriptsDir, false);
-
-    // agents/devflow must be gone (rm -rf on the whole dir)
-    await expect(fs.access(agentsDir)).rejects.toThrow();
-  });
-
-  it('(9a) a user\'s own Plan agent outside agents/devflow stays byte-identical, and devflow\'s copy is gone', async () => {
-    const agentsRoot = path.join(claudeDir, 'agents');
-    const agentsDir = path.join(agentsRoot, 'devflow');
-    await fs.mkdir(agentsDir, { recursive: true });
-    await fs.writeFile(path.join(agentsDir, 'plan.md'), '---\nname: Plan\nmodel: opus\n---\n\ndevflow copy\n', 'utf-8');
-    const mine = path.join(agentsRoot, 'Plan.md');
-    const mineBytes = '---\nname: Plan\ndescription: my own planner\nmodel: sonnet\n---\n\nMy own planner.\n';
-    await fs.writeFile(mine, mineBytes, 'utf-8');
-
-    await removeAllDevFlow(claudeDir, path.join(claudeDir, 'scripts'), false);
-
-    await expect(fs.access(path.join(agentsDir, 'plan.md'))).rejects.toThrow();
-    expect(await fs.readFile(mine, 'utf-8')).toBe(mineBytes);
-  });
-
-  it('(9a) commands/devflow is gone after full uninstall', async () => {
-    const commandsDir = path.join(claudeDir, 'commands', 'devflow');
-    await fs.mkdir(commandsDir, { recursive: true });
-    await fs.writeFile(path.join(commandsDir, 'implement.md'), '# implement', 'utf-8');
-    await fs.writeFile(path.join(commandsDir, 'old-legacy-cmd.md'), 'old', 'utf-8');
-
-    await removeAllDevFlow(claudeDir, path.join(claudeDir, 'scripts'), false);
-
-    await expect(fs.access(commandsDir)).rejects.toThrow();
-  });
-
-  it('(9a) completes without throwing even when all directories are absent', async () => {
-    // All target directories (commands, agents, rules, scripts) are absent — must be a no-op
-    await expect(
-      removeAllDevFlow(claudeDir, path.join(claudeDir, 'nonexistent-scripts'), false),
-    ).resolves.not.toThrow();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// TEST-9b: removeSelectedPlugins — selective uninstall leaves no unclaimed files.
-// Registry-diff sweep removes orphaned agents/commands not in any plugin.
-// ---------------------------------------------------------------------------
-
-describe('removeSelectedPlugins — selective uninstall sweep (TEST-9b)', () => {
-  let claudeDir: string;
-
-  beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-test-selective-'));
-  });
-
-  afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-  });
-
-  it('(9b) sweeps orphaned (retired) agents that are not in any plugin registry', async () => {
-    const agentsDir = path.join(claudeDir, 'agents', 'devflow');
-    await fs.mkdir(agentsDir, { recursive: true });
-
-    // A real registry agent — must survive (it belongs to some plugin still installed)
-    const realAgent = getAllAgentNames()[0];
-    expect(realAgent).toBeDefined(); // non-vacuous: registry is non-empty
-    await fs.writeFile(path.join(agentsDir, `${realAgent}.md`), 'real agent', 'utf-8');
-
-    // An orphaned agent name that is NOT in any plugin — must be swept
-    const orphanName = '__orphaned_test_agent_not_in_any_plugin__';
-    await fs.writeFile(path.join(agentsDir, `${orphanName}.md`), 'orphaned', 'utf-8');
-
-    // Run selective uninstall with any plugin (the sweep covers ALL plugins' names)
-    const anyPlugin = DEVFLOW_PLUGINS[0];
-    await removeSelectedPlugins(claudeDir, [anyPlugin], false);
-
-    // Orphaned agent must be swept away
-    await expect(
-      fs.access(path.join(agentsDir, `${orphanName}.md`)),
-    ).rejects.toThrow();
-
-    // Real registry agent must survive (it's in the knownNames set)
-    await expect(
-      fs.access(path.join(agentsDir, `${realAgent}.md`)),
-    ).resolves.not.toThrow();
-  });
-
-  it('(9b) removing the plan plugin takes devflow\'s Plan agent and leaves a user\'s own Plan byte-identical', async () => {
-    const agentsRoot = path.join(claudeDir, 'agents');
-    const agentsDir = path.join(agentsRoot, 'devflow');
-    await fs.mkdir(agentsDir, { recursive: true });
-    await fs.writeFile(path.join(agentsDir, 'plan.md'), '---\nname: Plan\nmodel: opus\n---\n\ndevflow copy\n', 'utf-8');
-    const mine = path.join(agentsRoot, 'Plan.md');
-    const mineBytes = '---\nname: Plan\ndescription: my own planner\nmodel: sonnet\n---\n\nMy own planner.\n';
-    await fs.writeFile(mine, mineBytes, 'utf-8');
-
-    const planPlugin = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-plan');
-    expect(planPlugin?.agents, 'the plan plugin owns the plan agent').toContain('plan');
-    await removeSelectedPlugins(claudeDir, [planPlugin as PluginDefinition], false);
-
-    await expect(fs.access(path.join(agentsDir, 'plan.md'))).rejects.toThrow();
-    expect(await fs.readFile(mine, 'utf-8')).toBe(mineBytes);
-  });
-
-  it('(9b) commands: orphaned command files are swept; registry commands survive', async () => {
-    const commandsDir = path.join(claudeDir, 'commands', 'devflow');
-    await fs.mkdir(commandsDir, { recursive: true });
-
-    // A known (non-orphaned) command: 'implement' is in getAllCommandNames()
-    await fs.writeFile(path.join(commandsDir, 'implement.md'), '# implement', 'utf-8');
-
-    // An orphaned command not in any plugin
-    const orphanCmd = '__orphaned_command_not_in_registry__';
-    await fs.writeFile(path.join(commandsDir, `${orphanCmd}.md`), 'orphaned', 'utf-8');
-
-    const anyPlugin = DEVFLOW_PLUGINS[0];
-    await removeSelectedPlugins(claudeDir, [anyPlugin], false);
-
-    // Orphaned command swept
-    await expect(
-      fs.access(path.join(commandsDir, `${orphanCmd}.md`)),
-    ).rejects.toThrow();
-
-    // 'implement' survives (it's in the registry even if not removed by this plugin selection)
-    await expect(
-      fs.access(path.join(commandsDir, 'implement.md')),
-    ).resolves.not.toThrow();
-  });
-
-  it('(TP-17) a selective uninstall of another plugin sweeps the stale dynamic command files as orphans', async () => {
-    const commandsDir = path.join(claudeDir, 'commands', 'devflow');
-    await fs.mkdir(commandsDir, { recursive: true });
-    const stale = ['dynamic-build', 'dynamic-plan', 'dynamic-profile', 'dynamic-tickets'];
-    for (const name of stale) await fs.writeFile(path.join(commandsDir, `${name}.md`), `# stale ${name}\n`, 'utf-8');
-    await fs.writeFile(path.join(commandsDir, 'implement.md'), '# implement', 'utf-8');
-
-    const other = DEVFLOW_PLUGINS.find(candidate => candidate.name === 'devflow-bug-analysis') as PluginDefinition;
-    expect(other, 'the registry holds the other plugin').toBeDefined();
-    await removeSelectedPlugins(claudeDir, [other], false);
-
-    for (const name of stale) {
-      await expect(fs.access(path.join(commandsDir, `${name}.md`)), `${name} is swept`).rejects.toThrow();
-    }
-    await expect(fs.access(path.join(commandsDir, 'implement.md'))).resolves.not.toThrow();
-  });
-
-  it('(9b-A6) sweepDevflowNamespaces removes orphaned devflow:* skill dirs, spares registry skills', async () => {
-    // A6: skills were missing from the selective sweep before this fix.
-    const skillsDir = path.join(claudeDir, 'skills');
-    // Construct the orphan dir name programmatically so the skill-references scanner
-    // does not flag the literal string as a prefixed skill reference (mirrors
-    // the pattern used in installer-new.test.ts for ORPHAN_DIR_NAME).
-    const ORPHAN_SKILL_DIR = ['devflow', 'zzz-orphan-skill-not-in-registry'].join(':');
-    const orphanSkillDir = path.join(skillsDir, ORPHAN_SKILL_DIR);
-    await fs.mkdir(orphanSkillDir, { recursive: true });
-    await fs.writeFile(path.join(orphanSkillDir, 'SKILL.md'), '# orphan', 'utf-8');
-
-    await sweepDevflowNamespaces(claudeDir, false);
-
-    // Orphan must be swept
-    await expect(fs.access(orphanSkillDir)).rejects.toThrow();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// TEST-9e: isDevFlowInstalled — detects via any owned namespace (not just commands)
-// ---------------------------------------------------------------------------
-//
-// Commandless plugin installs (agents + skills, no commands) must still be
-// detected. Checks all three namespaces: commands/devflow/, agents/devflow/,
-// and any devflow:* skill directory.
-
-describe('isDevFlowInstalled — multi-namespace detection (TEST-9e)', () => {
+describe('isDevFlowInstalled', () => {
   let claudeDir: string;
 
   beforeEach(async () => {
@@ -2154,101 +1815,38 @@ describe('isDevFlowInstalled — multi-namespace detection (TEST-9e)', () => {
     await fs.rm(claudeDir, { recursive: true, force: true });
   });
 
-  it('(9e) returns true when agents/devflow exists but commands/devflow is absent', async () => {
-    await fs.mkdir(path.join(claudeDir, 'agents', 'devflow'), { recursive: true });
-    await fs.writeFile(
-      path.join(claudeDir, 'agents', 'devflow', 'code.md'),
-      '---\nmodel: sonnet\n---',
-      'utf-8',
-    );
-    // commands/devflow intentionally absent
-
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(true);
+  it.each([
+    ['current command', 'commands/devflow/implement.md'],
+    ['current agent without commands', 'agents/devflow/code.md'],
+    ['current skill without commands', `skills/${skillFolderName('software-design')}/SKILL.md`],
+    ['retired command', 'commands/devflow/dynamic-plan.md'],
+    ['retired agent without commands', 'agents/devflow/reviewer.md'],
+    ['retired skill without commands', `skills/${skillFolderName('agent-teams')}/SKILL.md`],
+  ])('detects a %s', async (_name, relative) => {
+    const file = path.join(claudeDir, relative);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, 'prompt');
+    await expect(isDevFlowInstalled(claudeDir, path.join(claudeDir, 'state'))).resolves.toBe(true);
   });
 
-  it('(9e) returns true when a devflow: skill dir exists but commands/devflow is absent', async () => {
-    await fs.mkdir(path.join(claudeDir, 'skills', 'devflow:software-design'), { recursive: true });
-    // commands/devflow and agents/devflow intentionally absent
+  it.each(['commands/devflow', 'agents/devflow', `skills/${skillFolderName('software-design')}`, 'skills/other'])
+    ('does not detect an empty %s folder', async relative => {
+      await fs.mkdir(path.join(claudeDir, relative), { recursive: true });
+      await expect(isDevFlowInstalled(claudeDir, path.join(claudeDir, 'state'))).resolves.toBe(false);
+    });
 
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(true);
-  });
-
-  it('(9e) returns true when commands/devflow exists (existing behavior preserved)', async () => {
-    await fs.mkdir(path.join(claudeDir, 'commands', 'devflow'), { recursive: true });
-
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(true);
-  });
-
-  it('(9e) returns false when none of the owned namespaces are present', async () => {
-    // Empty claudeDir — no Devflow artifacts
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(false);
-  });
-
-  it('(9e) returns false when skills dir has only non-devflow entries', async () => {
-    // A skill dir without the devflow: prefix must not trigger detection
-    await fs.mkdir(path.join(claudeDir, 'skills', 'other-plugin:some-skill'), { recursive: true });
-
-    const result = await isDevFlowInstalled(claudeDir);
-    expect(result).toBe(false);
+  it.each(['missing target', 'refused link', 'own name'])('does not detect a command link with a %s', async kind => {
+    const target = path.join(claudeDir, 'target.md');
+    const file = path.join(claudeDir, 'commands', 'devflow', kind === 'own name' ? 'my-command.md' : 'plan.md');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    if (kind !== 'missing target') await fs.writeFile(target, 'prompt');
+    await fs.symlink(target, file, 'file');
+    const guard = async (entry: string) => kind !== 'refused link' || entry !== file;
+    await expect(isDevFlowInstalled(claudeDir, path.join(claudeDir, 'state'), guard)).resolves.toBe(false);
   });
 });
 
-// ---------------------------------------------------------------------------
-// A8: phase runner extraction — runDryRunPhase, runSelectivePhaseForScope,
-//   runFullPhaseForScope, runCleanupPhase
-//
-// TDD: these tests were written RED (import undefined = not-a-function) before
-// the functions were exported.  Each covers a concrete behavioral invariant of
-// the phase it represents.
-// ---------------------------------------------------------------------------
-
-describe('runDryRunPhase (A8)', () => {
-  it('is an exported async function', () => {
-    expect(typeof runDryRunPhase).toBe('function');
-  });
-
-  it('(A8) selective dry-run: completes without throwing for a real plugin', async () => {
-    const reviewPlugin = DEVFLOW_PLUGINS.find(p => p.name === 'devflow-code-review')!;
-    expect(reviewPlugin).toBeDefined();
-    await expect(runDryRunPhase({
-      scopesToUninstall: ['user'],
-      isSelectiveUninstall: true,
-      selectedPlugins: [reviewPlugin],
-      installedPlugins: DEVFLOW_PLUGINS,
-    })).resolves.not.toThrow();
-  });
-
-  it('(A8) full dry-run: completes without throwing with empty scopes', async () => {
-    // Empty scope list — the inner for-loop is a no-op; should not crash.
-    await expect(runDryRunPhase({
-      scopesToUninstall: [],
-      isSelectiveUninstall: false,
-      selectedPlugins: [],
-      installedPlugins: DEVFLOW_PLUGINS,
-    })).resolves.not.toThrow();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// A5 regression: enumerateDryRunExtras — production dry-run enumeration path
-//
-// The A4 tests pinned the pure helpers (installArtifactPaths, etc.)
-// but not the production enumeration path. This suite exercises
-// enumerateDryRunExtras — the function that runDryRunPhase calls — with a
-// seeded fake install to verify truthfulness.
-//
-// RED evidence (pre-fix): the old inline code used a hand-written string for
-// install artifacts (missing agent-models.json) and only listed the devflow-namespace
-// prefixed skill dirs (missing bare legacy dirs like codebase-navigation).
-// GREEN: enumerateDryRunExtras derives from installArtifactPaths and enumerates
-// both prefixed and bare skill candidates, so both appear in the output.
-// ---------------------------------------------------------------------------
-
-describe('enumerateDryRunExtras (A5 regression)', () => {
+describe('enumerateDryRunExtras', () => {
   let claudeDir: string;
   let devflowDir: string;
 
@@ -2262,26 +1860,17 @@ describe('enumerateDryRunExtras (A5 regression)', () => {
     await fs.rm(devflowDir, { recursive: true, force: true });
   });
 
-  it('(A5) names agent-models.json in the enumerated paths when seeded, omits it when absent', async () => {
-    // F7: step 4 must apply the same existence filter as steps 1-3 (fs.access guard).
-    // de-vacuize A5: assert BOTH present-when-seeded AND absent-when-not-seeded.
-
-    // Case 1: seeded — must appear
-    await fs.writeFile(path.join(devflowDir, 'agent-models.json'), '{}', 'utf-8');
-    const withSeed = await enumerateDryRunExtras(claudeDir, devflowDir);
-    expect(
-      withSeed.some(e => e.includes('agent-models.json')),
-      'agent-models.json must appear when the file exists',
-    ).toBe(true);
-
-    // Case 2: absent — must NOT appear (discriminating assertion: prior bug listed
-    // all installArtifactPaths unconditionally, so the absent file still appeared).
-    await fs.rm(path.join(devflowDir, 'agent-models.json'));
-    const withoutSeed = await enumerateDryRunExtras(claudeDir, devflowDir);
-    expect(
-      withoutSeed.some(e => e.includes('agent-models.json')),
-      'agent-models.json must NOT appear when the file is absent (existence filter)',
-    ).toBe(false);
+  it('names an agent record only when present, even if its link target is absent', async () => {
+    const record = path.join(devflowDir, 'agent-models.json');
+    expect(await enumerateDryRunExtras(claudeDir, devflowDir)).not.toContain(record);
+    await fs.writeFile(record, '{}');
+    expect(await enumerateDryRunExtras(claudeDir, devflowDir)).toContain(record);
+    if (process.platform === 'win32') return;
+    await fs.unlink(record);
+    await fs.symlink('absent', record);
+    expect(await enumerateDryRunExtras(claudeDir, devflowDir)).toContain(record);
+    await removeDevFlowInstallArtifacts(devflowDir, false);
+    await expect(fs.lstat(record)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('lists the saved Codex usage tool path in the dry-run removal plan', async () => {
@@ -2310,56 +1899,7 @@ describe('enumerateDryRunExtras (A5 regression)', () => {
     await expect(fs.readFile(conventions, 'utf8')).resolves.toBe('# My conventions\n');
   });
 
-  it('(A5) names a bare legacy skill dir that devflow made and exists on disk', async () => {
-    // Seed a bare legacy skill dir that a release installed — removeAllDevFlow removes it too.
-    // 'python' is a LEGACY_SKILL_NAME (bare, pre-v2 era) with a released SKILL.md.
-    const skillsDir = path.join(claudeDir, 'skills');
-    await plantReleasedPython(skillsDir);
 
-    const entries = await enumerateDryRunExtras(claudeDir, devflowDir);
-
-    // The bare legacy skill path must appear — the old code only listed devflow-namespace prefixed dirs.
-    const hasBareSkill = entries.some(e => e === path.join(skillsDir, 'python'));
-    expect(hasBareSkill, 'bare legacy skill dir python must be listed in dry-run extras').toBe(true);
-  });
-
-  // -------------------------------------------------------------------------
-  // enumerateDryRunExtras bare-skill safety
-  //
-  // Before fix: the bare pass iterated getAllSkillNames() ∪ LEGACY_SKILL_NAMES,
-  // so bare security/ (a foreign dir colliding with a live-registry name) was
-  // included in the preview list — implying it would be deleted.
-  //
-  // After fix: bare pass iterates LEGACY_SKILL_NAMES only.
-  //   - bare python/ (devflow made it) IS listed (it is in LEGACY_SKILL_NAMES)
-  //   - bare security/ is NOT listed (it is NOT in LEGACY_SKILL_NAMES)
-  //
-  // Discriminating: the "does NOT contain bare security" assertion fails RED
-  // before the fix and passes GREEN after.
-  // -------------------------------------------------------------------------
-  it('dry-run list CONTAINS bare python but NOT bare security', async () => {
-    const skillsDir = path.join(claudeDir, 'skills');
-
-    // Seed both dirs so the existence guard (fs.access) includes them when present.
-    await fs.mkdir(path.join(skillsDir, 'security'), { recursive: true });
-    await plantReleasedPython(skillsDir);
-
-    const entries = await enumerateDryRunExtras(claudeDir, devflowDir);
-
-    // python IS in LEGACY_SKILL_NAMES and devflow made it — must appear in the preview.
-    const bareLegacyPath = path.join(skillsDir, 'python');
-    expect(
-      entries.some(e => e === bareLegacyPath),
-      `bare python path (${bareLegacyPath}) must appear in enumerateDryRunExtras`,
-    ).toBe(true);
-
-    // security is NOT in LEGACY_SKILL_NAMES — its bare path must NOT appear in the preview.
-    const bareForeignPath = path.join(skillsDir, 'security');
-    expect(
-      entries.some(e => e === bareForeignPath),
-      `bare security path (${bareForeignPath}) must NOT appear in enumerateDryRunExtras (foreign dir)`,
-    ).toBe(false);
-  });
 });
 
 describe('runSelectivePhaseForScope (A8)', () => {
@@ -2409,10 +1949,12 @@ describe('runSelectivePhaseForScope (A8)', () => {
     const agent = path.join(claudeDir, 'agents', 'devflow', 'code.md');
     const removed = path.join(path.dirname(agent), 'debug.md');
     const mapping = path.join(devflowDir, 'agent-models.json');
-    const saved = '{"version":1,"agents":{"code":{"model":"grok","provider":"cursor"}}}\n';
+    const saved = JSON.stringify({ version: 1, agents: {
+      code: { model: 'grok', provider: 'cursor' }, debug: { model: 'grok', provider: 'cursor' },
+    } });
     await fs.mkdir(path.dirname(agent), { recursive: true });
     await fs.writeFile(agent, '---\nname: Code\nmodel: grok\nprovider: cursor\n---\n');
-    await fs.writeFile(removed, '# Debug');
+    await fs.writeFile(removed, '---\nname: Debug\nmodel: grok\nprovider: cursor\n---\n# Debug\n');
     await fs.writeFile(mapping, saved);
     if (mode === 'missing') await writeCache(modelCacheDir(devflowDir), `external-models-v2-${PINNED_RELAY_VERSION}`,
       JSON.stringify(modelPayload([modelRow('cursor', 'composer')])), 60_000);
@@ -2503,133 +2045,6 @@ describe('runSelectivePhaseForScope (A8)', () => {
 // ---------------------------------------------------------------------------
 // AC-26 — the preview and the outcome are computed from ONE resolution.
 //
-// `uninstall --plugin --dry-run` prints a plan; `uninstall --plugin` removes
-// files. Both go through resolveInstalledPlugins(devflowDir) → the manifest, and
-// the CLI hands each phase the result of that one call (D-RETAIN-FROM-MANIFEST).
-// Nothing executed proved they AGREE — and a preview that disagrees with the
-// outcome is worse than no preview, because it is the thing a user consented to.
-//
-// So: one seeded manifest, one seeded install, both paths run against it, and the
-// plan's own list compared against what the removal actually left on disk.
-// ---------------------------------------------------------------------------
-
-describe('AC-26: dry-run and real selective uninstall agree on the retained set', () => {
-  const byName = (name: string) => DEVFLOW_PLUGINS.find(p => p.name === name)!;
-
-  /** What the manifest RECORDS as installed — deliberately a subset of the registry. */
-  const INSTALLED_NAMES = ['devflow-core-skills', 'devflow-plan', 'devflow-explore'];
-  /** What `--plugin` selects for removal. */
-  const SELECTED_NAMES = ['devflow-plan'];
-
-  let claudeDir: string;
-  let devflowDir: string;
-
-  const seedManifest = async (dir: string, plugins: string[]): Promise<void> => {
-    await fs.writeFile(
-      path.join(dir, 'manifest.json'),
-      JSON.stringify({
-        version: '2.0.0',
-        plugins,
-        scope: 'user',
-        knownPlugins: plugins,
-        features: {
-          ambient: false, memory: false, hud: false, knowledge: false, learning: false,
-          rules: false, flags: {}, security: 'user', proxy: false,
-          compliance: { enabled: false, frameworks: [] },
-          tracker: { provider: 'github' },
-        },
-        installedAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      }),
-      'utf-8',
-    );
-  };
-
-  /** Seed a skill directory per installed skill, the way the installer lays them out. */
-  const seedSkills = async (names: Iterable<string>): Promise<void> => {
-    for (const name of names) {
-      const dir = path.join(claudeDir, 'skills', `devflow:${name}`);
-      await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(path.join(dir, 'SKILL.md'), `# ${name}\n`, 'utf-8');
-    }
-  };
-
-  const installedSkillNames = async (): Promise<string[]> => {
-    const entries = await fs.readdir(path.join(claudeDir, 'skills'), { withFileTypes: true });
-    return entries
-      .filter(e => e.isDirectory() && e.name.startsWith('devflow:'))
-      .map(e => e.name.slice('devflow:'.length))
-      .sort();
-  };
-
-  beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-ac26-claude-'));
-    devflowDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-ac26-devflow-'));
-    await seedManifest(devflowDir, INSTALLED_NAMES);
-    await seedSkills(skillsOf(INSTALLED_NAMES.map(byName)));
-  });
-
-  afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-    await fs.rm(devflowDir, { recursive: true, force: true });
-  });
-
-  it('the plan the dry run prints is the removal the real path performs', async () => {
-    const selected = SELECTED_NAMES.map(byName);
-    const seeded = await installedSkillNames();
-
-    // THE PREVIEW. Resolved the way the dry-run branch resolves it: from the
-    // manifest in the scope's devflowDir, with no knowledge of what follows.
-    const previewInstalled = await resolveInstalledPlugins(devflowDir);
-    const planned = computeAssetsToRemove(selected, previewInstalled);
-    expect(
-      formatDryRunPlan(planned),
-      'a plan of "Nothing to remove." over a seeded install would make every comparison below ' +
-      'vacuously true',
-    ).not.toBe('Nothing to remove.');
-
-    // THE OUTCOME. A SECOND, independent resolution — exactly as the real branch
-    // makes it, per scope, after the dry-run branch has returned. If the two ever
-    // stop reading the same source this is where they part.
-    await runSelectivePhaseForScope({
-      claudeDir,
-      devflowDir,
-      selectedPlugins: selected,
-      verbose: false,
-      installedPlugins: await resolveInstalledPlugins(devflowDir),
-    });
-
-    const remaining = await installedSkillNames();
-    const removed = seeded.filter(name => !remaining.includes(name));
-
-    expect(
-      removed,
-      'what the removal took must be exactly what the plan named — a preview the outcome does ' +
-      'not honour is the thing the user consented to, and it was wrong',
-    ).toEqual([...new Set(planned.skills)].sort());
-    expect(
-      remaining,
-      'and the retained set is the complement, so the comparison cannot pass by removing nothing',
-    ).toEqual(seeded.filter(name => !planned.skills.includes(name)));
-  });
-
-  it('known-bad probe: the manifest is what decides, not the registry', async () => {
-    const selected = SELECTED_NAMES.map(byName);
-
-    const fromManifest = computeAssetsToRemove(selected, await resolveInstalledPlugins(devflowDir));
-    const fromRegistry = computeAssetsToRemove(selected, DEVFLOW_PLUGINS);
-
-    expect(
-      fromManifest.skills,
-      'the two lists must differ, or this manifest cannot show the preview reading it — ' +
-      '`patterns` is owned by devflow-plan and also declared by devflow-implement, which this ' +
-      'manifest does not record as installed',
-    ).not.toEqual(fromRegistry.skills);
-    expect(fromManifest.skills).toContain('patterns');
-    expect(fromRegistry.skills).not.toContain('patterns');
-  });
-});
-
 describe('full uninstall with a routing check', () => {
   const retry = 'A routing check is still running; run devflow uninstall again after it ends.';
   const recovery = 'The routing check state is unknown. Make sure no routing check process remains. Then delete ~/.devflow/.proxy-doctor.json. Run the command again.';
@@ -2688,6 +2103,20 @@ describe('full uninstall with a routing check', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it('previews only the files a deferred uninstall can remove', async () => {
+    const settings = await seedProxySettings();
+    await liveMarker();
+    const info = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    expect(await runCommand(false, ['--dry-run'])).toBe(0);
+    const preview = info.mock.calls.flat().join('\n');
+    expect(preview).toContain(path.join(devflowDir, 'tokenmeter.json'));
+    for (const file of [agent, 'settings.json', ...writerArtifacts]) expect(preview).not.toContain(file);
+    expect(await runCommand(false)).toBe(1);
+    await expect(fs.readFile(agent, 'utf8')).resolves.toBe('# Test agent\n');
+    await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf8')).resolves.toBe(settings);
+    await expect(fs.lstat(path.join(devflowDir, 'tokenmeter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   const orphanedMarker = () => fs.writeFile(path.join(devflowDir, DOCTOR_MARKER_NAME), JSON.stringify({
     v: 1, token: 'a'.repeat(32), phase: 'reserved', ownerPid: 987654321, childPid: null, at: 0,
   }), { mode: 0o600 });
@@ -2734,6 +2163,21 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.readFile(snapshotPath, 'utf8')).resolves.toBe(snapshot);
   });
 
+  it.each(['free', 'busy', 'live'])('stops the preview if archive cleanup cannot start (%s)', async state => {
+    const consent = path.join(devflowDir, 'archive', 'consent.json');
+    await fs.mkdir(path.dirname(consent), { mode: 0o700 });
+    await fs.writeFile(consent, '{}');
+    if (state === 'live') await liveMarker();
+    const info = vi.spyOn(clack.log, 'info');
+    const error = vi.spyOn(clack.log, 'error');
+    const preview = () => runCommand(false, ['--scope', 'user', '--dry-run']);
+    expect(state === 'busy' ? await withProxyUpdateLock(devflowDir, { wait: 'none' }, preview)
+      : { ok: true, value: await preview() }).toEqual({ ok: true, value: 1 });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('The archive consent file is invalid.'));
+    expect(info.mock.calls.flat().join('\n')).not.toContain(path.join(devflowDir, 'tokenmeter.json'));
+    await expect(fs.readFile(consent, 'utf8')).resolves.toBe('{}');
+  });
+
   it('preserves a concurrent writer lock and removes its artifacts on retry', async () => {
     const locked = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async handle => {
       await run(false);
@@ -2745,7 +2189,14 @@ describe('full uninstall with a routing check', () => {
     const stale = path.join(devflowDir, `${PROXY_UPDATE_LOCK_NAME}.stale-1-${'b'.repeat(16)}`);
     await fs.mkdir(stale);
     await fs.writeFile(path.join(stale, 'holder'), `2147483647 ${'b'.repeat(32)}`, { mode: 0o600 });
+    const kept = `${stale}b`;
+    await fs.mkdir(kept);
+    await fs.writeFile(path.join(kept, 'holder'), `${process.pid} ${'b'.repeat(32)}`, { mode: 0o600 });
+    const preview = await enumerateDryRunExtras(claudeDir, devflowDir);
+    expect(preview).toContain(stale);
+    expect(preview).not.toContain(kept);
     await run(false);
+    await fs.access(kept);
     for (const target of [stale, agent, ...writerArtifacts.map(name => path.join(devflowDir, name))]) {
       await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
     }
@@ -2764,11 +2215,11 @@ describe('full uninstall with a routing check', () => {
     return contents;
   }
 
-  async function runCommand(wipe: boolean, args: string[] = ['--scope', 'user', '--yes']): Promise<number> {
+  async function runCommand(wipe: boolean, args: string[] = ['--scope', 'user', '--yes'], workDir = home): Promise<number> {
     const exitCode = process.exitCode;
     const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
     Object.defineProperty(process.stdin, 'isTTY', { value: wipe, configurable: true });
-    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(home);
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(workDir);
     const managedSettings = vi.mocked(getManagedSettingsPath).mockReturnValue(path.join(home, 'managed-settings.json'));
     try {
       (uninstallCommand as unknown as { _optionValues: Record<string, unknown> })._optionValues = {};
@@ -2783,6 +2234,499 @@ describe('full uninstall with a routing check', () => {
       else Reflect.deleteProperty(process.stdin, 'isTTY');
     }
   }
+
+  it.each(['full', 'foreign', 'ambient', 'other'] as const)('previews only settings that go (%s)', async mode => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const prefix = process.platform === 'win32' ? '' : 'TAG=sample ';
+    const proxy = prefix + runHookCommand(devflowDir, 'ensure-proxy');
+    const ambient = prefix + runHookCommand(devflowDir, 'preamble');
+    const oldHook = scriptCommand(path.join(home, 'old-home', '.devflow', 'scripts', 'hooks', 'session-start-memory.sh'));
+    const hud = prefix + scriptCommand(path.join(devflowDir, 'scripts', 'hud.sh'));
+    const group = (...commands: string[]) => [{ hooks: commands.map(command => ({ type: 'command', command })) }];
+    const own = { hooks: { SessionStart: group('own-hook') }, model: 'opus' };
+    const env = { ENABLE_TOOL_SEARCH: '1' };
+    const statusLine = { type: 'command', command: hud };
+    const seeded = {
+      ...own, hooks: { SessionStart: group('own-hook', proxy, ...(mode === 'full' ? [oldHook] : [])),
+        UserPromptSubmit: group(proxy, ambient) }, env, statusLine,
+    };
+    const oldRule = path.join(claudeDir, 'rules', 'devflow', 'commands.md');
+    if (mode === 'full') {
+      await fs.mkdir(path.dirname(oldRule), { recursive: true });
+      await fs.writeFile(oldRule, 'my old rule');
+    }
+    const before = JSON.stringify(mode === 'foreign' ? own : seeded);
+    await fs.writeFile(settingsPath, before);
+    const args = ['--scope', 'user', '--yes', ...(mode === 'ambient' ? ['--plugin', 'devflow-ambient'] :
+      mode === 'other' ? ['--plugin', 'code-review'] : [])];
+    const log = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    expect(await runCommand(false, [...args, '--dry-run'])).toBe(0);
+    await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(before);
+    const lines = log.mock.calls.flat().filter(line => line.includes('settings.json')).map(line => line.trim());
+    if (mode === 'full') await expect(fs.readFile(oldRule, 'utf8')).resolves.toBe('my old rule');
+    const ambientLine = 'settings.json (user): UserPromptSubmit hook: run-hook preamble';
+    expect(lines).toEqual(mode === 'full' ? [
+      'settings.json (user): SessionStart hook: run-hook ensure-proxy',
+      'settings.json (user): SessionStart hook: session-start-memory.sh',
+      'settings.json (user): UserPromptSubmit hook: run-hook ensure-proxy',
+      ambientLine,
+      'settings.json (user): status line: hud.sh',
+      'settings.json (user): other Devflow settings',
+    ] : mode === 'ambient' ? [ambientLine] : []);
+    expect(await runCommand(false, args)).toBe(0);
+    const after: unknown = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+    expect(after).toEqual(mode === 'ambient' ? {
+      ...seeded, hooks: { ...seeded.hooks, UserPromptSubmit: group(proxy) },
+    } : mode === 'other' ? seeded : own);
+  });
+
+  it.each([
+    ['EACCES', false], ['EFBIG', false], ['EFBIG', true],
+  ] as const)('stops both runs on %s (live routing: %s)', async (code, live) => {
+    const settings = await seedProxySettings();
+    if (live) await liveMarker();
+    if (code === 'EFBIG') await fs.truncate(agent, 8 * 1024 * 1024 + 1);
+    const open = fs.open.bind(fs);
+    if (code === 'EACCES') vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      if (file === agent) throw Object.assign(new Error(), { code });
+      return open(file, flags, mode);
+    });
+    const error = vi.spyOn(clack.log, 'error');
+    for (const args of [['--dry-run'], ['--yes']]) {
+      expect(await runCommand(false, ['--scope', 'user', ...args])).toBe(1);
+      expect(error.mock.calls.at(-1)?.[0]).toContain(`${agent} (${code})`);
+      await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf8')).resolves.toBe(settings);
+      await fs.stat(agent);
+    }
+  });
+
+  it.each(['settings.json', 'manifest.json'])('refuses a non-file %s before reading it', async name => {
+    const file = path.join(name === 'settings.json' ? claudeDir : devflowDir, name);
+    await fs.mkdir(file);
+    const read = vi.spyOn(fs, 'readFile');
+    for (const args of [['--dry-run'], ['--yes']]) {
+      expect(await runCommand(false, ['--scope', 'user', ...args])).toBe(1);
+      expect(read.mock.calls.map(([target]) => target)).not.toContain(file);
+      await fs.access(agent);
+    }
+  });
+
+  it.each(['full', 'plugin'])('keeps a file at the skills path on %s uninstall', async mode => {
+    const skills = path.join(claudeDir, 'skills');
+    await fs.writeFile(skills, 'my file');
+    const log = vi.spyOn(clack.log, 'info');
+    const plugin = mode === 'plugin' ? ['--plugin', 'bug-analysis'] : [];
+    expect(await runCommand(false, ['--scope', 'user', '--yes', ...plugin])).toBe(0);
+    expect(log.mock.calls.flat().join('\n')).toContain(`${skills} (kept:`);
+    await expect(fs.readFile(skills, 'utf8')).resolves.toBe('my file');
+  });
+
+  it.each(['file', 'folder', 'plugin', 'plan'])('reports a failed %s removal and completes on retry', async kind => {
+    const file = path.join(claudeDir, 'commands', 'devflow', kind === 'plan' ? 'plan.md' : 'bug-analysis.md');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, 'command');
+    const debug = path.join(path.dirname(file), 'debug.md');
+    const coder = path.join(path.dirname(agent), 'coder.md');
+    const manifest = path.join(devflowDir, 'manifest.json');
+    const record = JSON.stringify({ version: '3.5.0', plugins: ['devflow-debug', 'devflow-plan'], scope: 'user',
+      features: { ambient: false, memory: false }, installedAt: 'x', updatedAt: 'x' });
+    if (kind === 'plan') {
+      await fs.writeFile(debug, 'Call coder');
+      await fs.writeFile(coder, '# Coder');
+      await fs.writeFile(manifest, record);
+    }
+    const target = kind === 'folder' ? path.dirname(file) : file;
+    const method = kind === 'folder' ? 'rmdir' : 'unlink';
+    const remove = fs[method].bind(fs);
+    const fault = vi.spyOn(fs, method).mockImplementation((entry, ...args) => entry === target
+      ? Promise.reject(Object.assign(new Error(), { code: 'EACCES' })) : remove(entry, ...args));
+    const log = vi.spyOn(clack.log, 'info');
+    const args = ['--scope', 'user', '--yes'];
+    if (kind === 'plugin' || kind === 'plan') args.push('--plugin', kind === 'plan' ? 'plan' : 'bug-analysis');
+    expect(await runCommand(false, args)).toBe(1);
+    expect(log.mock.calls.flat().join('\n')).toContain(`${target} (failed:`);
+    if (kind === 'plan') {
+      await expect(fs.access(coder)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
+      await expect(fs.readFile(debug, 'utf8')).resolves.not.toBe('Call coder');
+    } else if (kind !== 'plugin') await expect(fs.access(agent)).rejects.toMatchObject({ code: 'ENOENT' });
+    fault.mockRestore();
+    expect(await runCommand(false, args)).toBe(0);
+    await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.for(['shadow skill', 'command link'])('finds an install with only a %s', async (kind, { skip }) => {
+    await fs.unlink(agent);
+    await fs.unlink(path.join(devflowDir, 'proxy.json'));
+    const skill = 'software-design';
+    const target = kind === 'shadow skill' ? path.join(devflowDir, 'skills', skill, 'skill.md') : path.join(home, 'target.md');
+    const asset = kind === 'shadow skill' ? path.join(claudeDir, 'skills', skillFolderName(skill), 'skill.md')
+      : path.join(claudeDir, 'commands', 'devflow', 'plan.md');
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, 'prompt');
+    if (kind === 'shadow skill' && !await fs.stat(path.join(path.dirname(target), 'SKILL.md')).catch(() => false)) skip();
+    await fs.mkdir(path.dirname(asset), { recursive: true });
+    if (kind === 'shadow skill') await fs.copyFile(target, asset);
+    else await fs.symlink(target, asset, 'file');
+    const notFound = new Error('no install');
+    vi.spyOn(process, 'exit').mockImplementation(() => { throw notFound; });
+    const info = vi.spyOn(clack.log, 'info');
+    expect(await runCommand(false, ['--dry-run']).catch(error => error === notFound ? 1 : Promise.reject(error))).toBe(0);
+    expect(info.mock.calls.flat().join('\n')).toContain(asset);
+    expect(await runCommand(false, ['--yes'])).toBe(0);
+    await expect(fs.lstat(asset)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.readFile(target, 'utf8')).resolves.toBe('prompt');
+  });
+
+  it.each(['absent', 'outside', 'listed'])('removes a listed link if its target exists at the start (%s)', async kind => {
+    const commands = path.join(claudeDir, 'commands', 'devflow');
+    const target = kind === 'listed' ? path.join(commands, 'debug.md') : path.join(home, 'skill-target');
+    const link = kind === 'listed' ? path.join(commands, 'plan.md') : path.join(claudeDir, 'skills', skillFolderName('qa'));
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    if (kind === 'outside') await fs.mkdir(target);
+    if (kind === 'listed') await fs.writeFile(target, '# Debug');
+    await fs.symlink(target, link, kind === 'listed' ? 'file' : 'junction');
+    const note = path.join(target, 'note.md');
+    if (kind === 'outside') await fs.writeFile(note, 'my skill note');
+    const original = await fs.readlink(link);
+    const log = vi.spyOn(clack.log, 'info');
+    expect(await runCommand(false, ['--dry-run'])).toBe(0);
+    expect(await runCommand(false)).toBe(0);
+    if (kind !== 'absent') {
+      await expect(fs.lstat(link)).rejects.toMatchObject({ code: 'ENOENT' });
+      if (kind === 'outside') await expect(fs.readFile(note, 'utf8')).resolves.toBe('my skill note');
+      else await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    } else {
+      expect(log.mock.calls.flat().filter(line => line.includes(`${link} (kept: its target is absent)`))).toHaveLength(2);
+      await expect(fs.readlink(link)).resolves.toBe(original);
+    }
+  });
+
+  it('does not preview a full removal when the settings file needs repair', async () => {
+    await fs.writeFile(path.join(claudeDir, 'settings.json'), '{');
+    const info = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    expect(await runCommand(false, ['--dry-run'])).toBe(1);
+    expect(info.mock.calls.flat().join('\n')).not.toContain(agent);
+    expect(await runCommand(false)).toBe(1);
+    await expect(fs.readFile(agent, 'utf8')).resolves.toBe('# Test agent\n');
+  });
+
+  it.each([['preview', '--dry-run'], ['removal', '--yes']])('keeps settings with a null hook in %s', async (_mode, flag) => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const original = JSON.stringify({ hooks: { SessionStart: [{ hooks: [null] }] } });
+    await fs.writeFile(settingsPath, original);
+    const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
+
+    expect(await runCommand(false, ['--scope', 'user', flag])).toBe(1);
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not update settings.json (user).'));
+    await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(original);
+  });
+
+  it.each([false, true])('reports the settings problem in both modes (unreadable: %s)', async unreadable => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    if (unreadable) await fs.mkdir(settingsPath);
+    else await fs.writeFile(settingsPath, '{');
+    const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(clack.log, 'error').mockImplementation(() => undefined);
+    const args = ['--scope', 'user', '--plugin', 'devflow-ambient'];
+    const manifest = path.join(devflowDir, 'manifest.json');
+    const record = JSON.stringify({ version: '3.5.0', plugins: ['devflow-ambient'], installedAt: 'then', updatedAt: 'then' });
+    await fs.writeFile(manifest, record);
+    const codes = [await runCommand(false, [...args, '--dry-run']), await runCommand(false, args)];
+    expect(codes).toEqual([1, 1]);
+    await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(settingsPath));
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(unreadable
+      ? /settings\.json: E[A-Z]+\. Make sure the file can be read, then run the command again\. No change was made\.$/
+      : /is not valid JSON\. Correct the file, then run the command again\. No change was made\.$/));
+  });
+
+  async function seedLocalCommand() {
+    const repo = path.join(home, 'project');
+    const file = path.join(repo, '.claude', 'commands', 'devflow', 'bug-analysis.md');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    initGitRepo(repo);
+    await fs.writeFile(file, 'local edit');
+    return { repo, file };
+  }
+
+  it.each([[1, '--dry-run'], [1, '--yes'], [2, '--yes']] as const)('keeps local scripts if settings check %s fails (%s)', async (check, flag) => {
+    const { repo } = await seedLocalCommand();
+    const settings = path.join(repo, '.claude', 'settings.json');
+    const scripts = path.join(repo, '.devflow', 'scripts');
+    await fs.mkdir(scripts, { recursive: true });
+    await fs.writeFile(settings, JSON.stringify({ statusLine: { type: 'command', command: scriptCommand(path.join(scripts, 'hud.sh')) } }));
+    const lstat = fs.lstat.bind(fs);
+    let checks = 0;
+    const fault = vi.spyOn(fs, 'lstat').mockImplementation((target, ...args) => target === settings && ++checks === check
+      ? Promise.reject(Object.assign(new Error(), { code: 'EIO' })) : lstat(target, ...args));
+    expect(await runCommand(false, ['--scope', 'local', flag], repo)).toBe(1);
+    await fs.access(scripts);
+    fault.mockRestore();
+    expect(await runCommand(false, ['--scope', 'local', '--yes'], repo)).toBe(0);
+    await expect(fs.access(scripts)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.skipIf(process.platform === 'win32')('shows a refused local link on one line', async () => {
+    const { repo } = await seedLocalCommand();
+    const link = path.join(repo, '.claude', 'skills', skillFolderName('sample\nfolder'));
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.symlink(repo, link, 'junction');
+    const warn = vi.spyOn(clack.log, 'warn');
+    for (const flag of ['--dry-run', '--yes'])
+      expect(await runCommand(false, ['--scope', 'local', '--plugin', 'bug-analysis', flag], repo)).toBe(0);
+    expect(warn.mock.calls.flat().filter(line => line.includes('is a link or not a folder.')))
+      .toEqual(Array(2).fill(expect.stringContaining(link.replaceAll('\n', '\\x0a'))));
+    await fs.readlink(link);
+  });
+
+  async function seedRemovalSettings(root: string, state: string) {
+    const settings = path.join(root, 'settings.json');
+    const manifest = path.join(state, 'manifest.json');
+    const hooks = [{ type: 'command', command: runHookCommand(state, 'preamble') }];
+    const bytes = JSON.stringify({ model: 'opus', hooks: { UserPromptSubmit: [{ hooks }] } });
+    const record = JSON.stringify({ version: '3.5.0', plugins: ['devflow-bug-analysis', 'devflow-ambient'],
+      features: { ambient: true }, installedAt: 'then', updatedAt: 'then' });
+    await fs.mkdir(state, { recursive: true });
+    await Promise.all([fs.writeFile(settings, bytes), fs.writeFile(manifest, record)]);
+    return { settings, bytes, manifest, record };
+  }
+
+  it.each([
+    [[], '--dry-run'], [[], '--yes'],
+    [['--plugin', 'bug-analysis,ambient'], '--dry-run'], [['--plugin', 'bug-analysis,ambient'], '--yes'],
+  ] as const)('stops on a local listed path check error (%j %s)', async (plugins, flag) => {
+    const { repo, file } = await seedLocalCommand();
+    const { settings, bytes, manifest, record } = await seedRemovalSettings(path.join(repo, '.claude'), path.join(repo, '.devflow'));
+    const lstat = fs.lstat.bind(fs);
+    const fault = vi.spyOn(fs, 'lstat').mockImplementation(async (target, ...args) => {
+      if (target === file && args.length === 0) throw Object.assign(new Error(), { code: 'EACCES' });
+      return lstat(target, ...args);
+    });
+    const error = vi.spyOn(clack.log, 'error');
+    expect(await runCommand(false, ['--scope', 'local', ...plugins, flag], repo)).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`${file} (EACCES)`));
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(bytes);
+    await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
+    await expect(fs.access(path.join(devflowDir, BACKUP_ROOT_NAME))).rejects.toMatchObject({ code: 'ENOENT' });
+    fault.mockRestore();
+    expect(await runCommand(false, ['--scope', 'local', ...plugins, '--yes'], repo)).toBe(0);
+    expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({ model: 'opus' });
+    if (plugins.length) expect(JSON.parse(await fs.readFile(manifest, 'utf8'))).toMatchObject({ plugins: [] });
+    else await expect(fs.lstat(manifest)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('caps the total copies for both scopes in one run', async () => {
+    const { repo, file } = await seedLocalCommand();
+    const full = Buffer.alloc(8 * 1024 * 1024, 1);
+    const last = path.join(repo, '.claude', 'agents', 'devflow', 'plan.md');
+    const targets = [home, repo].flatMap(root => ['code', 'debug', 'evaluate', 'plan'].map(name =>
+      path.join(root, '.claude', 'agents', 'devflow', `${name}.md`)));
+    const below = full.length - Buffer.byteLength('local edit') - 1;
+    for (const target of targets) {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, target === last ? full.subarray(0, below) : full);
+    }
+    expect(await runCommand(false, ['--dry-run'], repo)).toBe(0);
+    const over = full.subarray(0, below + 2);
+    await fs.writeFile(last, over);
+    for (const scope of ['user', 'local']) expect(await runCommand(false, ['--scope', scope, '--dry-run'], repo)).toBe(0);
+    const error = vi.spyOn(clack.log, 'error');
+    for (const flag of ['--dry-run', '--yes']) {
+      error.mockClear();
+      expect(await runCommand(false, [flag], repo)).toBe(1);
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not save .+: copy size limit\. Nothing was removed\.$/));
+      await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+      for (const target of targets) expect((await fs.readFile(target)).equals(target === last ? over : full), target).toBe(true);
+    }
+  });
+
+  it('removes the local scope even when the user scope must wait', async () => {
+    const { repo, file } = await seedLocalCommand();
+    await liveMarker();
+    expect(await runCommand(false, ['--yes'], repo)).toBe(1);
+    await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.readFile(agent, 'utf8')).resolves.toBe('# Test agent\n');
+  });
+
+  it('keeps only the new local copy after a user wipe', async () => {
+    const { repo, file } = await seedLocalCommand();
+    await fs.mkdir(path.join(devflowDir, BACKUP_ROOT_NAME, 'previous'), { recursive: true });
+    vi.mocked(clack.select).mockResolvedValueOnce('both');
+    vi.mocked(clack.confirm).mockReset().mockResolvedValueOnce(true).mockResolvedValue(false);
+    expect(await runCommand(true, ['--yes'], repo)).toBe(0);
+    await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    const root = path.join(devflowDir, BACKUP_ROOT_NAME);
+    const [saved, ...others] = await fs.readdir(root);
+    expect(others).toEqual([]);
+    await expect(fs.lstat(agent)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.lstat(path.join(devflowDir, 'hud.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.readFile(path.join(root, saved ?? '', 'copies', 'commands', 'devflow', 'bug-analysis.md'), 'utf8'))
+      .resolves.toBe('local edit');
+  });
+
+  it.each([false, true])('leaves both scopes intact if the local copy fails (wipe: %s)', async wipe => {
+    const { repo, file } = await seedLocalCommand();
+    if (wipe) {
+      vi.mocked(clack.select).mockResolvedValueOnce('both');
+      vi.mocked(clack.confirm).mockReset().mockResolvedValueOnce(true);
+    }
+    const settings = await seedProxySettings();
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, 'open').mockImplementation(async (dest, flags, mode) => {
+      if (flags === 'wx' && String(dest).endsWith('bug-analysis.md')) throw Object.assign(new Error(), { code: 'EACCES' });
+      return open(dest, flags, mode);
+    });
+    expect(await runCommand(wipe, ['--yes'], repo)).toBe(1);
+    await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf8')).resolves.toBe(settings);
+    await expect(fs.readFile(agent, 'utf8')).resolves.toBe('# Test agent\n');
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+  });
+
+  it('previews selected files in both scopes and keeps files it does not own', async () => {
+    const { repo, file } = await seedLocalCommand();
+    const localSkills = path.join(repo, '.claude', 'skills');
+    const retired = path.join(localSkills, skillFolderName('agent-teams'));
+    const localManifest = path.join(repo, '.devflow', 'manifest.json');
+    const userManifest = path.join(devflowDir, 'manifest.json');
+    const manifest = (...plugins: string[]) => JSON.stringify({ version: '3.5.0', plugins,
+      features: { ambient: false }, installedAt: 'then', updatedAt: 'then',
+    });
+    const userSkill = path.join(claudeDir, 'skills', skillFolderName('security'), 'SKILL.md');
+    const entries = [
+      [file, 'local edit', 'copy'],
+      ...['dynamic-build', 'dynamic-plan', 'dynamic-profile', 'dynamic-tickets'].map(name =>
+        [path.join(path.dirname(file), `${name}.md`), `retired ${name}`, 'copy']),
+      [path.join(path.dirname(file), 'implement.md'), 'retained command', 'omit'],
+      [path.join(path.dirname(file), 'my-command.md'), 'my command', 'keep'],
+      [path.join(retired, 'SKILL.md'), 'retired skill', 'move'],
+      [path.join(retired, 'note.md'), 'my note in the retired skill', 'move'],
+      [path.join(localSkills, skillFolderName('my-skill'), 'SKILL.md'), 'my skill', 'keep-folder'],
+      [path.join(localSkills, 'devflow', 'SKILL.md'), 'nested skill', 'omit'],
+      [path.join(localSkills, 'security', 'SKILL.md'), 'bare skill', 'omit'],
+      [path.join(claudeDir, 'skills', 'security', 'SKILL.md'), 'own security skill', 'omit'],
+      [path.join(localSkills, skillFolderName('security'), 'SKILL.md'), 'shared skill', 'omit'],
+      [path.join(localSkills, skillFolderName('typescript'), 'SKILL.md'), 'retained skill', 'omit'],
+      [userSkill, 'unshared skill', 'copy'],
+    ];
+    const userBefore = manifest('devflow-bug-analysis');
+    const localBefore = manifest('devflow-bug-analysis', 'devflow-core-skills', 'devflow-typescript', 'devflow-implement');
+    for (const [entry, bytes] of [...entries, [userManifest, userBefore], [localManifest, localBefore]]) {
+      await fs.mkdir(path.dirname(entry), { recursive: true });
+      await fs.writeFile(entry, bytes);
+    }
+    const log = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    const args = ['--plugin', 'bug-analysis'];
+    expect(await runCommand(false, [...args, '--dry-run'], repo)).toBe(0);
+    const preview = log.mock.calls.flat().join('\n');
+    for (const [entry, bytes, action] of entries) {
+      if (action === 'copy') expect(preview).toContain(`${entry} (a copy goes to`);
+      if (action === 'move') expect(preview).toContain(`${path.dirname(entry)} (moves to`);
+      if (action === 'keep') expect(preview).toContain(`${entry} (kept:`);
+      if (action === 'keep-folder') expect(preview).toContain(`${path.dirname(entry)} (kept:`);
+      if (action === 'omit') {
+        expect(preview).not.toContain(`${path.dirname(entry)} (`);
+        expect(preview).not.toContain(entry);
+      }
+      await expect(fs.readFile(entry, 'utf8')).resolves.toBe(bytes);
+    }
+    await expect(fs.readFile(userManifest, 'utf8')).resolves.toBe(userBefore);
+    await expect(fs.readFile(localManifest, 'utf8')).resolves.toBe(localBefore);
+    await expect(fs.lstat(path.join(devflowDir, BACKUP_ROOT_NAME))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    expect(await runCommand(false, args, repo)).toBe(0);
+    for (const [entry, bytes, action] of entries) {
+      if (action === 'copy' || action === 'move') await expect(fs.lstat(entry)).rejects.toMatchObject({ code: 'ENOENT' });
+      else await expect(fs.readFile(entry, 'utf8')).resolves.toBe(bytes);
+    }
+    const backups = path.join(devflowDir, BACKUP_ROOT_NAME);
+    const saved = await fs.readdir(backups, { recursive: true });
+    for (const [entry, bytes, action] of entries) if (action === 'copy' && path.dirname(entry) === path.dirname(file)) {
+      const copy = saved.find(name => name.endsWith(path.join('copies', 'commands', 'devflow', path.basename(entry))));
+      await expect(fs.readFile(path.join(backups, copy ?? ''), 'utf8')).resolves.toBe(bytes);
+    }
+    for (const [entry, bytes, action] of entries) if (action === 'move') {
+      const moved = saved.find(name => name.endsWith(path.join('skills', path.basename(retired), path.basename(entry))));
+      expect(moved).toBeDefined();
+      await expect(fs.readFile(path.join(backups, moved ?? ''), 'utf8')).resolves.toBe(bytes);
+    }
+  });
+
+  it.each(['full', 'local', 'plugin', 'plugin-local'])('keeps the install when the second copy fails (%s)', async mode => {
+    const { repo, file } = await seedLocalCommand();
+    const local = mode.endsWith('local');
+    const root = local ? path.join(repo, '.claude') : claudeDir;
+    const command = local ? file : path.join(root, 'commands', 'devflow', 'bug-analysis.md');
+    const listedAgent = local ? path.join(root, 'agents', 'devflow', 'debug.md') : agent;
+    const { settings, bytes, manifest, record } = await seedRemovalSettings(root, local ? path.join(repo, '.devflow') : devflowDir);
+    await fs.mkdir(path.dirname(command), { recursive: true });
+    await fs.mkdir(path.dirname(listedAgent), { recursive: true });
+    await fs.writeFile(command, 'command edit');
+    await fs.writeFile(listedAgent, 'agent edit');
+    const open = fs.open.bind(fs);
+    const copies: string[] = [];
+    const backupRoot = path.join(devflowDir, BACKUP_ROOT_NAME);
+    const fault = vi.spyOn(fs, 'open').mockImplementation(async (dest, flags, mode) => {
+      if (flags === 'wx' && String(dest).startsWith(backupRoot + path.sep)) {
+        copies.push(String(dest));
+        if (copies.length === 2) throw Object.assign(new Error(), { code: 'EACCES' });
+      }
+      return open(dest, flags, mode);
+    });
+    const error = vi.spyOn(clack.log, 'error').mockImplementation(() => undefined);
+    const args = ['--scope', local ? 'local' : 'user', '--yes'];
+    const selective = mode.startsWith('plugin');
+    if (selective) args.push('--plugin', 'bug-analysis,ambient');
+    const outro = vi.spyOn(clack, 'outro');
+    expect(await runCommand(false, args, repo)).toBe(1);
+    if (selective) expect(outro).not.toHaveBeenCalled();
+    expect(copies).toHaveLength(2);
+    await expect(fs.readFile(copies[0], 'utf8')).resolves.toBe('agent edit');
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`Could not save ${command} in ${copies[1]} (EACCES)`));
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(bytes);
+    await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
+    await expect(fs.readFile(command, 'utf8')).resolves.toBe('command edit');
+    await expect(fs.readFile(listedAgent, 'utf8')).resolves.toBe('agent edit');
+    fault.mockRestore();
+    expect(await runCommand(false, args, repo)).toBe(0);
+    expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({ model: 'opus' });
+    if (selective) expect(JSON.parse(await fs.readFile(manifest, 'utf8'))).toMatchObject({ plugins: [] });
+    else await expect(fs.lstat(manifest)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('previews both scopes with their own manifest and does not heal either file', async () => {
+    const repo = path.join(home, 'project');
+    await fs.mkdir(repo);
+    initGitRepo(repo);
+    const localCla = path.join(repo, '.claude');
+    const localState = path.join(repo, '.devflow');
+    const paths = [devflowDir, localState].map(dir => path.join(dir, 'manifest.json'));
+    const old = JSON.stringify({ version: '3.3.0', plugins: [], installedAt: 'then', updatedAt: 'then', features: {
+      ambient: false, hud: false, kb: false, rules: false,
+    } });
+    const listed = path.join(localCla, 'commands', 'devflow', 'bug-analysis.md');
+    await fs.mkdir(path.dirname(listed), { recursive: true });
+    await fs.mkdir(localState);
+    await fs.writeFile(listed, 'local edit');
+    for (const manifest of paths) await fs.writeFile(manifest, old);
+    const read = vi.spyOn(fs, 'open');
+    const log = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    try {
+      expect(await runCommand(false, ['--dry-run'], repo)).toBe(0);
+      const calls = read.mock.calls.map(([file]) => file);
+      for (const manifest of paths) expect(calls).toContain(manifest);
+      expect(log.mock.calls.flat().join('\n')).toContain(`${listed} (a copy goes to`);
+      for (const manifest of paths) await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(old);
+      await expect(fs.readFile(listed, 'utf8')).resolves.toBe('local edit');
+      await expect(fs.lstat(path.join(devflowDir, BACKUP_ROOT_NAME))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      read.mockRestore();
+      log.mockRestore();
+    }
+  });
 
   it.each([false, true])('defers routing settings and files for a live writer (full wipe: %s)', async wipe => {
     const settings = await seedProxySettings();
@@ -2838,12 +2782,14 @@ describe('full uninstall with a routing check', () => {
     expect(JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'))).toEqual({});
   });
 
-  it('keeps all artifacts when the lock record cannot be verified', async () => {
+  it.each([false, true])('keeps all artifacts when the lock record cannot be verified (preview: %s)', async preview => {
     const lockDir = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
     await fs.mkdir(lockDir, { mode: 0o700 });
     await fs.writeFile(path.join(lockDir, 'holder'), 'unverified', { mode: 0o600 });
+    const info = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
     const error = vi.spyOn(clack.log, 'error');
-    expect(await runCommand(false)).toBe(1);
+    expect(await runCommand(false, ['--scope', 'user', '--yes', ...(preview ? ['--dry-run'] : [])])).toBe(1);
+    expect(info.mock.calls.flat().join('\n')).not.toContain('tokenmeter.json');
     expect(error).toHaveBeenCalledWith('Devflow cannot verify the update lock. No change was made.');
     await fs.access(path.join(devflowDir, 'tokenmeter.json'));
     await fs.access(agent);
@@ -2856,6 +2802,76 @@ describe('full uninstall with a routing check', () => {
     expect(JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'))).toEqual({});
     await expect(fs.access(path.join(devflowDir, 'proxy.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
+
+  it.each(['empty folder', 'project data', 'user settings', 'user settings lock', 'shell profile'] as const)(
+    'on Windows, reports an incomplete uninstall when it cannot remove %s after confirmation', async item => {
+      const repo = path.join(home, 'project');
+      const projectFile = path.join(repo, '.devflow', 'local.txt');
+      const settings = path.join(claudeDir, 'settings.json');
+      const lock = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
+      const profile = path.join(home, '.bashrc');
+      if (item === 'project data') {
+        await fs.mkdir(path.dirname(projectFile), { recursive: true });
+        initGitRepo(repo);
+        await fs.writeFile(projectFile, 'local data');
+      }
+      if (item.startsWith('user settings')) {
+        await fs.writeFile(settings, JSON.stringify({ permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } }));
+      }
+      if (item === 'shell profile') {
+        await fs.writeFile(profile, '# >>> Devflow safe-delete >>>\n# <<< Devflow safe-delete <<<\n');
+      }
+      const faultReached = vi.fn();
+      const fail = () => { faultReached(); throw Object.assign(new Error('Could not remove item'), { code: 'EPERM' }); };
+      const outro = vi.spyOn(clack, 'outro');
+      const warn = vi.spyOn(clack.log, 'warn');
+      vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+        if (item === 'empty folder' && message.startsWith('Remove entire')) {
+          const rmdir = fs.rmdir.bind(fs);
+          vi.spyOn(fs, 'rmdir').mockImplementation(async (dir, options) => {
+            if (dir === devflowDir) fail();
+            return rmdir(dir, options);
+          });
+        } else if (item === 'project data' && message.startsWith('Remove the project data')) {
+          const rm = fs.rm.bind(fs);
+          vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
+            if (file === projectFile) fail();
+            return rm(file, options);
+          });
+        } else if (item === 'user settings' && message.startsWith('Remove Devflow security deny list')) {
+          const rename = fs.rename.bind(fs);
+          vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+            if (to === settings) fail();
+            return rename(from, to);
+          });
+        } else if (item === 'user settings lock' && message.startsWith('Remove Devflow security deny list')) {
+          vi.spyOn(locks, 'withProxyUpdateLock').mockImplementationOnce(async () => {
+            faultReached();
+            return { ok: false, error: 'refused', path: lock, code: 'EPERM' };
+          });
+        } else if (item === 'shell profile' && message.startsWith('Remove safe-delete')) {
+          const unlink = fs.unlink.bind(fs);
+          vi.spyOn(fs, 'unlink').mockImplementation(async file => {
+            if (file === profile) fail();
+            return unlink(file);
+          });
+        } else return false;
+        return true;
+      });
+      const platform = process.platform;
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      try {
+        expect(await runCommand(true, ['--scope', 'user', '--yes'], item === 'project data' ? repo : home)).toBe(1);
+      } finally {
+        Object.defineProperty(process, 'platform', { value: platform });
+      }
+      expect(faultReached).toHaveBeenCalled();
+      expect(outro).toHaveBeenCalledWith(expect.stringContaining('Devflow uninstall did not complete.'));
+      if (item === 'user settings lock') {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`at "${lock}" (EPERM)`));
+      }
+    },
+  );
 
   it.each([false, true])('rechecks user settings after the deny-list prompt (reinstall: %s)', async reinstall => {
     const settingsPath = path.join(claudeDir, 'settings.json');
@@ -2904,6 +2920,32 @@ describe('full uninstall with a routing check', () => {
     expect(warn).toHaveBeenCalledWith(warning);
     await expect(fs.readFile(settingsPath, 'utf-8')).resolves.toBe(preview);
     await fs.access(path.join(devflowDir, DOCTOR_MARKER_NAME));
+  });
+
+  it.each(['hooks', 'user deny entries'])('keeps settings if the update lock is lost before removal of %s', async part => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const holderPath = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME, 'holder');
+    const deny = part === 'user deny entries';
+    const original = deny
+      ? JSON.stringify({ model: 'opus', permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } }, null, 2) + '\n'
+      : await seedProxySettings();
+    if (deny) await fs.writeFile(settingsPath, original);
+    let started = !deny;
+    vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+      if (!message.startsWith('Remove Devflow security deny list')) return false;
+      started = true;
+      return true;
+    });
+    const chmod = fs.chmod.bind(fs);
+    vi.spyOn(fs, 'chmod').mockImplementation(async (file, mode) => {
+      if (started && file === atomicTempPath(settingsPath)) await fs.unlink(holderPath);
+      return chmod(file, mode);
+    });
+    const outro = vi.spyOn(clack, 'outro');
+
+    expect(await runCommand(deny)).toBe(1);
+    expect(outro).toHaveBeenCalledWith(expect.stringContaining('Devflow uninstall did not complete.'));
+    await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(original);
   });
 
   it('removes the deny list under the update lock and leaves no Devflow root after a full wipe', async () => {
@@ -2978,17 +3020,256 @@ describe('runFullPhaseForScope (A8)', () => {
   let devflowDir: string;
 
   beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-a8-full-'));
-    devflowDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-a8-devflowdir-'));
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-a8-full-'));
+    claudeDir = path.join(root, '.claude');
+    devflowDir = path.join(root, '.devflow');
+    await Promise.all([fs.mkdir(claudeDir), fs.mkdir(devflowDir)]);
   });
 
   afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-    await fs.rm(devflowDir, { recursive: true, force: true });
+    await fs.rm(path.dirname(claudeDir), { recursive: true, force: true });
   });
 
-  it('is an exported async function', () => {
-    expect(typeof runFullPhaseForScope).toBe('function');
+  it.each(['full', 'plugin'])('keeps a Plan agent outside the devflow folder on %s uninstall', async mode => {
+    const folder = path.join(claudeDir, 'agents', 'devflow');
+    const installed = path.join(folder, 'plan.md');
+    const own = path.join(path.dirname(folder), 'Plan.md');
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(installed, 'devflow planner');
+    await fs.writeFile(own, 'my planner\r\n');
+    if (mode === 'full') expect(await fullIn(claudeDir, devflowDir)).toBe('complete');
+    else expect(await runSelectivePhaseForScope({ claudeDir, devflowDir, verbose: false,
+      selectedPlugins: DEVFLOW_PLUGINS.filter(plugin => plugin.name === 'devflow-plan'),
+    })).not.toBeNull();
+    expect(await fs.readFile(own).catch(() => null)).toEqual(Buffer.from('my planner\r\n'));
+    await expect(fs.lstat(installed)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  const runFull = (scope: 'user' | 'local') => runFullPhaseForScope({
+    scope, claudeDir, devflowDir, devflowScriptsDir: path.join(devflowDir, 'scripts'),
+    verbose: false, keepDocs: true, isTTY: false,
+  });
+
+  it.each(['user', 'local'] as const)('keeps and names an own file in the %s scope', async scope => {
+    const folder = path.join(claudeDir, 'commands', 'devflow');
+    const own = path.join(folder, 'my-command.md');
+    const listed = path.join(folder, 'bug-analysis.md');
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(own, 'my command');
+    await fs.writeFile(listed, 'my edit');
+    const log = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    try {
+      expect(await runFull(scope)).toBe('complete');
+      expect(log.mock.calls.flat().join('\n')).toContain(`${own} (kept: devflow did not install it)`);
+      expect(await fs.readFile(own, 'utf8')).toBe('my command');
+      await expect(fs.lstat(listed)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it.each([['user', 'read'], ['user', 'write'], ['local', 'write']] as const)(
+    'keeps settings and files when the second %s copy fails on %s', async (scope, failure) => {
+    const folder = path.join(claudeDir, 'commands', 'devflow');
+    const first = path.join(folder, 'bug-analysis.md');
+    const second = path.join(folder, 'code-review.md');
+    const settings = path.join(claudeDir, 'settings.json');
+    const manifest = path.join(devflowDir, 'manifest.json');
+    await fs.writeFile(manifest, '{}\n');
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(first, 'first edit');
+    await fs.writeFile(second, 'second edit');
+    const hud = scriptCommand(path.join(devflowDir, 'scripts', 'hud.sh'));
+    const original = JSON.stringify({ statusLine: { type: 'command', command: hud } });
+    await fs.writeFile(settings, original);
+    const open = fs.open.bind(fs);
+    let reads = 0;
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      if (failure === 'read' ? file === second && ++reads === 2 :
+        flags === 'wx' && String(file).endsWith(path.join('devflow', 'code-review.md'))) {
+        const error = new Error('Could not save copy');
+        throw Object.assign(error, { code: 'EACCES' });
+      }
+      return open(file, flags, mode);
+    });
+    const log = vi.spyOn(clack.log, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await runFull(scope)).toBe('failed');
+      expect(log.mock.calls.flat().join('\n')).toContain(second);
+      expect(await fs.readFile(settings, 'utf8')).toBe(original);
+      await expect(fs.readFile(manifest, 'utf8')).resolves.toBe('{}\n');
+      expect(await fs.readFile(first, 'utf8')).toBe('first edit');
+      expect(await fs.readFile(second, 'utf8')).toBe('second edit');
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
+    expect(await runFull(scope)).toBe('complete');
+    expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({});
+    await expect(fs.lstat(manifest)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each(['user', 'local'] as const)('does not remove files in the %s scope if the package cannot be read', async scope => {
+    const listed = path.join(claudeDir, 'commands', 'devflow', 'bug-analysis.md');
+    const manifest = path.join(devflowDir, 'manifest.json');
+    await fs.mkdir(path.dirname(listed), { recursive: true });
+    await fs.writeFile(listed, 'command');
+    await fs.writeFile(manifest, '{}');
+    const command = runHookCommand(devflowDir, 'preamble');
+    await fs.writeFile(path.join(claudeDir, 'settings.json'), JSON.stringify({
+      hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command }] }] },
+    }));
+    const root = path.dirname(claudeDir);
+    const before = await projectTree(root);
+    const lstat = fs.lstat.bind(fs);
+    const spy = vi.spyOn(fs, 'lstat').mockImplementation(async (file, ...args) => {
+      if (file === path.join(getPackageRoot(), 'dist')) throw Object.assign(new Error('cannot read package'), { code: 'EACCES' });
+      return lstat(file, ...args);
+    });
+    try {
+      expect(await runFull(scope)).toBe('failed');
+      expect(await projectTree(root)).toEqual(before);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['user', 'local'] as const)('copies only manual model or effort edits in the %s scope', async scope => {
+    const folder = path.join(claudeDir, 'agents', 'devflow');
+    const file = path.join(folder, 'explore.md');
+    const source = await fs.readFile(path.join(getPackageRoot(), 'src/assets/agents/explore.md'), 'utf8');
+    const modelEdit = source.replace(/^model: sonnet$/m, 'model: haiku');
+    const mapping = JSON.stringify({ version: 1, agents: { explore: { model: 'haiku', effort: 'high' } } });
+    const root = path.join(scope === 'user' ? devflowDir : getDevFlowDirectory(), BACKUP_ROOT_NAME);
+    for (const [bytes, saved] of [
+      [modelEdit, false], [modelEdit, true], [modelEdit.replace(/^effort: high$/m, 'effort: low'), true],
+      [modelEdit.replace(/^model: haiku$/m, 'model: opus'), true],
+    ] as const) {
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(file, bytes);
+      if (saved) await fs.writeFile(path.join(devflowDir, 'agent-models.json'), mapping);
+      const existing = await fs.readdir(root).catch(() => []);
+      expect(await runFull(scope)).toBe('complete');
+      const runs = (await fs.readdir(root)).filter(name => !existing.includes(name));
+      expect(runs).toHaveLength(saved && bytes === modelEdit ? 0 : 1);
+      for (const run of runs) await expect(fs.readFile(path.join(root, run, 'copies', 'agents', 'devflow', 'explore.md'), 'utf8')).resolves.toBe(bytes);
+      await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('does not open a pipe or a linked file during full uninstall', async () => {
+    const folder = path.join(claudeDir, 'commands', 'devflow');
+    const pipe = path.join(folder, 'plan.md');
+    const link = path.join(folder, 'debug.md');
+    const target = path.join(path.dirname(claudeDir), 'my-command.md');
+    await fs.mkdir(folder, { recursive: true });
+    execFileSync('mkfifo', [pipe], { timeout: 5000 });
+    await fs.writeFile(target, 'my command');
+    await fs.symlink(target, link);
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (file, ...args) => {
+      if (file === pipe || file === link) throw Object.assign(new Error('Unexpected open'), { code: 'EACCES' });
+      return open(file, ...args);
+    });
+    try {
+      const outcome = await runFull('user');
+      expect(spy.mock.calls.filter(([file]) => file === pipe || file === link)).toEqual([]);
+      expect(outcome).toBe('complete');
+      await expect(fs.readFile(target, 'utf8')).resolves.toBe('my command');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['full', 'plugin', 'local'])('%s uninstall keeps and names a listed file that changes after its copy', async mode => {
+    const folder = path.join(claudeDir, 'commands', 'devflow');
+    const file = path.join(folder, 'bug-analysis.md');
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(file, 'first edit');
+    const log = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (target, flags, mode) => {
+      if (flags === 'wx' && String(target).endsWith(path.join('devflow', 'bug-analysis.md'))) await fs.writeFile(file, 'later edit');
+      return open(target, flags, mode);
+    });
+    try {
+      if (mode !== 'plugin') expect(await runFull(mode === 'local' ? 'local' : 'user')).toBe('complete');
+      else expect(await runSelectivePhaseForScope({ claudeDir, devflowDir, verbose: false,
+        selectedPlugins: DEVFLOW_PLUGINS.filter(plugin => plugin.name === 'devflow-bug-analysis'),
+      })).not.toBeNull();
+      await expect(fs.readFile(file, 'utf8')).resolves.toBe('later edit');
+      expect(log.mock.calls.flat().join('\n')).toContain(`${file} (kept: it changed during uninstall)`);
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it('keeps linked local state and removes an eligible local command', async () => {
+    const local = path.join(claudeDir, 'state');
+    const manifest = JSON.stringify({ version: '2.0.0', plugins: [], features: { ambient: false, memory: true },
+      installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' });
+    const state = [['manifest.json', manifest], ['migrations.json', '{}\n']];
+    for (const [name, bytes] of state) await fs.writeFile(path.join(devflowDir, name), bytes);
+    await fs.symlink(devflowDir, local, 'junction');
+    const command = path.join(claudeDir, 'commands', 'devflow', 'bug-analysis.md');
+    await fs.mkdir(path.dirname(command), { recursive: true });
+    await fs.writeFile(command, 'installed command');
+    const read = vi.spyOn(fs, 'readdir');
+    const open = vi.spyOn(fs, 'open');
+    const readFile = vi.spyOn(fs, 'readFile');
+    const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
+    expect(await runFullPhaseForScope({ scope: 'local', claudeDir, devflowDir: local,
+      devflowScriptsDir: path.join(local, 'scripts'), verbose: false, keepDocs: true, isTTY: false })).toBe('complete');
+    expect(warn.mock.calls.flat().join('\n')).toContain(`${local} is a symbolic link`);
+    expect(read.mock.calls.map(([dir]) => dir)).not.toContain(local);
+    expect([...open.mock.calls, ...readFile.mock.calls].map(([file]) => String(file)).filter(file => file.startsWith(local + path.sep))).toEqual([]);
+    for (const [name, bytes] of state) await expect(fs.readFile(path.join(devflowDir, name), 'utf8')).resolves.toBe(bytes);
+    await expect(fs.lstat(command)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('previews the old rule without changing bytes, then saves it', async () => {
+    const rule = path.join(claudeDir, 'rules', 'devflow', 'commands.md');
+    await fs.mkdir(path.dirname(rule), { recursive: true });
+    await fs.writeFile(rule, 'my old rule');
+    await fs.writeFile(path.join(claudeDir, 'settings.json'), '{}');
+    expect(await enumerateDryRunExtras(claudeDir, devflowDir)).toContain(
+      `${rule} (a copy goes to ~/.devflow/install-backups: it differs from this version)`,
+    );
+    await expect(fs.readFile(rule, 'utf8')).resolves.toBe('my old rule');
+    const root = path.join(devflowDir, BACKUP_ROOT_NAME);
+    await expect(fs.lstat(root)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await runFull('user')).toBe('complete');
+    const [run] = await fs.readdir(root);
+    await expect(fs.readFile(path.join(root, run, 'copies', 'rules', 'devflow', 'commands.md'), 'utf8')).resolves.toBe('my old rule');
+  });
+
+  it.each(['folder', 'file', 'rule'])('names and keeps a shadow with an unreadable %s', async kind => {
+    const root = path.join(devflowDir, 'skills', 'typescript');
+    const source = kind === 'rule' ? path.join(devflowDir, 'rules', 'compliance.md') : path.join(root, 'SKILL.md');
+    const shadow = kind === 'rule' ? source : root;
+    await fs.mkdir(path.dirname(source), { recursive: true });
+    await fs.writeFile(source, 'my shadow');
+    const readdir = fs.readdir.bind(fs);
+    const open = fs.open.bind(fs);
+    const denied = Object.assign(new Error('cannot read shadow'), { code: 'EACCES' });
+    const spy = kind === 'folder' ? vi.spyOn(fs, 'readdir').mockImplementation(async (file, options) => {
+      if (file === shadow) throw denied;
+      return readdir(file, options);
+    }) : vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      const handle = await open(file, flags, mode);
+      if (file === source) vi.spyOn(handle, 'read').mockRejectedValueOnce(denied);
+      return handle;
+    });
+    const log = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
+    try {
+      expect(await runFull('user')).toBe('complete');
+      await expect(fs.readFile(source, 'utf8')).resolves.toBe('my shadow');
+      expect(log.mock.calls.flat().join('\n')).toContain(`${shadow} (kept: could not read the shadow)`);
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
   });
 
   it('(A8) local scope: agents/devflow is removed, devflowDir install artifacts removed', async () => {
@@ -3010,7 +3291,6 @@ describe('runFullPhaseForScope (A8)', () => {
       isTTY: false,
     });
 
-    // agents/devflow is gone (removeAllDevFlow)
     await expect(fs.access(agentsDir)).rejects.toThrow();
     // manifest.json removed by removeDevFlowInstallArtifacts (local scope)
     await expect(fs.access(path.join(devflowDir, 'manifest.json'))).rejects.toThrow();
@@ -3054,7 +3334,7 @@ describe('uninstall and the install backups', () => {
     ['commands', 'devflow', 'implement.md'],
     ['agents', 'devflow', 'code.md'],
     ['rules', 'devflow', 'typescript.md'],
-    ['skills', 'devflow:typescript', 'SKILL.md'],
+    ['skills', skillFolderName('typescript'), 'SKILL.md'],
   ];
   let home: string;
   let claudeDir: string;
@@ -3068,6 +3348,7 @@ describe('uninstall and the install backups', () => {
     console.log(`uninstall backups test home: ${home}`);
     // The prompt gate needs a devflow dir named .devflow inside the home os.homedir() reports.
     vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     claudeDir = path.join(home, 'claude');
     devflowDir = path.join(home, '.devflow');
     backupRoot = path.join(devflowDir, BACKUP_ROOT_NAME);
@@ -3114,9 +3395,12 @@ describe('uninstall and the install backups', () => {
   }
 
   /** Run the full phase for the user scope with stdout captured; `confirm` sees the output so far. */
-  async function run(opts: { isTTY: boolean; keepDocs?: boolean; answer?: boolean }): Promise<{
+  async function run(opts: {
+    isTTY: boolean; keepDocs?: boolean; answer?: boolean; whileWaiting?: () => Promise<void>; wipeEntryCap?: number;
+  }): Promise<{
     out: string;
     asked: Array<{ message: string; printed: string; backupsOnDisk: boolean }>;
+    outcome: Awaited<ReturnType<typeof runFullPhaseForScope>>;
   }> {
     const written: string[] = [];
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
@@ -3125,7 +3409,7 @@ describe('uninstall and the install backups', () => {
     });
     const { asked, confirm } = observedConfirm(opts.answer ?? false, () => written.join(''));
     try {
-      await runFullPhaseForScope({
+      const outcome = await runFullPhaseForScope({
         scope: 'user',
         claudeDir,
         devflowDir,
@@ -3133,15 +3417,19 @@ describe('uninstall and the install backups', () => {
         verbose: true,
         keepDocs: opts.keepDocs ?? false,
         isTTY: opts.isTTY,
-        confirm,
+        wipeEntryCap: opts.wipeEntryCap,
+        confirm: async question => {
+          const answer = await confirm(question);
+          await opts.whileWaiting?.();
+          return answer;
+        },
       });
+      return { out: written.join(''), asked, outcome };
     } finally {
       spy.mockRestore();
     }
-    return { out: written.join(''), asked };
   }
 
-  const removalLines = (out: string): string[] => out.match(/Removed [^\n]*/g) ?? [];
 
   it('a non-interactive uninstall keeps the backup root and names the devflow folder as preserved', async () => {
     await seedBackups();
@@ -3154,23 +3442,19 @@ describe('uninstall and the install backups', () => {
     expect(out).toContain(`${devflowDir} preserved (non-interactive mode`);
   });
 
-  it('the output for the four install folders is the same with and without backups', async () => {
+  it('names each changed file with or without earlier backups', async () => {
     const without = await run({ isTTY: false });
     await seedInstall();
     await seedBackups();
     const withBackups = await run({ isTTY: false });
 
     for (const parts of INSTALLED) {
-      expect(await exists(path.join(claudeDir, ...parts.slice(0, 2))), `${parts.slice(0, 2).join('/')} is removed`).toBe(false);
+      const file = path.join(claudeDir, ...parts);
+      expect(await exists(path.dirname(file))).toBe(false);
+      expect(without.out).toContain(file);
+      expect(withBackups.out).toContain(file);
     }
-    expect(removalLines(without.out)).toEqual(expect.arrayContaining([
-      expect.stringContaining('Removed Devflow commands'),
-      expect.stringContaining('Removed Devflow agents'),
-      expect.stringContaining('Removed Devflow rules'),
-      expect.stringContaining('Removed 1 Devflow skill directories'),
-    ]));
-    expect(removalLines(withBackups.out)).toEqual(removalLines(without.out));
-    expect(withBackups.out).not.toContain(BACKUP_ROOT_NAME);
+    expect(await fs.readFile(backupFile, 'utf8')).toBe(BACKUP_BYTES);
   });
 
   it('an interactive uninstall with --keep-docs asks nothing and keeps the backup root', async () => {
@@ -3180,6 +3464,26 @@ describe('uninstall and the install backups', () => {
 
     expect(asked).toEqual([]);
     expect(await fs.readFile(backupFile, 'utf-8')).toBe(BACKUP_BYTES);
+  });
+
+  it('reports a partial uninstall on Windows when a backup cannot be removed', async () => {
+    await seedBackups();
+    const remove = fs.rm.bind(fs);
+    const fault = vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
+      if (file === backupRoot) throw Object.assign(new Error('Busy'), { code: 'EBUSY' });
+      return remove(file, options);
+    });
+    const platform = process.platform;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const { outcome, out } = await run({ isTTY: true, answer: true });
+      expect(outcome).toBe('incomplete');
+      expect(out).toContain(backupRoot);
+      await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      fault.mockRestore();
+    }
   });
 
   it('the full-wipe prompt lists the backup root before anything is wiped', async () => {
@@ -3192,6 +3496,7 @@ describe('uninstall and the install backups', () => {
     expect(asked).toHaveLength(1);
     const [first] = asked;
     expect(first.message).toContain(`Remove entire ${devflowDir}?`);
+    expect(first.message).toContain('everything in this folder, even items not listed above');
     expect(first.printed).toContain(`User-authored content in ${devflowDir}:`);
     expect(first.printed).toContain(`install backups (${backupRoot})`);
     expect(first.printed).toContain(`skill shadows (${path.join(devflowDir, 'skills')})`);
@@ -3250,14 +3555,134 @@ describe('uninstall and the install backups', () => {
     });
   });
 
-  it('a confirmed wipe removes the whole devflow folder, backup root included', async () => {
+  async function seedWipe() {
+    const legacy = path.join(claudeDir, 'skills', 'devflow');
+    const shadow = path.join(devflowDir, 'rules', 'typescript.md');
+    await fs.mkdir(legacy, { recursive: true });
+    await fs.mkdir(path.dirname(shadow), { recursive: true });
+    await fs.writeFile(path.join(legacy, 'SKILL.md'), 'old skill');
+    await fs.writeFile(shadow, 'my rule shadow');
     await seedBackups();
+    return {
+      legacy, shadow, changed: path.join(claudeDir, ...INSTALLED[0]), oldSkill: path.join(legacy, 'SKILL.md'), backup: backupFile,
+      newLegacy: path.join(legacy, 'new.md'), newBackup: path.join(path.dirname(backupFile), 'new.md'),
+      newShadow: path.join(path.dirname(shadow), 'new.md'),
+    };
+  }
 
-    const { asked, out } = await run({ isTTY: true, answer: true });
+  async function expectSaved(source: string, bytes: string): Promise<void> {
+    const relative = path.sep + path.relative(claudeDir, source);
+    const saved = (await fs.readdir(backupRoot, { recursive: true })).find(file => file.endsWith(relative));
+    expect(saved).toBeDefined();
+    await expect(fs.readFile(path.join(backupRoot, saved ?? ''), 'utf8')).resolves.toBe(bytes);
+  }
+
+  it.each([
+    ['an edit to a changed file', 'changed'], ['a new file in an old skill', 'newLegacy'],
+    ['an edit to a shadow', 'shadow'], ['a new file in a shadow folder', 'newShadow'],
+    ['a new file in the backup folder', 'newBackup'],
+    ['an edit to an old skill file', 'oldSkill'], ['an edit to a backup', 'backup'],
+  ] as const)('keeps the files after %s during the wipe question', async (_change, key) => {
+    const files = await seedWipe();
+    const file = files[key];
+    const before = await exists(file) ? await fs.stat(file) : null;
+    const bytes = before === null ? 'later edit' : 'x'.repeat(before.size);
+    const time = new Date('2027-01-01T00:00:00Z');
+    if (before !== null) await fs.utimes(file, time, time);
+    const { outcome, asked, out } = await run({ isTTY: true, answer: true, whileWaiting: async () => {
+      const edit = await withProxyUpdateLock(devflowDir, { wait: 'none' }, async () => {
+        await fs.writeFile(file, bytes);
+        if (before !== null) await fs.utimes(file, time, time);
+      });
+      expect(edit.ok, 'Another writer can make an edit while the prompt waits').toBe(true);
+    } });
 
     expect(asked).toHaveLength(1);
-    expect(await exists(devflowDir)).toBe(false);
-    expect(out).toContain(`${devflowDir} removed`);
+    expect(outcome).toBe('complete');
+    await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(key === 'backup' ? bytes : BACKUP_BYTES);
+    expect(out).toContain('files changed while the question waited');
+    expect(await exists(path.join(devflowDir, 'manifest.json'))).toBe(false);
+    if (key === 'newLegacy' || key === 'oldSkill') await expectSaved(file, bytes);
+    else await expect(fs.readFile(file, 'utf8')).resolves.toBe(bytes);
+    if (key === 'changed') expect(out).toContain(`${file} (kept: it changed during uninstall)`);
+    else await expectSaved(files.changed, '# devflow file\n');
+  });
+
+  it.each([
+    { answer: true, linked: false },
+    { answer: false, linked: false },
+    { answer: true, linked: true },
+  ])('names the changed file and old folder before a wipe (yes: $answer, linked: $linked)', async ({ answer, linked }) => {
+    if (linked) {
+      const target = path.join(home, 'linked-claude');
+      await fs.rename(claudeDir, target);
+      await fs.symlink(target, claudeDir, 'junction');
+    }
+    const { changed, legacy } = await seedWipe();
+    const { asked, out, outcome } = await run({ isTTY: true, answer });
+
+    expect(asked).toHaveLength(1);
+    expect(asked[0].printed).toContain('A yes also deletes these, with no copy:');
+    expect(asked[0].printed).toContain(changed);
+    expect(asked[0].printed).toContain(legacy);
+    expect(outcome).toBe('complete');
+    expect(await exists(changed)).toBe(false);
+    expect(await exists(legacy)).toBe(false);
+    if (answer) {
+      expect(await exists(devflowDir)).toBe(false);
+      expect(out).toContain(`${devflowDir} removed`);
+    } else {
+      await expectSaved(changed, '# devflow file\n');
+      await expectSaved(path.join(legacy, 'SKILL.md'), 'old skill');
+    }
+  });
+
+  it.each(['shadow', 'backup'] as const)('keeps an oversized %s when the user confirms the wipe', async kind => {
+    const file = (await seedWipe())[kind];
+    const size = 64 * 1024 * 1024 + 1;
+    await fs.truncate(file, size);
+    const { out, outcome } = await run({ isTTY: true, answer: true });
+    expect(outcome).toBe('complete');
+    expect(out).toContain('could not check every file');
+    if (kind === 'shadow') expect(out).toContain(`${file} (kept: could not read the shadow)`);
+    expect((await fs.stat(file)).size).toBe(size);
+  });
+
+  it.each([8, 10])('checks the backup tree against the wipe entry limit of %i', async cap => {
+    await seedBackups();
+    // Four install files plus the five entries in the backup tree.
+    const { outcome, asked, out } = await run({ isTTY: true, answer: true, wipeEntryCap: cap });
+
+    expect(asked).toHaveLength(1);
+    expect(outcome).toBe('complete');
+    if (cap === 8) {
+      expect(out).toContain(`${devflowDir} stays: could not check every file`);
+      await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+    } else expect(await exists(devflowDir)).toBe(false);
+    expect(await exists(path.join(devflowDir, 'manifest.json'))).toBe(false);
+  });
+
+  it.each([false, true])('keeps a file when the wipe check read fails (after the first byte: %s)', async late => {
+    await seedBackups();
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      const handle = await open(file, flags, mode);
+      if (file === backupFile) {
+        const read = handle.read.bind(handle);
+        const fault = vi.spyOn(handle, 'read');
+        if (late) fault.mockImplementationOnce(() => read(Buffer.alloc(1), 0, 1, 0));
+        fault.mockRejectedValueOnce(Object.assign(new Error(), { code: 'EIO' }));
+      }
+      return handle;
+    });
+    try {
+      const { outcome, out } = await run({ isTTY: true, answer: true });
+      expect(outcome).toBe('complete');
+      await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+      expect(out).toContain('could not check every file');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('shows the full-wipe prompt when the backups are the only user content, and a decline keeps them', async () => {
@@ -3590,206 +4015,18 @@ describe('F6: proxy port captured before artifact removal — static code guard'
 });
 
 // ---------------------------------------------------------------------------
-// F9: orphaned devflow:* skill dirs removed by full uninstall
-//
-// removeAllDevFlow walks the registry + legacy list, never the directory, so
-// orphaned devflow:* skill dirs (retired skills) survive. sweepDevflowNamespaces
-// is wired only into the selective path. Fix: add the directory-walking sweep
-// to the full path too.
-// ---------------------------------------------------------------------------
-
-describe('F9: removeAllDevFlow removes orphaned devflow:* skill dirs', () => {
-  let claudeDir: string;
-
-  beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-f9-test-'));
-  });
-
-  afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-  });
-
-  it('F9: an orphaned devflow:* skill dir that is NOT in the registry is removed by removeAllDevFlow', async () => {
-    const skillsDir = path.join(claudeDir, 'skills');
-    // Construct the orphan dir name programmatically so the skill-references scanner
-    // does not flag the literal string as a prefixed skill reference.
-    const ORPHAN_SKILL_DIR = ['devflow', 'f9-retired-orphan-skill'].join(':');
-    const orphanSkillDir = path.join(skillsDir, ORPHAN_SKILL_DIR);
-    await fs.mkdir(orphanSkillDir, { recursive: true });
-    await fs.writeFile(path.join(orphanSkillDir, 'SKILL.md'), '# orphan', 'utf-8');
-
-    const devflowScriptsDir = path.join(claudeDir, 'scripts');
-    await removeAllDevFlow(claudeDir, devflowScriptsDir, false);
-
-    // Orphan must be gone after full uninstall
-    await expect(fs.access(orphanSkillDir)).rejects.toThrow();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// F11: sweepDevflowNamespaces skills-arm — registry skill survives
-//
-// The existing test (9b-A6) verifies orphan removal but never asserts that a
-// REGISTRY devflow:* skill is spared (unlike agent and command siblings).
-// ---------------------------------------------------------------------------
-
-describe('F11: sweepDevflowNamespaces spares a registry devflow:* skill dir', () => {
-  let claudeDir: string;
-
-  beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-f11-test-'));
-  });
-
-  afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-  });
-
-  it('F11: a devflow:* skill dir whose base name is in the registry survives the sweep', async () => {
-    const skillsDir = path.join(claudeDir, 'skills');
-    // Pick any registry skill name and place a prefixed dir for it
-    const { getAllSkillNames } = await import('../src/core/plugins.js');
-    const registrySkill = [...getAllSkillNames()][0]!;
-    const prefixedDir = path.join(skillsDir, `devflow:${registrySkill}`);
-    await fs.mkdir(prefixedDir, { recursive: true });
-    await fs.writeFile(path.join(prefixedDir, 'SKILL.md'), '# registry skill', 'utf-8');
-
-    await sweepDevflowNamespaces(claudeDir, false);
-
-    // Registry skill must survive the sweep (analogous to agent and command survival assertions)
-    await expect(fs.access(prefixedDir)).resolves.not.toThrow();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// removeAllDevFlow bare-skill safety
-//
-// Before fix: removeAllDevFlow iterated getAllSkillNames() ∪ LEGACY_SKILL_NAMES
-// for BOTH the prefixed AND the bare pass. A bare ~/.claude/skills/security/
-// (foreign dir colliding with a live-registry name) would be deleted.
-//
-// After fix: bare pass iterates LEGACY_SKILL_NAMES only.
-//   - bare security/ survives (not in LEGACY_SKILL_NAMES)
-//   - bare python/ is removed (is in LEGACY_SKILL_NAMES and devflow made it)
-//   - devflow:security/ is removed (prefixed pass covers live registry)
-//
-// Discriminating: the sentinel-content assertion on security/ fails RED before
-// the fix (rmdir wipes it) and passes GREEN after. The folder a user made under
-// a legacy name has its own tests in tests/uninstall-bare-legacy-skills.test.ts.
-// ---------------------------------------------------------------------------
-describe('removeAllDevFlow: bare skill dir safety', () => {
-  let claudeDir: string;
-
-  beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-baredir-test-'));
-  });
-
-  afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-  });
-
-  it('bare security/ survives, bare python/ (made by devflow) removed, devflow:security/ removed', async () => {
-    const skillsDir = path.join(claudeDir, 'skills');
-
-    // Seed three dirs: one foreign bare, one legacy bare, one prefixed.
-    const bareForeignPath = path.join(skillsDir, 'security');
-    const bareLegacyPath = path.join(skillsDir, 'python');
-    const prefixedPath = path.join(skillsDir, 'devflow:security');
-
-    await fs.mkdir(bareForeignPath, { recursive: true });
-    await plantReleasedPython(skillsDir);
-    await fs.mkdir(prefixedPath, { recursive: true });
-
-    const sentinel = 'sentinel-content-foreign-security-bare-dir';
-    await fs.writeFile(path.join(bareForeignPath, 'SKILL.md'), sentinel, 'utf-8');
-
-    const devflowScriptsDir = path.join(claudeDir, 'scripts');
-    await removeAllDevFlow(claudeDir, devflowScriptsDir, false);
-
-    // Foreign bare security/ must survive byte-identical.
-    const survived = await fs.readFile(path.join(bareForeignPath, 'SKILL.md'), 'utf-8');
-    expect(
-      survived,
-      'bare security/SKILL.md (foreign dir) must not be deleted by removeAllDevFlow',
-    ).toBe(sentinel);
-
-    // Legacy bare python/ must be removed (it IS in LEGACY_SKILL_NAMES and devflow made it).
-    await expect(
-      fs.access(bareLegacyPath),
-      'bare python/ must be removed by removeAllDevFlow',
-    ).rejects.toThrow();
-
-    // Prefixed devflow:security/ must be removed (live registry coverage).
-    await expect(
-      fs.access(prefixedPath),
-      'devflow:security/ must be removed by removeAllDevFlow',
-    ).rejects.toThrow();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// removeSelectedPlugins bare-skill safety
-//
-// Before fix: for each skill in the removal set, removeSelectedPlugins tried to
-// delete bare `skill` and legacy `devflow-${skill}` variants in addition to the
-// prefixed variant. This destroyed a foreign ~/.claude/skills/security/ dir when
-// security appeared in the removal list.
-//
-// After fix: only prefixSkillName(skill) is removed; bare dirs are untouched.
-//
-// Discriminating: the sentinel check on bare security/ fails RED before the fix
-// (rmdir wipes it) and passes GREEN after.
-// ---------------------------------------------------------------------------
-describe('removeSelectedPlugins: bare skill dir safety', () => {
-  let claudeDir: string;
-
-  beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-baredir-selective-'));
-  });
-
-  afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-  });
-
-  it('bare security/ survives when security is in the skills removal set', async () => {
-    const skillsDir = path.join(claudeDir, 'skills');
-
-    // Seed: foreign bare security/ with sentinel content.
-    const bareForeignPath = path.join(skillsDir, 'security');
-    await fs.mkdir(bareForeignPath, { recursive: true });
-    const sentinel = 'sentinel-content-security-bare-selective';
-    await fs.writeFile(path.join(bareForeignPath, 'SKILL.md'), sentinel, 'utf-8');
-
-    // Remove ALL plugins so 'security' is in the skills removal set
-    // (no remaining plugin retains it).
-    await removeSelectedPlugins(claudeDir, DEVFLOW_PLUGINS, false);
-
-    // Bare security/ must survive byte-identical.
-    const survived = await fs.readFile(path.join(bareForeignPath, 'SKILL.md'), 'utf-8');
-    expect(
-      survived,
-      'bare security/SKILL.md must not be deleted by removeSelectedPlugins',
-    ).toBe(sentinel);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// FEATURE_OWNED_SKILLS guards (step 1.5 de-registration)
-//
-// devflow:compliance must be removed on full uninstall (prefixed pass) but:
-//   - bare 'compliance/' dir must survive (bare pass is LEGACY_SKILL_NAMES-only)
-//   - selective uninstall of another plugin must NOT sweep devflow:compliance
-//     (sweepDevflowNamespaces knownNames now unions FEATURE_OWNED_SKILLS)
-// ---------------------------------------------------------------------------
-
 describe('FEATURE_OWNED_SKILLS: full uninstall removes devflow:compliance (step 1.5)', () => {
   let claudeDir: string;
+  let devflowDir: string;
 
   beforeEach(async () => {
     claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-fo-full-'));
+    devflowDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-fo-state-'));
   });
 
   afterEach(async () => {
     await fs.rm(claudeDir, { recursive: true, force: true });
+    await fs.rm(devflowDir, { recursive: true, force: true });
   });
 
   it('full uninstall removes prefixed devflow:compliance dir', async () => {
@@ -3800,8 +4037,7 @@ describe('FEATURE_OWNED_SKILLS: full uninstall removes devflow:compliance (step 
     await fs.mkdir(compliancePrefixedDir, { recursive: true });
     await fs.writeFile(path.join(compliancePrefixedDir, 'SKILL.md'), '# compliance', 'utf-8');
 
-    const devflowScriptsDir = path.join(claudeDir, 'scripts');
-    await removeAllDevFlow(claudeDir, devflowScriptsDir, false);
+    expect(await fullIn(claudeDir, devflowDir)).toBe('complete');
 
     await expect(
       fs.access(compliancePrefixedDir),
@@ -3816,43 +4052,13 @@ describe('FEATURE_OWNED_SKILLS: full uninstall removes devflow:compliance (step 
     const sentinel = 'sentinel-bare-compliance-foreign-dir';
     await fs.writeFile(path.join(bareComplianceDir, 'SKILL.md'), sentinel, 'utf-8');
 
-    const devflowScriptsDir = path.join(claudeDir, 'scripts');
-    await removeAllDevFlow(claudeDir, devflowScriptsDir, false);
+    expect(await fullIn(claudeDir, devflowDir)).toBe('complete');
 
     const survived = await fs.readFile(path.join(bareComplianceDir, 'SKILL.md'), 'utf-8');
     expect(
       survived,
       'bare compliance/ dir must survive full uninstall (it is foreign to Devflow — not in LEGACY_SKILL_NAMES)',
     ).toBe(sentinel);
-  });
-});
-
-describe('FEATURE_OWNED_SKILLS: sweepDevflowNamespaces spares devflow:compliance (step 1.5)', () => {
-  let claudeDir: string;
-
-  beforeEach(async () => {
-    claudeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-fo-sweep-'));
-  });
-
-  afterEach(async () => {
-    await fs.rm(claudeDir, { recursive: true, force: true });
-  });
-
-  it('sweepDevflowNamespaces does not sweep devflow:compliance (FEATURE_OWNED spares it)', async () => {
-    const skillsDir = path.join(claudeDir, 'skills');
-    const COMPLIANCE_PREFIXED = ['devflow', 'compliance'].join(':');
-    const compliancePrefixedDir = path.join(skillsDir, COMPLIANCE_PREFIXED);
-    await fs.mkdir(compliancePrefixedDir, { recursive: true });
-    await fs.writeFile(path.join(compliancePrefixedDir, 'SKILL.md'), '# compliance', 'utf-8');
-
-    // Run the selective sweep (this is what removeSelectedPlugins calls after removing a plugin)
-    await sweepDevflowNamespaces(claudeDir, false);
-
-    // devflow:compliance must survive because FEATURE_OWNED_SKILLS is unioned into knownNames
-    await expect(
-      fs.access(compliancePrefixedDir),
-      'devflow:compliance must survive sweepDevflowNamespaces (FEATURE_OWNED_SKILLS in knownNames)',
-    ).resolves.not.toThrow();
   });
 });
 
@@ -4144,7 +4350,7 @@ describe('TP-26: confirmed uninstall from a repo subdir keeps the tracked paths 
     vi.spyOn(process, 'cwd').mockReturnValue(subdir);
     try {
       const out = await captureStdout(() => runDryRunPhase({
-        scopesToUninstall: [], isSelectiveUninstall: false, selectedPlugins: [], installedPlugins: [],
+        scopesToUninstall: [], isSelectiveUninstall: false, selectedPlugins: [],
       }));
 
       const previewed = out.split('\n')
@@ -4399,7 +4605,7 @@ describe('a symlinked <gitRoot>/.devflow is never followed (#391)', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(repo);
     try {
       const out = await captureStdout(() => runDryRunPhase({
-        scopesToUninstall: [], isSelectiveUninstall: false, selectedPlugins: [], installedPlugins: [],
+        scopesToUninstall: [], isSelectiveUninstall: false, selectedPlugins: [],
       }));
 
       expect(out).toContain(`Project data step skipped: ${link} is a symbolic link`);
@@ -4601,7 +4807,7 @@ describe('the project-data step keeps a data area that git tracks files in, or d
       vi.spyOn(process, 'cwd').mockReturnValue(repo);
       try {
         const out = await captureStdout(() => runDryRunPhase({
-          scopesToUninstall: [], isSelectiveUninstall: false, selectedPlugins: [], installedPlugins: [],
+          scopesToUninstall: [], isSelectiveUninstall: false, selectedPlugins: [],
         }));
 
         expect(out).toContain(`${path.join(devflow, 'memory')}/ (kept: git tracks it, or git did not answer)`);

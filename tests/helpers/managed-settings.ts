@@ -5,12 +5,9 @@
  * platform managed-settings file. `getManagedSettingsPath()` is an absolute
  * system path (`/Library/Application Support/ClaudeCode/managed-settings.json`,
  * `/etc/claude-code/managed-settings.json`) with no seam a sandboxed HOME can
- * redirect, and `init --security none` / `security --disable` rewrite or unlink
- * that file directly, before any TTY or sudo step. A spawn that reaches that
- * removal runs only under `it.skipIf(systemManagedSettingsAtRisk())`, where the
- * direct attempt can only fail EACCES; every other test installs with
- * `--security user`, which writes the sandboxed user settings alone.
- * `tests/guards/no-system-managed-spawn.test.ts` holds every test file to it.
+ * redirect on its own. The shared preload redirects subprocess calls through
+ * `managedCliArgs`. The skip guard is for in-process tests that use a managed
+ * settings path mock. `tests/guards/no-system-managed-spawn.test.ts` checks both.
  */
 
 import { accessSync, constants as fsConstants } from 'fs';

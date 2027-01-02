@@ -7,17 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Devflow keeps your settings if it cannot read `settings.json` or the file is not valid JSON.** The command names the file, gives the next step and exits with code 1. On macOS and Linux, save a marked file as UTF-8 without a byte-order mark. Full uninstall and Ambient removal refuse an empty settings file before they save any copies.
+- **Init sets file modes only on its own scripts.** Your files in its scripts folder keep their modes.
+- **On Windows, init reports when it cannot load the selected settings template.** It gives the command to repair the install.
+- **Curation saves nothing if Devflow cannot find or cannot read its own settings.** Working memory also saves nothing if the settings file is there but Devflow cannot read it.
+- **Init stops if it cannot install one of its scripts.** It shows the system error, names the file and exits with code 1.
+- **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
+- **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
+- **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report with an extra section after its end line.** The saved report ends at that line. A note names the extra section, and a `.md.cut` file keeps the full reply.
+- **Devflow sets up the session archive in a linked worktree only if its project lists it.** If you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
+- **On Windows, workflow commands can pass temporary files between steps.** Before, a run could lose its branch name, base branch, test plan or shipped issue list. Init sets a temporary folder that Git Bash and Claude Code can both use. The workflow command saves reports without copies from agent hooks.
+  - **Limit:** Git that starts outside Git Bash, for example from an MCP server or the PowerShell tool, stops with an error when it makes a signed commit or shows a diff of a file with a text converter, such as `.rtf`. You lose no data, and the commands work in Git Bash. To use them outside Git Bash too, make a folder such as `C:\Users\Name\claude-tmp`. Then set `"TMPDIR": "C:/Users/Name/claude-tmp"` in `env` of `~/.claude/settings.json`. See [Windows](docs/cli-reference.md#windows).
+- **On Windows, init checks Git Bash before it writes files.** It stops if it cannot find Git Bash, the home paths differ, or the home path has an apostrophe. Init and the hooks accept the same forms of `CLAUDE_CONFIG_DIR`.
+- On Windows, Devflow keeps the UTF-8 byte-order mark when it updates settings. Init also keeps saved choices from a manifest with that mark. Init and `hud --disable` report an error if they cannot update settings.
+- On Windows, memory hooks leave working memory off. Init keeps and reports waiting prompts unless you pass `--no-memory`. It can save long curation prompts without loss of text.
+- On Windows, installed skills use their registered names. Init leaves files that are not UTF-8 unchanged.
+- On Windows, ambient mode works from a project subfolder. `devflow debug --status` shows the log folder that the hooks use.
+- On Windows, devflow starts Git and the GitHub program from the system path only.
+- On Windows, init and uninstall report the path and error if Windows refuses an update lock.
+- On Windows, init tells you how to retry a failed settings update. Uninstall reports failure if it cannot finish a removal you confirmed.
+- On Windows, uninstall completes when the archive folder has no consent file. The safe-delete `rm` function in PowerShell 7 now obeys its options.
+
+### Changed
+
+- On Windows, init adds the deny list to user settings if you request managed settings.
+
 ---
 
-## [3.40.0] - 2027-01-01
+## [3.40.0-beta.2] - 2027-01-02
 
-Devflow now installs on Windows. Before, `devflow init` stopped there with an error and `devflow uninstall` refused to run.
+Run `npx devflow-kit@beta init` to install, update or repair Devflow on Windows with [Git for Windows](https://git-scm.com/downloads/win). This version has the changes and the known limits of [3.40.0-beta.1](https://github.com/dean0x/devflow/releases/tag/v3.40.0-beta.1), but uninstall now keeps your own files.
 
 ### Fixed
-- **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. On macOS and Linux nothing changes.
+
+- **Uninstall keeps your own files.** It names your files that it finds in Devflow folders. If a check stops the preview, it shows why instead of a removal list.
+- **Uninstall saves and names changed Devflow files.** It also saves old Devflow skill folders and some files that `init` built. If a copy fails, uninstall stops before it changes the install. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list.
+
+---
+
+## [3.40.0-beta.1] - 2027-01-02
+
+This is a test version for Windows. Devflow now installs, updates and uninstalls there, with [Git for Windows](https://git-scm.com/downloads/win). Before, `devflow init` stopped with an error and `devflow uninstall` refused to run.
+
+Run `npx devflow-kit@beta init`. It also repairs an install of an earlier version that stopped. Put `@beta` in each `npx devflow-kit` command, also when a Devflow message shows the command without it or with `@latest`. To remove Devflow, run `npx devflow-kit@beta uninstall`. When version 3.40.0 is released, run `npx devflow-kit@latest init`. The status line does not tell you about that release.
+
+### Known limits
+- **Some steps of the workflow commands lose temporary files on Windows.** For example, `/devflow:implement` can lose the branch name, and a pull request can lose its test plan.
+- **`devflow uninstall` can remove your own files in a Devflow folder, and it keeps no copy.** Make a copy of them first. On Windows, these are the folders `devflow.<name>` in `.claude/skills`. On all systems, these are also the folders `devflow` in `.claude/agents`, `.claude/commands` and `.claude/rules`.
+- **Some parts are off on Windows:** external model routing, the session archive, working memory and the update of feature knowledge.
+
+### Fixed
+- **`devflow init` works on Windows** — Windows allows no `:` in a folder name, so each skill is now in a folder `devflow.<name>` there. The names that you type do not change. Skill folder names stay the same on macOS and Linux.
 - **`devflow uninstall` works on Windows** — it also removes what a stopped install of an earlier version left.
 - **The hooks and the status line start on Windows** — also when your home folder has a space in its name. They need Git for Windows.
-- **A stopped install tells you what to do next** — on each system, `devflow init` names the next step, and a second `devflow init` repairs the install.
+- **`devflow init` tells you what to do if the install stops part of the way.** Correct the problem. Run `devflow init` again to repair the install.
+- **`init` keeps and lists copies of files with Devflow names and different content when no install record exists.** If a file exceeds the copy check limits, `init` names it and keeps all complete copies.
+- **`init` stops before it changes the install if it cannot inspect the manifest or the shared skills folder.** It shows the path and error code.
+- **`init` checks each selected skill shadow before it changes the install.** Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
+- **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries, or if the name has no shadow and is not a known skill.
+- **`init` names the folder if a selected skill shadow exceeds the copy limits.** It stops before it changes the install.
+- **`init` names the skill and file if it cannot read the compliance skill's shadow.** The rest of the install continues.
 
 ### Changed
 - **Parts that do not work on Windows say so** — external model routing, working memory, the update of feature knowledge and the session archive do not start there, and each command says so in one line. `init` does not offer them, and it does not offer safe-delete, which does not reach Claude Code sessions on Windows. The [CLI reference](https://github.com/dean0x/devflow/blob/main/docs/cli-reference.md#windows) lists each part that does not work on Windows.
@@ -3239,8 +3290,9 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.40.0...HEAD
-[3.40.0]: https://github.com/dean0x/devflow/compare/v3.39.1...v3.40.0
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.40.0-beta.2...HEAD
+[3.40.0-beta.2]: https://github.com/dean0x/devflow/compare/v3.40.0-beta.1...v3.40.0-beta.2
+[3.40.0-beta.1]: https://github.com/dean0x/devflow/compare/v3.39.1...v3.40.0-beta.1
 [3.39.1]: https://github.com/dean0x/devflow/compare/v3.39.0...v3.39.1
 [3.39.0]: https://github.com/dean0x/devflow/compare/v3.38.0...v3.39.0
 [3.38.0]: https://github.com/dean0x/devflow/compare/v3.37.0...v3.38.0

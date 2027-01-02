@@ -12,7 +12,7 @@
  * to the workers live here for the same reason: a bad value must stop the run, not redirect it.
  */
 
-import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from 'fs';
+import { lstatSync, readdirSync, readlinkSync, realpathSync } from 'fs';
 import type { Stats } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -37,10 +37,27 @@ export const TEMP_HOME_PREFIX = 'devflow-test-home-';
  */
 export const ORIGINAL_HOME_VAR = 'DEVFLOW_TEST_ORIGINAL_HOME';
 
-/** Resolve symlinks where the path exists (macOS `/var` → `/private/var`), else normalise. */
-export function canonical(p: string): string {
+type ResolvePath = (value: string) => string;
+const MAX_PATH_LEVELS = 256;
+
+/** Resolve links, actual letter case and Windows short names in the existing part of a path. */
+export function canonical(p: string, realpath: ResolvePath = realpathSync.native): string {
   const resolved = path.resolve(p);
-  return existsSync(resolved) ? realpathSync(resolved) : resolved;
+  let existing = resolved;
+  for (let level = 0; level < MAX_PATH_LEVELS; level++) {
+    try {
+      return path.join(realpath(existing), path.relative(existing, resolved));
+    } catch (err) {
+      // A dangling link exists but has no real path. Do not treat it as a missing name.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || lstatSync(existing, { throwIfNoEntry: false })) {
+        throw err;
+      }
+    }
+    const parent = path.dirname(existing);
+    if (parent === existing) break;
+    existing = parent;
+  }
+  throw new Error(`refusing to use ${p} — no existing ancestor could be resolved`);
 }
 
 /** True when `target` is `folder` or lies below it. Both are compared as written. */
@@ -53,7 +70,7 @@ export function isUnder(target: string, folder: string): boolean {
  * which the setup file overrides) and the HOME recorded before the redirect.
  * `os.homedir()` is useless here — on POSIX it just echoes `$HOME`.
  */
-export function realHomes(env: NodeJS.ProcessEnv = process.env): string[] {
+export function realHomes(env: NodeJS.ProcessEnv = process.env, realpath?: ResolvePath): string[] {
   const candidates: string[] = [];
   try {
     candidates.push(os.userInfo().homedir);
@@ -62,22 +79,29 @@ export function realHomes(env: NodeJS.ProcessEnv = process.env): string[] {
   }
   const recorded = env[ORIGINAL_HOME_VAR];
   if (recorded) candidates.push(recorded);
-  return [...new Set(candidates.filter(c => c !== '').map(canonical))];
+  return [...new Set(candidates.filter(c => c !== '').map(c => canonical(c, realpath)))];
 }
 
 /**
  * Throw unless `home` is a directory under `os.tmpdir()` and none of the account's
  * real homes. Asserted at the call site, never trusted from a brief.
  */
-export function assertTempHome(home: string, env: NodeJS.ProcessEnv = process.env): void {
-  const target = canonical(home);
-  const real = realHomes(env);
-  if (real.includes(target)) {
+export function assertTempHome(
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+  { tmpRoot = os.tmpdir(), realpath }: { tmpRoot?: string; realpath?: ResolvePath } = {},
+): void {
+  const separator = process.platform === 'win32' ? /[\\/]/ : '/';
+  if (home.split(separator).includes('..')) {
+    throw new Error(`refusing to use ${home} as a test HOME — it has a parent segment`);
+  }
+  const target = canonical(home, realpath);
+  if (realHomes(env, realpath).includes(target)) {
     throw new Error(`refusing to use the real home ${home} as a test HOME`);
   }
-  const tmpRoot = canonical(os.tmpdir());
-  if (!target.startsWith(tmpRoot + path.sep)) {
-    throw new Error(`refusing to use ${home} as a test HOME — it is not under ${tmpRoot}`);
+  const root = canonical(tmpRoot, realpath);
+  if (!target.startsWith(root + path.sep)) {
+    throw new Error(`refusing to use ${home} as a test HOME — it is not under ${root}`);
   }
 }
 
@@ -86,8 +110,8 @@ export function assertTempHome(home: string, env: NodeJS.ProcessEnv = process.en
  * for parity with Windows-style lookups) pinned to `home`. The input is not touched.
  */
 export function isolatedEnv(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
-  const redirects = new Set<string>(REDIRECT_ENV_VARS);
-  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !redirects.has(key)));
+  const redirects = new Set<string>([...REDIRECT_ENV_VARS, 'HOME', 'USERPROFILE']);
+  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !redirects.has(key.toUpperCase())));
   return { ...kept, HOME: home, USERPROFILE: home };
 }
 

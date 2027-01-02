@@ -41,6 +41,7 @@ import {
   getAllSkillNames,
   skillFolderName,
 } from '../../core/plugins.js';
+import { digestRegularFile } from '../../core/read-file-bytes.js';
 import { validateSkillShadow } from './installer.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
 
@@ -116,7 +117,7 @@ type Listing =
  * {@link MAX_LISTED_FILES}, {@link MAX_LISTED_DEPTH} and {@link MAX_LISTED_FOLDERS}; a breach or a
  * read error is a failed listing, since a smaller listing would be a smaller set.
  */
-async function listFiles(root: string): Promise<Listing> {
+async function listFiles(root: string, shadow?: LoadShippedSetOptions): Promise<Listing> {
   const files: string[] = [];
   const pending: Array<{ readonly dir: string; readonly rel: string; readonly depth: number }> = [
     { dir: root, rel: '', depth: 0 },
@@ -139,6 +140,11 @@ async function listFiles(root: string): Promise<Listing> {
         pending.push({ dir: path.join(next.dir, entry.name), rel, depth: next.depth + 1 });
       } else if ((entry.isFile() || entry.isSymbolicLink()) && entry.name !== IGNORED_FILE_NAME) {
         if (files.length >= MAX_LISTED_FILES) return { ok: false, reason: `${root} holds more than ${MAX_LISTED_FILES} files` };
+        if (entry.isFile() && shadow?.onUnreadableShadow !== undefined) {
+          const file = path.join(next.dir, entry.name);
+          if (await shadow.mayReadShadow?.(file) === false) continue;
+          if (!(await digestRegularFile(file)).ok) return { ok: false, reason: `could not read ${file}` };
+        }
         files.push(rel);
       }
     }
@@ -157,6 +163,8 @@ export interface LoadShippedSetOptions {
   readonly workflowFolders: readonly WorkflowFolder[];
   /** Shadow listings the caller already holds. Given, no shadow is read from disk. */
   readonly shadowListings?: ReadonlyMap<string, readonly string[]>;
+  readonly onUnreadableShadow?: (folder: string) => void;
+  readonly mayReadShadow?: (target: string) => Promise<boolean>;
 }
 
 export type LoadShippedSetResult =
@@ -184,14 +192,34 @@ export async function loadShippedSet(options: LoadShippedSetOptions): Promise<Lo
     const found = new Map<string, readonly string[]>();
     for (const skill of skills) {
       const shadowDir = path.join(options.devflowDir, 'skills', skill);
-      if ((await validateSkillShadow(shadowDir)) !== 'valid') continue;
-      const listed = await listFiles(shadowDir);
-      if (!listed.ok) return { ok: false, reason: `shadow of skill "${skill}": ${listed.reason}` };
+      if (await options.mayReadShadow?.(path.join(shadowDir, 'SKILL.md')) === false) continue;
+      const state = await validateSkillShadow(shadowDir);
+      if (state !== 'valid') {
+        if (options.onUnreadableShadow !== undefined) {
+          const fault = await fs.stat(path.join(shadowDir, 'SKILL.md')).then(() => undefined, (error: NodeJS.ErrnoException) => error.code);
+          if (fault !== undefined && fault !== 'ENOENT' && fault !== 'ENOTDIR') options.onUnreadableShadow(shadowDir);
+        }
+        continue;
+      }
+      const listed = await listFiles(shadowDir, options);
+      if (!listed.ok) {
+        if (options.onUnreadableShadow === undefined) return { ok: false, reason: `shadow of skill "${skill}": ${listed.reason}` };
+        options.onUnreadableShadow(shadowDir);
+        continue;
+      }
       found.set(skill, listed.files);
     }
     shadowListings = found;
   }
 
+  if (options.onUnreadableShadow !== undefined) {
+    for (const name of [...getAllRuleNames(), ...FEATURE_OWNED_RULES]) {
+      const file = path.join(options.devflowDir, 'rules', `${name}.md`);
+      if (await options.mayReadShadow?.(file) === false) continue;
+      const result = await digestRegularFile(file);
+      if (!result.ok && result.code !== 'ENOENT' && result.code !== 'ENOTDIR') options.onUnreadableShadow(file);
+    }
+  }
   return {
     ok: true,
     shipped: buildShippedSet({ packageSkillFiles, shadowListings, workflowFolders: options.workflowFolders }),

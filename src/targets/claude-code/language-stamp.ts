@@ -44,6 +44,8 @@ import * as path from 'path';
 import { writeFileAtomicExclusive } from '../../core/fs-atomic.js';
 import { mdFileName } from '../../core/orphan-sweep.js';
 import { installedLanguageFocuses, type PluginDefinition } from '../../core/plugins.js';
+import { readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { MAX_INSTALL_FILE_BYTES } from './install-backup.js';
 import { isUnrealFolder } from './linked-folder.js';
 
 /** The fixed prefix of the stamp line; the prompt and the anchored match share it. */
@@ -189,7 +191,24 @@ export async function restampInstalledCommands(opts: RestampOptions): Promise<Re
     const target = path.join(claudeDir, 'commands', 'devflow', mdFileName(command));
     let current: string;
     try {
-      current = await fs.readFile(target, 'utf-8');
+      if (mayChange === undefined) {
+        current = await fs.readFile(target, 'utf-8');
+      } else {
+        if (!await mayChange(target)) {
+          failed.push(command);
+          continue;
+        }
+        const read = await readRegularFileBytes(target, MAX_INSTALL_FILE_BYTES, { noFollow: true });
+        if (!read.ok) {
+          if (read.code === 'ENOENT') absent.push(command);
+          else {
+            warn(`language stamp: cannot read ${mdFileName(command)} (${target}) — ${read.code}`);
+            failed.push(command);
+          }
+          continue;
+        }
+        current = read.bytes.toString('utf-8');
+      }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         absent.push(command);

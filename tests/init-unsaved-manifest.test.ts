@@ -13,11 +13,12 @@ import {
 } from '../src/cli/commands/init.js';
 import { atomicTempPath } from '../src/core/fs-atomic.js';
 import type { ManifestData } from '../src/core/manifest.js';
+import { getDevFlowDirectory } from '../src/targets/claude-code/claude-paths.js';
 import { makeManifest } from './helpers.js';
 
 const PRIOR = makeManifest().features;
 const DISABLED = { ...PRIOR, ambient: false, memory: false, curation: false };
-const CAPTURE = addCaptureHooks('{}', '/devflow');
+const CAPTURE = addCaptureHooks('{}', getDevFlowDirectory());
 const CAPTURE_WARNING = 'Settings were not saved. Session capture stays on until devflow init succeeds.';
 const RESET_WARNING = 'Settings were not saved, so these keep their old values until devflow init succeeds: ' +
   'Ambient mode on, Working memory on, Curation on. Session capture stays on.';
@@ -39,7 +40,7 @@ function settlementIO(settings = CAPTURE) {
   };
 }
 
-function fixture(prior: Features | null, intended: Features = DISABLED) {
+function fixture(prior: Features | null, intended: Features = DISABLED, initialSettings = CAPTURE) {
   const state: InitManifestState = { intended: prior ?? intended, cleanup: null, persisted: false };
   const stillHeld = vi.fn(() => true);
   const io = {
@@ -48,7 +49,7 @@ function fixture(prior: Features | null, intended: Features = DISABLED) {
     rearmInference: vi.fn(async () => ({ ok: true, value: undefined } as const)),
     applySentinel: vi.fn(async () => ({ ok: true, value: undefined } as const)),
   };
-  let settings = CAPTURE;
+  let settings = initialSettings;
   const captureIO = {
     readFile: vi.fn(async () => settings),
     writeSettings: vi.fn(async (_path: string, updated: string, canCommit: () => boolean) => {
@@ -57,10 +58,13 @@ function fixture(prior: Features | null, intended: Features = DISABLED) {
       return true;
     }),
   };
-  const persist = () => persistManifestFailClosed({
-    devflowDir: '/devflow', claudeDir: '/claude', manifestData: makeManifest({ features: intended }),
-    priorReadable: prior !== null, settingsPath: SETTINGS_PATH, handle: { stillHeld }, io, captureIO,
-  }, state);
+  const persist = () => {
+    const options = {
+      devflowDir: '/devflow', claudeDir: '/claude', manifestData: makeManifest({ features: intended }),
+      priorReadable: prior !== null, settingsPath: SETTINGS_PATH, handle: { stillHeld }, io, captureIO,
+    };
+    return persistManifestFailClosed(options, state);
+  };
   const log = settlementIO();
   const settle = (lock: ManifestLockResult<ManifestTrackerOutcome>) => settleManifestStep({
     lock, state, priorReadable: prior !== null, prior, settingsPath: SETTINGS_PATH,
@@ -113,7 +117,9 @@ describe('settleManifestStep', () => {
     expect(run.log.warn.mock.calls).toEqual([[warning]]);
     expect(run.log.setExitCode).not.toHaveBeenCalled();
     expect(step.value.messages).toEqual([
-      { level: 'warn', text: 'Failed to write installation manifest (install succeeded): write failed' },
+      { level: 'warn', text: process.platform === 'win32'
+        ? 'Failed to write installation manifest: ' + path.join('/devflow', 'manifest.json') + ' (UNKNOWN)'
+        : 'Failed to write installation manifest (install succeeded): write failed' },
       { level: 'warn', text: 'Tracker selection (github) was not persisted — the sentinel and attempt counters are unchanged. Re-run devflow init, or devflow tracker --set github.' },
     ]);
     expect(run.captureIO.writeSettings).not.toHaveBeenCalled();
@@ -205,7 +211,7 @@ describe('settleManifestStep', () => {
 
     expect(step.kind).toBe('stop');
     expect(run.log.error.mock.calls).toEqual([[
-      'Devflow no longer holds the update lock.\nDevflow installed files. Run `devflow init` again to finish.',
+      'Devflow no longer holds the update lock.\nInit ran in part. Devflow installed files. Run `devflow init` again to finish.',
     ]]);
     expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
     expect(run.log.warn).not.toHaveBeenCalled();

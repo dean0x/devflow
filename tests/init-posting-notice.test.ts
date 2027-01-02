@@ -17,7 +17,7 @@ import { spawnSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { POSTING_OFF_NOTICE, postingNoticeDue, readInstalledVariants } from '../src/core/installed-variants.js';
 
 describe('postingNoticeDue', () => {
@@ -104,7 +104,7 @@ afterEach(async () => {
 });
 
 function runInit(...complianceFlags: string[]): string {
-  const result = spawnSync(process.execPath, [CLI, ...INIT_FLAGS, ...complianceFlags], {
+  const result = spawnSync(process.execPath, managedCliArgs([CLI, ...INIT_FLAGS, ...complianceFlags]), {
     cwd: home,
     env: sandboxEnv(home),
     encoding: 'utf-8',

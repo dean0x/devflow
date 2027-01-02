@@ -263,10 +263,13 @@ fi
 # read by the same helper the capture hooks use, so the directive and the queue
 # it drains can never disagree about whether curation is on. The manifest lives
 # under the machine root captured above, not the project-scoped
-# PROJECT_DEVFLOW_DIR. Neither file present, or neither holding a `false`, costs
-# no fork (D-GATES-FAST-PATH).
+# PROJECT_DEVFLOW_DIR. Only repository files use the fast path.
 source "$SCRIPT_DIR/queue-append" || { echo "session-start-context: failed to source queue-append" >&2; exit 1; }
-queue_read_gates "$TRACKER_DEVFLOW_DIR/manifest.json" "$PROJECT_ROOT"
+queue_read_gates "$TRACKER_DEVFLOW_DIR/manifest.json" "$PROJECT_ROOT" || {
+  _QG_MEMORY=false
+  _QG_CURATION=false
+  dbg "Could not read the memory or curation switch"
+}
 CURATION_ENABLED="$_QG_CURATION"
 # Curation is project work: off outside a git project (D-HOOKS-GIT-ONLY above), and off
 # where the ledger folder has no name.
@@ -542,6 +545,24 @@ ${CURATE_SECTION}"
     fi
   fi
 fi
+
+# Set _SC_CLAUDE_DIR from the Bash system text and the config path, without a subprocess.
+_sc_resolve_claude_dir() {
+  local dir="${CLAUDE_CONFIG_DIR:-}" letters=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
+  _SC_CLAUDE_DIR="$HOME/.claude"
+  case "$1" in
+    cygwin|*-cygwin|msys|*-msys)
+      case "$dir" in
+        [/\\][/\\]*) ;;
+        /*|[$letters]:[/\\]*) _SC_CLAUDE_DIR="$dir" ;;
+      esac
+      ;;
+    *)
+      case "$dir" in /*) _SC_CLAUDE_DIR="$dir" ;; esac
+      ;;
+  esac
+  return 0
+}
 
 # --- Section 3: Tracker setup directive ---
 # Emitted when the issue tracker in effect for this project is not GitHub and no
@@ -868,14 +889,14 @@ if [ -n "$TRACKER_PROVIDER" ] && [ ! -f "$TRACKER_CONVENTIONS" ]; then
     fi
 
     # Gate 6 — use Devflow's Setup agent only if no project or user agent shares its name.
-    local _SC_TRK_CLAUDE="$HOME/.claude" setup_agent setup_skip
-    case "${CLAUDE_CONFIG_DIR:-}" in /*|[A-Za-z]:[/\\]*) _SC_TRK_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
-    setup_agent="$_SC_TRK_CLAUDE/agents/devflow/setup.md"
-    if [ -L "$_SC_TRK_CLAUDE/agents/devflow" ] || [ -L "$setup_agent" ] || [ ! -f "$setup_agent" ]; then
+    local _SC_CLAUDE_DIR setup_agent setup_skip
+    _sc_resolve_claude_dir "${BASH_VERSINFO[5]:-}"
+    setup_agent="$_SC_CLAUDE_DIR/agents/devflow/setup.md"
+    if [ -L "$_SC_CLAUDE_DIR/agents/devflow" ] || [ -L "$setup_agent" ] || [ ! -f "$setup_agent" ]; then
       dbg "tracker directive suppressed: devflow Setup agent is absent or linked"
       return 1
     fi
-    _sc_tracker_setup_conflict "$_SC_TRK_CLAUDE/agents" "$setup_agent"
+    _sc_tracker_setup_conflict "$_SC_CLAUDE_DIR/agents" "$setup_agent"
     case "$?" in
       0) setup_skip='another agent is named Setup' ;;
       2) setup_skip='could not complete the Setup agent check' ;;
@@ -952,10 +973,9 @@ if [ -n "$PROJECT_OK" ] && [ -f "$LEGACY_SETTINGS_FILE" ]; then
   if [[ $_SC_LEGACY_TEXT =~ $_SC_LEGACY_RE ]]; then
     # The machine-wide Claude Code directory is never "legacy", even when a repo
     # holds it ($CLAUDE_CONFIG_DIR, honoured only when absolute).
-    _SC_MACHINE_CLAUDE="$HOME/.claude"
-    case "${CLAUDE_CONFIG_DIR:-}" in /*|[A-Za-z]:[/\\]*) _SC_MACHINE_CLAUDE="$CLAUDE_CONFIG_DIR" ;; esac
+    _sc_resolve_claude_dir "${BASH_VERSINFO[5]:-}"
     _SC_LEGACY_REAL=$(cd -P "$PROJECT_ROOT/.claude" 2>/dev/null && pwd -P) || _SC_LEGACY_REAL=""
-    _SC_MACHINE_REAL=$(cd -P "$_SC_MACHINE_CLAUDE" 2>/dev/null && pwd -P) || _SC_MACHINE_REAL=""
+    _SC_MACHINE_REAL=$(cd -P "$_SC_CLAUDE_DIR" 2>/dev/null && pwd -P) || _SC_MACHINE_REAL=""
     _SC_LEGACY_SOURCE=$(printf '%s' "$INPUT" | json_field "source" "")
     if [ -n "$_SC_LEGACY_REAL" ] && [ "$_SC_LEGACY_REAL" != "$_SC_MACHINE_REAL" ]; then
       case "$_SC_LEGACY_SOURCE" in
@@ -1061,9 +1081,9 @@ esac
 # `R <root>` (the gated root set), `P <flag> <path>` (every path the last audit
 # examined: 0 absent, 1 regular file, 2 exists but is not one), `K <key>` (a finding
 # already displayed) and `E <reason>`; the format is specified in claude-md-audit.cjs.
-#   Gated roots: CLAUDE.md in the Claude config directory ($CLAUDE_CONFIG_DIR when
-#   absolute, else ~/.claude) always; in a git project that is not HOME
-#   (PROJECT_OK) also its CLAUDE.md, .claude/CLAUDE.md and CLAUDE.local.md.
+#   Gated roots: CLAUDE.md in the directory from _sc_resolve_claude_dir, always.
+#   In a git project that is not HOME (PROJECT_OK), also check its CLAUDE.md,
+#   .claude/CLAUDE.md and CLAUDE.local.md.
 #   Fast path (builtins only, no fork): the audit is skipped when the stamp's R rows
 #   equal the current root set and every P row still holds: `-e` agrees with the
 #   flag, and a regular file is not `-nt` (newer than) the stamp. Mtimes are whole
@@ -1246,9 +1266,8 @@ if [ "$_HAS_NODE" = "true" ] && [ -d "$TRACKER_DEVFLOW_DIR" ]; then
   if _sc_audit_stamp_blocked; then
     dbg "claude-md audit skipped: the stamp path is a link or not a regular file"
   else
-    _SC_AUDIT_CLAUDE_DIR="$HOME/.claude"
-    case "${CLAUDE_CONFIG_DIR:-}" in /*|[A-Za-z]:[/\\]*) _SC_AUDIT_CLAUDE_DIR="$CLAUDE_CONFIG_DIR" ;; esac
-    _SC_AUDIT_ROOTS=("$_SC_AUDIT_CLAUDE_DIR/CLAUDE.md")
+    _sc_resolve_claude_dir "${BASH_VERSINFO[5]:-}"
+    _SC_AUDIT_ROOTS=("$_SC_CLAUDE_DIR/CLAUDE.md")
     if [ -n "$PROJECT_OK" ]; then
       _SC_AUDIT_ROOTS+=("$PROJECT_ROOT/CLAUDE.md" "$PROJECT_ROOT/.claude/CLAUDE.md" "$PROJECT_ROOT/CLAUDE.local.md")
     fi

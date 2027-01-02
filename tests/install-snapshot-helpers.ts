@@ -50,7 +50,7 @@ import {
 } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { ROOT, requireBuiltCli, sandboxEnv } from './helpers.js'
+import { managedCliArgs, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js'
 
 /** One CLI or hook spawn under full-suite load runs well past vitest's 5 s default. */
 export const SUBPROCESS_TIMEOUT_MS = 60_000
@@ -223,7 +223,7 @@ export interface CliRun {
 
 /** Run the built devflow CLI in the sandbox repo, non-interactively (stdin is a pipe). */
 export function runCli(sb: Sandbox, args: readonly string[]): CliRun {
-  const result = spawnSync('node', [requireBuiltCli(), ...args], {
+  const result = spawnSync('node', managedCliArgs([requireBuiltCli(), ...args]), {
     cwd: sb.repo,
     env: sandboxChildEnv(sb),
     encoding: 'utf-8',
@@ -282,6 +282,7 @@ export function normaliseText(text: string, n: Normaliser): string {
   let out = text
   for (const [from, to] of n.pairs) out = out.split(from).join(to)
   return out.replace(ISO_TIMESTAMP_RE, '<TIMESTAMP>')
+    .replace(/(\.devflow\/install-backups\/)\d{8}T\d{6}Z-[0-9a-f]{8}(?=\/|$)/g, '$1<RUN>')
 }
 
 /** Render a manifest with its version (when it is this package's) and timestamps normalised. */

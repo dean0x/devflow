@@ -1,8 +1,7 @@
-import { promises as fs } from 'fs';
-import { existsSync } from 'fs';
+import { constants, promises as fs } from 'fs';
 import * as path from 'path';
 import type { PluginDefinition } from '../../core/plugins.js';
-import { DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
+import { AXIS_GATED_SKILLS, DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
 import { skillsDir, agentSourceDirs, rulesDir, commandSourceDirs, scriptsDir, compiledSkillRefsDir, skillRefsSourceDir, type AgentSourceDirs, type CommandSourceDirs } from '../../core/assets.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
 import { installTokenmeterState } from '../../core/tokenmeter-bin.js';
@@ -23,8 +22,8 @@ import { copyPromptFile, installedPromptText } from './prompt-text.js';
 import { complianceOffCopyExclusions, removeComplianceOffFiles } from './compliance-off-files.js';
 import { discardDisplacedFolder } from './folder-swap.js';
 import { carryAgentOverrides, readAppliedExternalAgents } from '../../core/agent-models.js';
-import { clearLinkForWrite, directoryState, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
-import type { BackupSession, BackupSnapshot, EntryKind, PrepassTarget } from './install-backup.js';
+import { clearLinkForWrite, directoryState, inspectDirectory, isUnrealFolder, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { DEFAULT_ENTRY_CAP, escapeName, type BackupSession, type BackupSnapshot, type EntryKind, type PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
 import { isTrackerStampedAgent, stripGitTrackerStamp } from './tracker-servers.js';
@@ -345,6 +344,49 @@ export interface Spinner {
 // Directory utilities
 // ---------------------------------------------------------------------------
 
+interface CopySourceVisitor {
+  enterDirectory(source: string, relative: string): Promise<boolean>;
+  file(source: string, relative: string): Promise<void>;
+}
+
+class CopySourceLimitError extends Error {
+  constructor(readonly code: 'copy-source-depth-limit' | 'copy-source-entry-limit', readonly path: string) {
+    super(`Could not read ${escapeName(path)} (${code}).`);
+  }
+}
+
+/** Walk the source once per operation. A link is a leaf, not a directory to enter. */
+async function walkCopySource(
+  src: string,
+  exclude: ReadonlySet<string> | undefined,
+  visitor: CopySourceVisitor,
+): Promise<void> {
+  let entriesSeen = 0;
+  async function walk(folder: string, relative: string, depth: number): Promise<void> {
+    if (depth > MAX_REFERENCE_SWEEP_DEPTH) throw new CopySourceLimitError('copy-source-depth-limit', folder);
+    if (!(await visitor.enterDirectory(folder, relative))) return;
+    const dir = await fs.opendir(folder);
+    try {
+      for (; entriesSeen <= DEFAULT_ENTRY_CAP;) {
+        const entry = await dir.read();
+        if (entry === null) break;
+        if (++entriesSeen > DEFAULT_ENTRY_CAP) throw new CopySourceLimitError('copy-source-entry-limit', folder);
+        const source = path.join(folder, entry.name);
+        if (exclude?.has(source)) continue;
+        const child = path.join(relative, entry.name);
+        if (entry.isDirectory()) {
+          await walk(source, child, depth + 1);
+        } else {
+          await visitor.file(source, child);
+        }
+      }
+    } finally {
+      await dir.close();
+    }
+  }
+  await walk(src, '', 0);
+}
+
 /**
  * Recursively copy a directory tree. `exclude` holds absolute SOURCE paths that the copy
  * skips (a file, or a directory with everything below it); omitted, everything is copied.
@@ -361,23 +403,26 @@ export async function copyDirectory(
   dest: string,
   exclude?: ReadonlySet<string>,
   links?: LinkReport,
+  skill?: { readonly name: string; readonly warn: (message: string) => void },
+  fileMode?: number,
 ): Promise<void> {
-  if (links !== undefined && !(await clearLinkForWrite(dest, links))) return;
-  await fs.mkdir(dest, { recursive: true });
-  const entries = await fs.readdir(src, { withFileTypes: true });
-
-  for (const entry of entries) {
-    const srcPath = path.join(src, entry.name);
-    const destPath = path.join(dest, entry.name);
-    if (exclude?.has(srcPath)) continue;
-
-    if (entry.isDirectory()) {
-      await copyDirectory(srcPath, destPath, exclude, links);
-    } else {
-      if (links !== undefined && !(await clearLinkForWrite(destPath, links))) continue;
-      await copyPromptFile(srcPath, destPath);
-    }
-  }
+  await walkCopySource(src, exclude, {
+    async enterDirectory(_source, relative) {
+      const target = relative === '' ? dest : path.join(dest, relative);
+      if (links !== undefined && !(await clearLinkForWrite(target, links))) return false;
+      await fs.mkdir(target, { recursive: true });
+      return true;
+    },
+    async file(source, relative) {
+      const target = path.join(dest, relative);
+      if (links !== undefined && !(await clearLinkForWrite(target, links))) return;
+      await copyPromptFile(source, target, process.platform, {
+        skillName: relative === 'SKILL.md' ? skill?.name : undefined,
+        warn: skill?.warn,
+      });
+      if (fileMode !== undefined) await fs.chmod(target, fileMode);
+    },
+  });
 }
 
 /**
@@ -402,10 +447,7 @@ export async function copyDirectory(
  * `failed` channel exists to prevent. The reference overlay — the walk this bound is for,
  * and the only one that crosses a tree the installer does not own — turns the throw into a
  * `warn(...)` line carrying the directory and the bound, through the channel it already
- * has for mode normalisation (see {@link overlayGeneratedReferences}). The other caller,
- * {@link composeScripts}, swallows it with the rest of its copy-and-chmod step; that tree
- * is three levels of shipped assets, so a breach there means the package itself grew a
- * shape no walk in this repo expects, and neither call site aborts an install over it.
+ * has for mode normalisation (see {@link overlayGeneratedReferences}).
  *
  * `skip` names the entries the walk leaves alone: a path it accepts keeps its mode, and a folder
  * it accepts is not entered. The reference overlay passes the backup session's `isKept`, so a file
@@ -1761,37 +1803,23 @@ function collectRelativeImports(source: string): string[] {
 export async function composeScripts(scriptsTarget: string): Promise<void> {
   await fs.mkdir(scriptsTarget, { recursive: true, mode: 0o700 });
 
-  // (a) src/assets/scripts/ verbatim
-  //
-  // D-SCRIPTS-EXEC-SCOPE: only what this step copied is made executable — each of the
-  // source tree's top-level entries, at its destination. A chmod over the whole target
-  // would also reach what (b) and (c) wrote there on an earlier run (package.json, the
-  // mirrored dist/hud/ closure), so a re-run gave package.json an exec bit the first
-  // run never did and re-init stopped being a no-op on disk (#388 AC-3). Scoping the
-  // chmod to the copied entries makes the first and every later run agree.
-  //
-  // D-CHARTER-INSTALL-RENDER: the orchestrator charter is NOT part of this verbatim copy.
-  // It is installed as a render of the packaged source for the installed plugin set;
-  // `installRenderedCharter` is its only writer, so no copy here can put the full source
-  // charter back over a render.
+  // (a) Set the mode only on files from the source. Keep other files as they are.
+  // The charter has a separate writer that renders it for the selected plugins.
   const srcScripts = scriptsDir();
   const rendered = new Set([path.join(srcScripts, CHARTER_RELPATH)]);
+  const fileMode = process.platform === 'win32' ? undefined : 0o755;
   try {
-    await copyDirectory(srcScripts, scriptsTarget, rendered);
-    if (process.platform !== 'win32') {
-      for (const entry of await fs.readdir(srcScripts, { withFileTypes: true })) {
-        const copied = path.join(scriptsTarget, entry.name);
-        if (entry.isDirectory()) await chmodRecursive(copied, 0o755);
-        else if (entry.isFile()) await fs.chmod(copied, 0o755);
-      }
-    }
-  } catch { /* scripts dir may not exist yet during development */ }
+    await copyDirectory(srcScripts, scriptsTarget, rendered, undefined, undefined, fileMode);
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException;
+    if (failure.code !== 'ENOENT' || failure.path !== srcScripts) throw error;
+  }
 
   // (b) Walk dist/hud/ import graph and copy transitive deps
   const distRoot = path.join(getPackageRoot(), 'dist');
   const hudEntry = path.join(distRoot, 'hud', 'index.js');
 
-  if (existsSync(hudEntry)) {
+  if (await optionalScriptExists(hudEntry)) {
     const visited = new Set<string>();
     const queue: string[] = [hudEntry];
 
@@ -1804,15 +1832,10 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
       const rel = path.relative(distRoot, current);
       const destPath = path.join(scriptsTarget, rel);
       await fs.mkdir(path.dirname(destPath), { recursive: true });
-      try {
-        await fs.copyFile(current, destPath);
-      } catch { /* file inaccessible — skip */ }
+      await fs.copyFile(current, destPath);
 
       // Collect imports for further walking
-      let source: string;
-      try {
-        source = await fs.readFile(current, 'utf-8');
-      } catch { continue; }
+      const source = await fs.readFile(current, 'utf-8');
 
       const currentDir = path.dirname(current);
       for (const spec of collectRelativeImports(source)) {
@@ -1820,8 +1843,7 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
         if (!resolved.startsWith(distRoot + path.sep)) continue;
         if (!resolved.endsWith('.js')) continue;
         if (visited.has(resolved)) continue;
-        const exists = await fs.access(resolved).then(() => true).catch(() => false);
-        if (!exists) continue;
+        if (!(await optionalScriptExists(resolved))) continue;
         queue.push(resolved);
       }
     }
@@ -1831,7 +1853,20 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
   const pkgJsonPath = path.join(scriptsTarget, 'package.json');
   try {
     await fs.writeFile(pkgJsonPath, '{"type":"module"}\n', { encoding: 'utf-8', flag: 'wx' });
-  } catch { /* already exists from prior install — leave as-is */ }
+  } catch (error) {
+    // Keep the package file from a prior install.
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await fs.stat(pkgJsonPath)).isFile()) throw error;
+  }
+}
+
+async function optionalScriptExists(file: string): Promise<boolean> {
+  try {
+    await fs.access(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 export interface InstallScriptsOptions {
@@ -1847,12 +1882,25 @@ export interface InstallScriptsOptions {
 /**
  * Copy the scripts, save the Codex usage tool path, and render the charter that the copy skips.
  *
- * D-CHARTER-INSTALL-RENDER: a tree from `composeScripts` alone has no charter, so every caller outside this
- * module goes through here and none pairs the two steps by hand. The render is its own step, outside the
- * copy's catch-all, so its failure handling is the writer's own: a warning, never an abort.
+ * The charter is a separate step. Its writer warns if it cannot render the charter.
  */
 export async function installScripts(opts: InstallScriptsOptions): Promise<void> {
-  await composeScripts(opts.scriptsTarget);
+  try {
+    await composeScripts(opts.scriptsTarget);
+  } catch (error) {
+    const failure = error instanceof Error ? error as NodeJS.ErrnoException & { readonly dest?: string } : undefined;
+    const file = escapeName(failure?.dest ?? failure?.path ?? opts.scriptsTarget);
+    const reason = escapeName(failure?.message ?? '');
+    let message = `Could not install script file ${file}.`;
+    if (reason !== '') {
+      message = /[.!?]$/.test(reason) ? reason : `${reason}.`;
+      if (!reason.includes(file)) message += ` Script file: ${file}.`;
+    }
+    const advice = process.platform === 'win32' && (failure?.code === 'EBUSY' || failure?.code === 'EPERM')
+      ? 'Close the program that holds the file and run the same command again.'
+      : 'Correct the cause, then run the same command again.';
+    throw new Error(`${message} ${advice}`, { cause: error });
+  }
   const state = await installTokenmeterState(opts.devflowDir);
   const warning = state.ok ? state.value.warning : state.error;
   if (warning !== undefined) opts.warn(warning);
@@ -2054,6 +2102,106 @@ export async function resolveSkillSource(
   const shadowDir = path.join(devflowDir, 'skills', skillName);
   const shadow = await validateSkillShadow(shadowDir);
   return { dir: shadow === 'valid' ? shadowDir : skillSource, shadow };
+}
+
+function skillCopyExclusions(skill: string, source: string, switches: VariantSwitches): ReadonlySet<string> | undefined {
+  return switches.compliance ? undefined : complianceOffCopyExclusions(skill, source);
+}
+
+function requireRegularShadowFile(stat: Awaited<ReturnType<typeof fs.stat>>): void {
+  if (!stat.isFile()) {
+    throw Object.assign(new Error('Not a regular file'), { code: stat.isDirectory() ? 'EISDIR' : 'EINVAL' });
+  }
+}
+
+/** Read the source bytes without keeping a copy of the file in memory. */
+async function readShadowFile(source: string): Promise<void> {
+  requireRegularShadowFile(await fs.stat(source));
+  // A pipe substituted after stat must not block the open.
+  const file = await fs.open(source, constants.O_RDONLY | (constants.O_NONBLOCK || 0));
+  try {
+    const stat = await file.stat();
+    requireRegularShadowFile(stat);
+    if (!Number.isSafeInteger(stat.size) || stat.size < 0) {
+      throw Object.assign(new Error('File size is out of range'), { code: 'EFBIG' });
+    }
+    const buffer = Buffer.alloc(Math.min(stat.size || 1, 64 * 1024));
+    for (let remaining = stat.size || 1; remaining > 0;) {
+      const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, remaining), null);
+      if (bytesRead === 0) break;
+      remaining -= bytesRead;
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+export type SkillShadowReadResult =
+  | { readonly ok: true; readonly skillsRefused: boolean }
+  | { readonly ok: false; readonly kind: 'inspection'; readonly path: string; readonly code: string }
+  | { readonly ok: false; readonly kind: 'read'; readonly skill: string; readonly path: string; readonly code: string }
+  | { readonly ok: false; readonly kind: 'install-target'; readonly skill: string; readonly path: string };
+
+/** Full installs replace a skill link. A partial install only replaces it for a gated skill at converge. */
+async function willCopyShadow(root: string, skill: string, partial: boolean): Promise<boolean> {
+  if (VARIANT_AXES.some(axis => AXIS_GATED_SKILLS[axis].includes(skill))) return true;
+  const target = path.join(root, skillFolderName(skill));
+  if (!partial) return (await directoryState(target)) !== 'unusable';
+  if (skill === SKILL_REFS_SKILL_NAME) return (await referencesHostState(target)).kind !== 'refused';
+  return !(await isUnrealFolder(target));
+}
+
+/** Check the shadows init will use, after the backup session has listed them and before any write. */
+export async function checkSkillShadowReads(
+  options: Pick<FileCopyOptions, 'claudeDir' | 'devflowDir' | 'skillsMap' | 'switches' | 'isPartialInstall' | 'backups'>,
+): Promise<SkillShadowReadResult> {
+  const { claudeDir, devflowDir, skillsMap, switches, isPartialInstall, backups } = options;
+  const root = path.join(claudeDir, 'skills');
+  // Neither the install nor the converge writes through a link at the shared skills folder.
+  const inspected = await inspectDirectory(root);
+  if (!inspected.ok) return { ok: false, kind: 'inspection', path: root, code: inspected.code };
+  if (inspected.state === 'link' || inspected.state === 'unusable') return { ok: true, skillsRefused: true };
+
+  const listed = new Set(backups.listedFiles());
+  let realClaudeDir: string | undefined;
+  for (const skill of omitGatedSkills(skillsMap, switches).keys()) {
+    const shadowDir = path.join(devflowDir, 'skills', skill);
+    if ((await validateSkillShadow(shadowDir)) !== 'valid') continue;
+    if (!(await willCopyShadow(root, skill, isPartialInstall))) continue;
+
+    let current = claudeDir;
+    try {
+      realClaudeDir ??= await fs.realpath(claudeDir);
+    } catch (error) {
+      return { ok: false, kind: 'inspection', path: claudeDir, code: (error as NodeJS.ErrnoException).code ?? 'unknown error' };
+    }
+    const realRoot = realClaudeDir;
+    let conflict: string | undefined;
+    try {
+      await walkCopySource(shadowDir, skillCopyExclusions(skill, shadowDir, switches), {
+        async enterDirectory(source) {
+          current = source;
+          return true;
+        },
+        async file(source) {
+          current = source;
+          await readShadowFile(source);
+          const target = await fs.realpath(source);
+          const relative = path.relative(realRoot, target).split(path.sep).join('/');
+          // Apply the full install's list to partial installs too.
+          if (isContainedIn(realRoot, target) && listed.has(relative)) conflict ??= source;
+        },
+      });
+    } catch (error) {
+      return {
+        ok: false, kind: 'read', skill,
+        path: error instanceof CopySourceLimitError ? error.path : current,
+        code: (error as NodeJS.ErrnoException).code ?? 'unknown error',
+      };
+    }
+    if (conflict !== undefined) return { ok: false, kind: 'install-target', skill, path: conflict };
+  }
+  return { ok: true, skillsRefused: false };
 }
 
 /**
@@ -2943,8 +3091,9 @@ export async function installViaFileCopy(options: FileCopyOptions): Promise<Inst
     await copyDirectory(
       resolved.dir,
       skillTarget,
-      switches.compliance ? undefined : complianceOffCopyExclusions(skillName, resolved.dir),
+      skillCopyExclusions(skillName, resolved.dir, switches),
       report,
+      { name: skillName, warn },
     );
     if (resolved.shadow === 'valid') {
       report.shadowedSkills.push(skillName);

@@ -35,7 +35,7 @@ import { promisify } from 'node:util';
 import { CODE_MODE_PROXY_BLOCKER, CODE_MODE_TRAFFIC_BLOCKER } from '../src/core/code-mode.js';
 import { type ManifestData } from '../src/core/manifest.js';
 import { resolveRetiredScopeOption } from '../src/cli/commands/init.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -49,7 +49,7 @@ const MINIMAL_INIT = ['init', '--recommended', '--no-ambient', '--no-memory', '-
 function runInit(tmpHome: string, extraArgs: string[] = []): { status: number | null; stdout: string; stderr: string } {
   const result = spawnSync(
     process.execPath,
-    [CLI_PATH, ...MINIMAL_INIT, ...extraArgs],
+    managedCliArgs([CLI_PATH, ...MINIMAL_INIT, ...extraArgs]),
     {
       cwd: os.tmpdir(), // non-git dir → earlyGitRoot=null → no project discovery
       encoding: 'utf-8',
@@ -787,7 +787,7 @@ describe('init e2e — Code Mode convergence and warnings', () => {
       const proxyPath = path.join(tmpHome, '.devflow', 'proxy.json');
       await fs.writeFile(proxyPath, JSON.stringify({ enabled: !enabled, port: address.port }));
 
-      const { stdout, stderr } = await promisify(execFile)(process.execPath, [CLI_PATH, ...MINIMAL_INIT, '--proxy'], {
+      const { stdout, stderr } = await promisify(execFile)(process.execPath, managedCliArgs([CLI_PATH, ...MINIMAL_INIT, '--proxy']), {
         cwd: tmpHome, env: sandboxEnv(tmpHome), timeout: SUBPROCESS_TIMEOUT_MS,
       });
       const output = stdout + stderr;
@@ -842,13 +842,16 @@ function treePaths(root: string): string[] {
 function runCli(
   args: string[],
   home: string,
-  opts: { cwd: string; extraEnv?: Record<string, string> },
+  opts: { cwd: string; claudeConfigDir?: string; devflowDir?: string },
 ): { status: number | null; out: string } {
-  const r = spawnSync(process.execPath, [CLI_PATH, ...args], {
+  const r = spawnSync(process.execPath, managedCliArgs([CLI_PATH, ...args]), {
     cwd: opts.cwd,
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
-    env: sandboxEnv(home, opts.extraEnv ?? {}),
+    env: sandboxEnv(home, {
+      ...(opts.claudeConfigDir === undefined ? {} : { CLAUDE_CONFIG_DIR: opts.claudeConfigDir }),
+      ...(opts.devflowDir === undefined ? {} : { DEVFLOW_DIR: opts.devflowDir }),
+    }),
   });
   if (r.error) throw r.error;
   return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
@@ -949,10 +952,10 @@ describe('one home: init and uninstall under exported CLAUDE_CONFIG_DIR and DEVF
   });
 
   it('init installs into CLAUDE_CONFIG_DIR and $HOME/.devflow; uninstall removes from there; ~/.claude and DEVFLOW_DIR stay empty', async () => {
-    const env = { CLAUDE_CONFIG_DIR: configDir, DEVFLOW_DIR: canary };
+    const opts = { cwd: os.tmpdir(), claudeConfigDir: configDir, devflowDir: canary };
     const devflowDir = path.join(tmpHome, '.devflow');
 
-    const init = runCli(MINIMAL_INIT, tmpHome, { cwd: os.tmpdir(), extraEnv: env });
+    const init = runCli(MINIMAL_INIT, tmpHome, opts);
     expect(init.status, init.out).toBe(0);
 
     // TP-12: the Claude assets and settings land in CLAUDE_CONFIG_DIR...
@@ -967,7 +970,7 @@ describe('one home: init and uninstall under exported CLAUDE_CONFIG_DIR and DEVF
     expect(readdirSync(canary), 'an exported DEVFLOW_DIR is never written').toEqual([]);
 
     // TP-10: `--scope user` is the no-flag uninstall; plain `uninstall` is held strictly by install-snapshot.
-    const uninstall = runCli(['uninstall', '--scope', 'user', '--yes'], tmpHome, { cwd: os.tmpdir(), extraEnv: env });
+    const uninstall = runCli(['uninstall', '--scope', 'user', '--yes'], tmpHome, opts);
     expect(uninstall.status, uninstall.out).toBe(0);
     await expect(fs.access(path.join(configDir, 'agents', 'devflow'))).rejects.toThrow();
     await expect(fs.access(path.join(configDir, 'commands', 'devflow'))).rejects.toThrow();

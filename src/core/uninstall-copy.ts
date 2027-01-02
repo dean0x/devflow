@@ -1,7 +1,8 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { jsonFileText, writeFileAtomicExclusive } from './fs-atomic.js';
 import { readManifest, type ManifestData } from './manifest.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from './read-file-bytes.js';
 
 /**
  * @file uninstall-copy.ts
@@ -24,12 +25,10 @@ export function getUninstallCopyDir(devflowDir: string): string {
 }
 
 async function readIfPresent(filePath: string): Promise<string | null> {
-  try {
-    return await fs.readFile(filePath, 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
+  const read = await readRegularFileBytes(filePath, MAX_PREFLIGHT_FILE_BYTES);
+  if (read.ok) return read.bytes.toString('utf8');
+  if (read.code === 'ENOENT') return null;
+  throw new Error(`Could not read ${path.basename(filePath)} (${read.code}).`);
 }
 
 /** The settings file can hold credentials, so only the user can read the copies. */
@@ -40,7 +39,7 @@ function writeCopy(filePath: string, data: string): Promise<void> {
 function isJson(text: string | null): boolean {
   if (text === null) return false;
   try {
-    JSON.parse(text);
+    JSON.parse(jsonFileText(text));
     return true;
   } catch {
     return false;

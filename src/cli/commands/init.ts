@@ -1,3 +1,4 @@
+import { readSettingsForUpdate, readSettingsFile } from '../../core/fs-atomic.js';
 import { Command, Option } from 'commander';
 import { existsSync, promises as fs } from 'fs';
 import * as path from 'path';
@@ -5,13 +6,16 @@ import { execSync } from 'child_process';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
+import { checkWindowsGitBash } from '../../targets/claude-code/windows-git-bash.js';
 import { getGitRoot } from '../../core/git.js';
-import { detectLanguagePlugins } from '../../core/project-languages.js';
 import { updateArchiveBundle } from '../../core/archive-bundle.js';
-import { loadArchiveConsent } from '../../core/archive-consent.js';
 import { disableArchive, enableArchive, formatArchiveError, loadArchiveContext } from './archive.js';
-import { archiveSessionMessage, runArchiveStep } from './archive-prompts.js';
-import { clackNote, clackSelect } from './prompt-io.js';
+import { archiveSessionMessage } from './archive-prompts.js';
+import {
+  askArchiveQuestion, askDisplayQuestions, askInitQuestions, askPluginQuestion, askRulesQuestion,
+  askSafeDeleteQuestion, readSafeDeleteSetup, resolveKnowledgeOverride, resolveRoutingOverride,
+  type InitAnswers, type SafeDeleteAction,
+} from './init-questions.js';
 import { isSameLocation, withoutHomeRoots } from '../../core/same-location.js';
 import { pruneHookLogDirs, MAX_HOOK_LOG_DIRS, type LogDirPruneReport } from '../../core/hook-log-dirs.js';
 import { LEDGER_ROOT_TIMEOUT_MS, lookupLedgerRoot } from '../../core/ledger-root.js';
@@ -20,7 +24,10 @@ import { loadCurationMove, type MoveSkipReason } from '../../core/curation-move.
 import { describeMoveText, describeOutcome, runInitCurationMove, shownSkipAt, type InitCurationMoveReport } from './curation-move-step.js';
 import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move-io.js';
 import { describeEchoedValue } from '../../core/echo-value.js';
-import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
+import { checkSkillShadowReads, installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
+import { escapeName } from '../../targets/claude-code/install-backup.js';
+import { loadPackagedHashes } from '../../targets/claude-code/packaged-hashes.js';
+import { saveChangedFiles } from '../../targets/claude-code/save-changed.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
 import { formatDefaultSwitchLines, formatKeptLegacySkills, formatLinksSummary, formatOverlaySummary, formatSkillScopeSummary, formatTrackerAssetSummary, formatUnaskedDenyList, formatUnaskedPlugins, isPluginListUnchanged, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
@@ -29,6 +36,7 @@ import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/clau
 import { convergeTrackerArtifacts, SETUP_AGENT_NAME, type ConvergeTrackerArtifactsResult, type TrackerAgentState } from '../../targets/claude-code/tracker-install.js';
 import {
   installSettings,
+  configureWindowsTmpdir,
   installManagedSettings,
   installClaudeignore,
   hasClaudeignore,
@@ -45,10 +53,10 @@ import {
   type ClaudeignoreResult,
   type SecurityMode,
 } from '../../targets/claude-code/post-install.js';
-import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, partitionSelectablePlugins, WORKFLOW_ORDER, parsePluginSelection, resolveFeatureRedirect, FEATURE_OWNED_SKILLS, prefixSkillName, type PluginDefinition } from '../../core/plugins.js';
+import { CURATION_GATED_AGENTS, DEVFLOW_PLUGINS, LEGACY_PLUGIN_NAMES, registeredPluginNames, buildAssetMaps, buildScopedSkillsMap, buildRulesMap, WORKFLOW_ORDER, FEATURE_OWNED_SKILLS, prefixSkillName } from '../../core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
-import { detectPlatform, getSafeDeleteInfo, hasSafeDelete, safeDeleteTargets, type SafeDeleteInfo } from '../../core/safe-delete.js';
-import { combineSafeDeleteStates, readSafeDeleteState, setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
+import type { SafeDeleteInfo } from '../../core/safe-delete.js';
+import { setUpSafeDelete, type ProfileChange, type SafeDeleteState } from '../../core/safe-delete-install.js';
 import { convergeAmbientHooks } from './ambient.js';
 import { convergeMemoryHooks, drainMemoryQueue, formatMemoryNotDrained, workingMemoryNote, type MemoryQueueDrain } from './memory.js';
 import { addCaptureHooks, captureHookState, removeCaptureHooks, removeCaptureHooksFromSettings, type CaptureCleanupIO, type CaptureCleanupResult } from './capture.js';
@@ -62,6 +70,10 @@ import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, t
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
 import { limitHere } from '../../core/windows-limits.js';
+import { firstSymbolicLink } from '../../core/linked-path.js';
+import { getMemoryDir, getPendingTurnsPath, getPendingTurnsProcessingPath } from '../../core/project-paths.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { probeTrackedArea } from '../../core/tracked-areas.js';
 import { launchRefreshAfterInit } from '../../provider-session-start.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
@@ -78,16 +90,9 @@ import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code
 import { writeManagedConfig, readConfigIfPresent, DEFAULT_CONFIG, type FeatureConfig, type ManagedConfigWriteError } from '../../core/feature-config.js';
 import { drainDisabledCurationQueue, formatCurationNotDrained, type CurationQueueDrain } from '../../core/curation-queue-cleanup.js';
 import { removeManagedDenyList, describeManagedDenyRemoval } from './security.js';
-import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall, resolveUnaskedPlugins } from './init-seed.js';
+import { resolveInitSeed, applyCliToggles, resolveResetGatedInputs, resolvePluginsToInstall } from './init-seed.js';
 import { parseFrameworkList, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
-import {
-  formatComplianceSummary,
-  frameworkChoices,
-  FRAMEWORK_SELECT_MESSAGE,
-  shouldRunComplianceStep,
-  runComplianceStep,
-  buildClackCompliancePrompts,
-} from './compliance-prompts.js';
+import { formatComplianceSummary } from './compliance-prompts.js';
 import { shouldRunBehaviorStep, runBehaviorStep, buildClackBehaviorPrompts } from './behavior-prompts.js';
 import { convergeBehaviorFromManifest } from '../../targets/claude-code/behavior-install.js';
 import {
@@ -100,25 +105,8 @@ import {
   type TrackerProvider,
   type TrackerResult,
 } from '../../core/tracker.js';
-import {
-  formatTrackerSummary,
-  shouldRunTrackerStep,
-  runTrackerStep,
-  buildClackTrackerPrompts,
-  type TrackerStepMessage,
-} from './tracker-prompts.js';
-import {
-  buildClackGateLevelPrompts,
-  carriedGateLevel,
-  formatGateLevelRow,
-  formatGateLevelSummary,
-  readStoredGateLevel,
-  readStoredGateState,
-  resolveGateLevelForInit,
-  resolveGateLevelInitState,
-  type GateLevelDecision,
-  type StoredGateLevel,
-} from './gate-level-prompts.js';
+import { formatTrackerSummary } from './tracker-prompts.js';
+import { formatGateLevelRow, formatGateLevelSummary, readStoredGateLevel, readStoredGateState, resolveGateLevelInitState, type StoredGateLevel } from './gate-level-prompts.js';
 import type { GateLevel } from '../../core/gate-level.js';
 import {
   shouldRunAttributionStep,
@@ -303,9 +291,6 @@ function reportInitAgentReapply(result: ReapplyResult, verbose: boolean): LinkRe
   return links;
 }
 
-/** What this run does to the safe-delete block: decided before the install, carried out after it. */
-export type SafeDeleteAction = 'install' | 'upgrade' | 'skip';
-
 /**
  * The project roots init writes per-project files into and migrates (D37): every
  * project discovered from Claude's history, else the current repository, else
@@ -420,32 +405,6 @@ export function formatSafeDeleteStatus(input: {
 export { addContextHook, removeContextHook, hasContextHook };
 
 /**
- * Combine workflow and language selections into a single plugin list.
- * Returns the merged array and whether a valid (non-empty) selection was made.
- *
- * Pure function — no I/O, no side effects; extracted for testability.
- */
-export function combineSelection(
-  workflowSelected: string[],
-  languageSelected: string[],
-): { plugins: string[]; accepted: boolean } {
-  const plugins = [...workflowSelected, ...languageSelected];
-  return { plugins, accepted: plugins.length > 0 };
-}
-
-/**
- * Returns true when the selection loop should retry: selection was empty and
- * the attempt ceiling has not been reached. Returns false when accepted or
- * when attempts are exhausted (caller should exit).
- *
- * Pure function — no I/O, no side effects; extracted for testability.
- */
-export function shouldRetry(attempt: number, maxAttempts: number, accepted: boolean): boolean {
-  if (accepted) return false;
-  return attempt < maxAttempts;
-}
-
-/**
  * Parse the --compliance / --no-compliance CLI option into a compliance override.
  *
  * Pure function — no I/O, no side effects; extracted for testability.
@@ -502,28 +461,6 @@ export function resolveTrackerInitState(
   const parsed = parseTrackerId(trackerOption);
   if (!parsed.ok) return { ok: false, error: parsed.error };
   return { ok: true, value: { provider: parsed.value } };
-}
-
-/**
- * The outcome line for a provider that arrived as `--tracker <id>`.
- *
- * D-TRACKER-CLI-SURFACE: the Advanced path prints no end-of-wizard
- * summary, and `--tracker` suppresses the wizard step that would otherwise
- * print one, so the CLI-override arm is the only place the selection can
- * surface there. Without this line `devflow init --advanced --tracker jira`
- * changes the machine-wide provider with nothing on screen — the same
- * unreachable-step failure the wizard gate exists to prevent, arrived at from
- * the flag side. Recommended already has its surface in the summary note's
- * Tracker row; both paths or the step is invisible on one.
- *
- * Pure — the caller renders. The summary half is `formatTrackerSummary`, the one
- * spelling every tracker surface shares.
- */
-export function trackerOverrideMessage(provider: TrackerProvider): TrackerStepMessage {
-  return {
-    level: provider === DEFAULT_TRACKER_PROVIDER ? 'info' : 'success',
-    text: `Tracker: ${formatTrackerSummary(provider)}`,
-  };
 }
 
 /** What init prints for the CLAUDE.md import audit: a note naming what is flagged, a degraded line, or neither. */
@@ -643,8 +580,7 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   const provider = manifestData.features.tracker.provider;
   const messages: InitLifecycleMessage[] = [];
 
-  // The gate. Non-fatal for the install (which has already succeeded) but
-  // decisive for the tracker artifacts: an unpersisted selection converges none
+  // The tracker depends on a saved selection. An unpersisted selection converges none
   // of them, so the on-disk state stays internally consistent and the next
   // `devflow init` retries the whole transition from an unchanged starting point.
   try {
@@ -652,7 +588,9 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   } catch (error) {
     messages.push({
       level: 'warn',
-      text: `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
+      text: process.platform === 'win32'
+        ? `Failed to write installation manifest: ${fileFailureDetails(path.join(devflowDir, 'manifest.json'), error)}`
+        : `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
     });
     messages.push({
       level: 'warn',
@@ -878,6 +816,44 @@ export interface DisabledQueueDrainIO {
 
 const defaultQueueDrainIO: DisabledQueueDrainIO = { drainMemoryQueue, drainCurationQueue: drainDisabledCurationQueue };
 
+async function waitingMemoryLines(gitRoot: string): Promise<readonly string[]> {
+  const { answer } = await probeTrackedArea(gitRoot, 'memory');
+  if (answer !== 'untracked') return [formatMemoryNotDrained({ drained: false, skipped: answer })];
+  const memoryDir = getMemoryDir(gitRoot);
+  const clear = 'Run `devflow memory --clear` to remove waiting prompts. With no terminal, it clears all projects.';
+  try {
+    const linked = await firstSymbolicLink([path.dirname(memoryDir), memoryDir]);
+    if (linked !== null) return [formatMemoryNotDrained({ drained: false, linkedFolder: linked })];
+  } catch {
+    return [`Could not check the memory folder at ${escapeName(memoryDir)}.`];
+  }
+  const lines: string[] = [];
+  for (const file of [getPendingTurnsPath(gitRoot), getPendingTurnsProcessingPath(gitRoot)]) {
+    let count = 0;
+    let hasText = false;
+    const result = await readRegularFileBytes(file, MAX_PREFLIGHT_FILE_BYTES, { noFollow: true, onChunk(bytes) {
+      for (const byte of bytes) {
+        if (byte === 10) {
+          if (hasText) count++;
+          hasText = false;
+        } else if (byte !== 13) {
+          hasText = true;
+        }
+      }
+    } });
+    if (!result.ok) {
+      if (result.code !== 'ENOENT' && result.code !== 'ENOTDIR') {
+        lines.push(`Could not count waiting prompts in ${escapeName(file)} (${escapeName(result.code)}).`);
+      }
+      continue;
+    }
+    if (hasText) count++;
+    if (count > 0) lines.push(`Kept ${count} waiting ${count === 1 ? 'prompt' : 'prompts'} in ${escapeName(file)}.`);
+  }
+  if (lines.length > 0) lines.push(clear);
+  return lines;
+}
+
 /**
  * Drain this repo's memory and curation queues for each feature init switched
  * off, so stale turns are not processed on a future re-enable — the same drains
@@ -913,6 +889,7 @@ export async function drainDisabledFeatureQueues(
     gitRoot: string | null;
     ledgerRoot: string | null;
     memoryEnabled: boolean;
+    keepMemoryQueue?: boolean;
     curationEnabled: boolean;
     manifestWritten: boolean;
     shownSkip?: MoveSkipReason | null;
@@ -920,17 +897,21 @@ export async function drainDisabledFeatureQueues(
   io: DisabledQueueDrainIO = defaultQueueDrainIO,
 ): Promise<readonly string[]> {
   if (!opts.manifestWritten) return [];
-  const refused: string[] = [];
+  const notices: string[] = [];
   if (!opts.memoryEnabled && opts.gitRoot !== null) {
-    const memory = await io.drainMemoryQueue(opts.gitRoot);
-    if (!memory.drained) refused.push(formatMemoryNotDrained(memory));
+    if (opts.keepMemoryQueue) {
+      notices.push(...await waitingMemoryLines(opts.gitRoot));
+    } else {
+      const memory = await io.drainMemoryQueue(opts.gitRoot);
+      if (!memory.drained) notices.push(formatMemoryNotDrained(memory));
+    }
   }
   if (!opts.curationEnabled && opts.ledgerRoot !== null) {
     const curation = await io.drainCurationQueue(opts.ledgerRoot);
-    if (!curation.drained) refused.push(formatCurationNotDrained(curation, opts.shownSkip ?? null));
-    else if (curation.warning !== undefined) refused.push(curation.warning);
+    if (!curation.drained) notices.push(formatCurationNotDrained(curation, opts.shownSkip ?? null));
+    else if (curation.warning !== undefined) notices.push(curation.warning);
   }
-  return refused;
+  return notices;
 }
 
 /** What init prints when the install stops in the middle: the files it wrote stay on disk. */
@@ -959,6 +940,7 @@ export async function settleManifestStep<T>(input: {
   readonly settingsPath: string;
   readonly gitRoot: string | null;
   readonly memoryEnabled: boolean;
+  readonly keepMemoryQueue?: boolean;
   readonly curationEnabled: boolean;
   readonly curationMove: Pick<InitCurationMoveReport, 'leftAlone'>;
 }, io: ManifestSettlementIO): Promise<
@@ -971,8 +953,8 @@ export async function settleManifestStep<T>(input: {
   let captureMayBeOn = false;
   if (value === null) {
     io.stopSpinner();
-    const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock.error, 'init');
-    io.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
+    const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock, 'init');
+    io.error(`${reason}\n${lock.ok ? 'Init ran in part. ' : ''}Devflow installed files. Run \`devflow init\` again to finish.`);
     io.setExitCode(1);
 
     if (!persisted && !priorReadable) {
@@ -996,8 +978,8 @@ export async function settleManifestStep<T>(input: {
       const drainRoot = await io.lookupDrainLedgerRoot({ gitRoot, curationEnabled, manifestWritten: persisted });
       if (drainRoot.warning !== null) io.warn(drainRoot.warning);
       const refused = await drainDisabledFeatureQueues({
-        gitRoot, ledgerRoot: drainRoot.ledgerRoot, memoryEnabled, curationEnabled, manifestWritten: persisted,
-        shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
+        gitRoot, ledgerRoot: drainRoot.ledgerRoot, memoryEnabled, keepMemoryQueue: input.keepMemoryQueue,
+        curationEnabled, manifestWritten: persisted, shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
       }, io.drain);
       for (const line of refused) io.warn(line);
     },
@@ -1183,8 +1165,40 @@ async function discoverRepoRoots(claudeDir: string, homeDir: string): Promise<st
   return withoutHomeRoots(await discoverProjectGitRoots(claudeDir), homeDir);
 }
 
+export async function hasJqOnWindows(
+  searchPath: string,
+  isFile: (file: string) => Promise<boolean> = file => fs.stat(file).then(stat => stat.isFile(), () => false),
+): Promise<boolean> {
+  const windows = path.win32;
+  for (const entry of searchPath.split(windows.delimiter)) {
+    const dir = entry.replace(/^"([^"]*)"$/, '$1');
+    if (!windows.isAbsolute(dir) || windows.parse(dir).root.length < 2) continue;
+    if (await isFile(windows.join(dir, 'jq.exe')) || await isFile(windows.join(dir, 'jq'))) return true;
+  }
+  return false;
+}
+
+function fileFailureDetails(file: string, error: unknown): string {
+  if (process.platform !== 'win32') return error instanceof Error ? error.message : String(error);
+  const label = escapeName(file);
+  if (error instanceof SyntaxError) return `${label} is not valid JSON`;
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+  return `${label} (${typeof code === 'string' && /^E[A-Z0-9_]{1,24}$/.test(code) ? code : 'UNKNOWN'})`;
+}
+
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function checkInitUpdateLock(devflowDir: string): Promise<boolean> {
+  if (process.platform !== 'win32') return true;
+  const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
+  const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded', requireRelease: true }, () => undefined);
+  if (created) await fs.rmdir(devflowDir).catch(() => { /* Leave any new entries in place. */ });
+  if (lock.ok || lock.error !== 'refused') return true;
+  p.log.error(proxyUpdateLockMessage(lock, 'init'));
+  process.exitCode = 1;
+  return false;
 }
 
 export const initCommand = new Command('init')
@@ -1194,27 +1208,27 @@ export const initCommand = new Command('init')
   .option('--plugin <names>', 'Install specific plugin(s), comma-separated (e.g., implement,code-review)')
   .option('--ambient', 'Enable ambient mode (orchestrator charter + per-prompt reminder)')
   .option('--no-ambient', 'Disable ambient mode')
-  .option('--memory', 'Enable working memory (session context preservation)')
+  .option('--memory', 'Enable working memory (session context preservation; not available on Windows)')
   .option('--no-memory', 'Disable working memory hooks')
   .option('--hud', 'Enable HUD (git info, context usage, session stats)')
   .option('--no-hud', 'Disable HUD status line')
-  .option('--knowledge', 'Enable feature knowledge bases')
+  .option('--knowledge', 'Enable feature knowledge bases (not available on Windows)')
   .option('--no-knowledge', 'Disable feature knowledge bases')
   .option('--curation', 'Enable curation (decision/pitfall tracking)')
   .option('--no-curation', 'Disable curation (decision/pitfall tracking)')
   .option('--rules', 'Enable rules (always-on engineering principles)')
   .option('--no-rules', 'Disable rules')
-  .option('--proxy', 'Enable external model routing (GPT models via your OpenAI/Codex subscription)')
+  .option('--proxy', 'Enable external model routing (GPT models via your OpenAI/Codex subscription; not available on Windows)')
   .option('--no-proxy', 'Disable external model routing')
   .option('--behavior', 'Enable the behavior rule (agents reply in ASD-STE100 Simplified Technical English; off by default)')
   .option('--no-behavior', 'Disable the behavior rule')
   .option('--compliance <list>', 'Enable compliance with comma-separated framework IDs (e.g., gdpr,hipaa); installs the steps that post evidence and summaries to GitHub or a tracker')
   .option('--no-compliance', 'Disable compliance (removes the rule and every step that posts evidence or summaries to GitHub or a tracker; the skill and framework references stay installed; frameworks remembered for re-enable)')
-  .option('--archive', 'Turn on the optional session archive for this computer')
+  .option('--archive', 'Turn on the optional session archive for this computer (macOS and Linux only)')
   .option('--no-archive', 'Turn off the session archive and keep the stores')
   .option('--tracker <id>', 'The machine\'s default issue tracker provider: github, jira, or linear')
   .option('--gate-level <full|standard|lean>', 'The machine\'s default gate level: full, standard, or lean (skips the gate level prompt)')
-  .option('--security <mode>', 'Security deny list location: user, managed, or none', /^(user|managed|none)$/i)
+  .option('--security <mode>', 'Security deny list location: user, managed, or none (managed uses user settings on Windows)', /^(user|managed|none)$/i)
   .option('--hud-only', 'Install only the HUD (no plugins, hooks, or extras); cannot be used with --reset or --gate-level')
   .option('--recommended', 'Ask nothing: keep the saved settings, or use the defaults and the language plugins that fit this project')
   .option('--advanced', 'Show all configuration prompts')
@@ -1270,11 +1284,28 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
     const { homeDir, claudeDir, devflowDir } = resolvedPaths.value;
+    if (path.sep === path.win32.sep) {
+      const check = checkWindowsGitBash(homeDir);
+      if (!check.ok) {
+        p.log.error(check.error);
+        process.exitCode = 1;
+        return;
+      }
+      if (check.value) p.log.warn(check.value);
+    }
     const target = getInstallTarget(claudeDir);
+    const checkedSettings = await readSettingsForUpdate(target.settingsPath, { beforeChanges: true });
+    if (!checkedSettings.ok) {
+      p.log.error(checkedSettings.error);
+      process.exitCode = 1;
+      return;
+    }
+    const earlySettingsJson = checkedSettings.text;
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)
     if (options.hudOnly) {
+      if (!await checkInitUpdateLock(devflowDir)) return;
       // Save HUD config
       const existingHud = loadHudConfig();
       saveHudConfig({ ...existingHud, enabled: true });
@@ -1282,16 +1313,10 @@ export const initCommand = new Command('init')
       // Update statusLine in settings.json
       const { settingsPath } = target;
       try {
-        let content: string;
-        try {
-          content = await fs.readFile(settingsPath, 'utf-8');
-        } catch {
-          content = '{}';
-        }
-        const updated = addHudStatusLine(content, devflowDir);
+        const updated = addHudStatusLine(earlySettingsJson ?? '{}', devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
-        p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
+        p.log.error(`Failed to update settings: ${fileFailureDetails(settingsPath, error)}`);
         process.exit(1);
       }
 
@@ -1332,7 +1357,13 @@ export const initCommand = new Command('init')
           buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), hudStoredGate.value),
         );
         hudManifestWritten = true;
-      } catch { /* non-fatal */ }
+      } catch { /* A non-Windows install can still use the HUD. */ }
+      if (process.platform === 'win32' && !hudManifestWritten) {
+        p.log.error('Could not save the install record.');
+        p.log.info(INCOMPLETE_INSTALL_HELP);
+        process.exitCode = 1;
+        return;
+      }
       if (hudStoredGate.origin !== 'manifest') {
         logSummaryLines(formatGateLevelSummary({
           level: hudStoredGate.value,
@@ -1405,10 +1436,6 @@ export const initCommand = new Command('init')
     const earlyProjectConfig: FeatureConfig | null = gitRoot
       ? await readConfigIfPresent(gitRoot)
       : null;
-    let earlySettingsJson: string | null = null;
-    try {
-      earlySettingsJson = await fs.readFile(target.settingsPath, 'utf-8');
-    } catch { /* settings.json absent — treated as empty */ }
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
     // preservation, upgrade messaging, and security deny-state detection. resolveResetGatedInputs
@@ -1464,126 +1491,24 @@ export const initCommand = new Command('init')
     // --recommended asks nothing, also in a terminal.
     const canAsk = process.stdin.isTTY === true && !options.recommended;
 
-    // Select plugins to install
-    let selectedPlugins: string[] = [];
-    let projectLanguages: string[] = [];
-    if (options.plugin) {
-      // Friendly redirect for retired feature plugins (e.g. devflow-compliance → `devflow compliance`).
-      // Strip retired names, emit the notice, and continue with the remaining plugins so that a
-      // mixed list like `devflow-implement,devflow-compliance` still installs devflow-implement.
-      // Exit 0 only when nothing non-retired remains (compliance-only invocation).
-      const rawNames = options.plugin.split(',').map((s: string) => s.trim());
-      const redirect = resolveFeatureRedirect(rawNames);
-      if (redirect.notice) {
-        p.log.info(redirect.notice);
-      }
-      if (redirect.remaining.length === 0) {
+    const plugins = await askPluginQuestion({
+      canAsk, seed, hasSavedSeed: seedManifest !== null, gitRoot, override: options.plugin,
+    });
+    switch (plugins.kind) {
+      case 'cancelled':
+        p.cancel('Installation cancelled.');
         process.exit(0);
-      }
-      const { selected, invalid } = parsePluginSelection(redirect.remaining.join(','), DEVFLOW_PLUGINS);
-      selectedPlugins = selected;
-
-      if (invalid.length > 0) {
-        p.log.error(`Unknown plugin(s): ${invalid.join(', ')}`);
+      case 'no-plugins':
+        p.cancel('Installation cancelled — no plugins selected.');
+        process.exit(0);
+      case 'redirected':
+        process.exit(0);
+      case 'invalid':
+        p.log.error(`Unknown plugin(s): ${plugins.invalid.join(', ')}`);
         p.log.info(`Valid plugins: ${DEVFLOW_PLUGINS.map(pl => pl.name).join(', ')}`);
         process.exit(1);
-      }
-    } else if (canAsk) {
-      // Short hints to prevent overflow in multiselect — full descriptions live in plugins.ts
-      const pluginHints: Record<string, string> = {
-        'devflow-plan': 'gap analysis, design review',
-        'devflow-implement': 'code, validate, self-review, PR',
-        'devflow-code-review': 'parallel specialized Review agents',
-        'devflow-resolve': 'fix review issues by risk',
-        'devflow-debug': 'competing hypotheses',
-        'devflow-explore': 'codebase exploration + knowledge bases',
-        'devflow-research': 'multi-type research with synthesis',
-        'devflow-release': 'adaptive release with learned config',
-        'devflow-self-review': 'Polish agent + Harden agent',
-        'devflow-bug-analysis': 'proactive bug finding, post-pipeline',
-        'devflow-typescript': 'TypeScript patterns',
-        'devflow-react': 'React patterns',
-        'devflow-accessibility': 'WCAG compliance',
-        'devflow-ui-design': 'typography, color, spacing',
-        'devflow-go': 'Go patterns',
-        'devflow-java': 'Java patterns',
-        'devflow-python': 'Python patterns',
-        'devflow-rust': 'Rust patterns',
-      };
-
-      const { workflow, language } = partitionSelectablePlugins(DEVFLOW_PLUGINS);
-
-      const toChoice = (pl: PluginDefinition) => ({
-        value: pl.name,
-        label: pl.name.replace('devflow-', ''),
-        hint: pluginHints[pl.name] ?? pl.description,
-      });
-
-      const workflowChoices = workflow.map(toChoice);
-      const languageChoices = language.map(toChoice);
-
-      // Pre-seed from prior state: if this is a re-init, seed.workflowPlugins carries the prior selection;
-      // on fresh installs it defaults to the non-optional workflow plugins.
-      const workflowInitialValues = seed.workflowPlugins;
-
-      // Bounded selection loop — max 3 attempts (reliability rule: no unbounded loops)
-      const MAX_ATTEMPTS = 3;
-      let attempts = 0;
-
-      while (attempts < MAX_ATTEMPTS) {
-        attempts++;
-
-        // Step 1 — Workflow plugins (skip if empty bucket)
-        let workflowSelected: string[] = [];
-        if (workflowChoices.length > 0) {
-          const step1 = await p.multiselect({
-            message: 'Step 1 — Workflow plugins',
-            options: workflowChoices,
-            initialValues: workflowInitialValues,
-            required: false,
-          });
-          if (p.isCancel(step1)) {
-            p.cancel('Installation cancelled.');
-            process.exit(0);
-          }
-          workflowSelected = step1;
-        }
-
-        // Step 2 — Language plugins (skip if empty bucket)
-        let languageSelected: string[] = [];
-        if (languageChoices.length > 0) {
-          const step2 = await p.multiselect({
-            message: 'Step 2 — Language & ecosystem plugins',
-            options: languageChoices,
-            // Pre-seed from prior state (empty array on fresh installs)
-            initialValues: seed.languagePlugins,
-            required: false,
-          });
-          if (p.isCancel(step2)) {
-            p.cancel('Installation cancelled.');
-            process.exit(0);
-          }
-          languageSelected = step2;
-        }
-
-        const { plugins: combined, accepted } = combineSelection(workflowSelected, languageSelected);
-
-        if (accepted) {
-          selectedPlugins = combined;
-          break;
-        }
-
-        if (!shouldRetry(attempts, MAX_ATTEMPTS, accepted)) {
-          p.cancel('Installation cancelled — no plugins selected.');
-          process.exit(0);
-        }
-        p.log.warn('Select at least one plugin.');
-      }
-    } else {
-      projectLanguages = gitRoot === null
-        ? []
-        : await detectLanguagePlugins(gitRoot, partitionSelectablePlugins(DEVFLOW_PLUGINS).language);
-      selectedPlugins = resolveUnaskedPlugins(seedManifest === null ? null : seed, projectLanguages, DEVFLOW_PLUGINS);
+      case 'resolved':
+        break;
     }
 
     // ╭──────────────────────────────────────────────────────────╮
@@ -1634,19 +1559,15 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
 
-    const archiveConsent = loadArchiveConsent();
-    const savedArchive = archiveConsent.ok ? archiveConsent.value.readConsent(devflowDir) : undefined;
-    const priorArchive = savedArchive?.ok === true && savedArchive.value.kind === 'valid' ? savedArchive.value.consent : undefined;
-    const archiveChoice = await runArchiveStep({
+    const archive = await askArchiveQuestion({
+      devflowDir,
       mode: useRecommended ? 'recommended' : 'advanced',
       modePromptShown,
       isTTY: process.stdin.isTTY === true,
-      current: priorArchive?.all === true,
-      hasEnabledProject: Object.values(priorArchive?.projects ?? {}).some(entry => entry.state === 'on'),
       reset: options.reset === true,
       override: options.archive,
-    }, { note: clackNote, select: clackSelect, info: p.log.info, warn: p.log.warn });
-    if (archiveChoice.kind === 'cancel') {
+    });
+    if (archive.kind === 'cancel') {
       p.cancel('Installation cancelled.');
       process.exit(0);
     }
@@ -1654,24 +1575,13 @@ export const initCommand = new Command('init')
     // Feature toggles — seeded from prior state (fresh installs use registry defaults via seed)
     let ambientEnabled = seed.features.ambient;
     let memoryEnabled = seed.features.memory;
-    let hudEnabled = seed.features.hud;
-    let knowledgeEnabled = seed.features.knowledge;
     let curationEnabled = seed.features.curation;
-    let rulesEnabled = seed.features.rules;
-    // proxy: Advanced-only; Recommended path carries seed value unchanged.
-    // Fresh installs → false (FEATURE_DEFAULTS.proxy). Re-inits → prior manifest value.
-    // --reset → false (resolveResetGatedInputs null-seeds the manifest).
-    // Where a part can not run (D-WINDOWS-LIMITS), its choice is always "off", and no step asks.
-    const routingLimit = limitHere('routing');
-    if (options.proxy === true && routingLimit !== null) p.log.warn(routingLimit);
-    let proxyEnabled = seed.features.proxy;
-    let proxyChoice = routingLimit === null ? options.proxy : false;
+    const routing = resolveRoutingOverride(options.proxy, p.log.warn);
     const memoryLimit = limitHere('memory');
     if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
     const memoryOption = memoryLimit === null ? options.memory : false;
-    const knowledgeLimit = limitHere('knowledge');
-    if (options.knowledge === true && knowledgeLimit !== null) p.log.warn(knowledgeLimit);
-    const knowledgeOption = knowledgeLimit === null ? options.knowledge : false;
+    const knowledge = resolveKnowledgeOverride(options.knowledge, p.log.warn);
+    const displayOverrides = { hud: options.hud, knowledge };
     // behavior (D-BEHAVIOR-OPT-IN): opt-in, manifest-group like proxy. Fresh installs and --reset
     // → false (FEATURE_DEFAULTS.behavior); re-inits and the Recommended path keep the prior
     // manifest value; only --behavior/--no-behavior and the Advanced wizard change it.
@@ -1680,32 +1590,10 @@ export const initCommand = new Command('init')
     // manifest has none, and under --reset), and no flag or wizard step changes it. `devflow tdd`
     // is the only command that changes the value; `init --reset` turns it back on.
     const tddEnabled = seed.features.tdd;
-    // compliance: manifest-group (like proxy); seed from prior manifest value.
-    // CLI override applied below in both Recommended and Advanced paths.
-    let complianceEnabled = seed.features.compliance.enabled;
-    let complianceFrameworks = seed.features.compliance.frameworks;
-    // tracker: manifest-group (like proxy and compliance); seed from prior manifest.
-    // CLI override applied below in both Recommended and Advanced paths.
-    let trackerProvider: TrackerProvider = seed.features.tracker.provider;
     // The tracker tool servers (D-TRACKER-SERVER-ALLOWLIST) are set by `devflow tracker --servers`
     // alone, so init carries the prior value through untouched: it stamps the installed agents
     // with it and writes it back to the manifest. Absent stays absent (the default list).
     const trackerServers = seed.features.tracker.servers;
-    // The machine gate level (features.gateLevel), shared with `devflow gates --set`. The seed holds
-    // it raw: `undefined` only for an absent key or a --reset seed, a malformed value or `null` as
-    // stored. When readManifest() returned none, the raw level (`storedGate`, read above) stands in
-    // for the seed, as `carriedGateLevel` decides. It stays raw unless --gate-level or the wizard
-    // step sets it, so a plain init never defaults, narrows or heals it; the full manifest write
-    // below then leaves an absent key out. Each wizard path assigns the decision `runGateLevelStepAt`
-    // makes; that is the only precedence site (--gate-level, then the wizard answer, then this
-    // carried level), and `carried` says whether the level is still the carried one.
-    const carriedGate = carriedGateLevel({
-      manifest: existingManifest,
-      reset: !!options.reset,
-      stored: storedGate,
-      seedLevel: seed.features.gateLevel,
-    });
-    let gateDecision: GateLevelDecision = { level: carriedGate.value, carried: true };
     let enabledFlags: FlagsRecord = { ...seed.flags };
     // viewModeExplicit: true when --reset is passed; signals resolveFinalViewMode to let the
     // seed-time view-mode win over an externally-set value in settings.json.
@@ -1714,174 +1602,59 @@ export const initCommand = new Command('init')
     let viewModeExplicit = !!options.reset;
     let claudeignoreEnabled = !!gitRoot;
     let discoveredProjects: string[] = [];
-    let safeDeleteAction: SafeDeleteAction = 'skip';
     // Security mode is resolved from flag + manifest + detected reality via resolveSecurityAction.
     // The final value is written to the manifest and consumed by the dedicated security step.
+    const managedLimit = limitHere('managed');
     let securityMode: SecurityMode = 'user'; // placeholder; overwritten below by resolve
     let managedSettingsConfirmed = false;
 
-    /**
-     * Run the tracker wizard step for one wizard path.
-     *
-     * D-TRACKER-CALLSHAPE: both paths share one gate (shouldRunTrackerStep), one
-     * cancel idiom and one prompt adapter; they differ only in the mode they
-     * declare, the provider they seed from, and whether the step's own outcome
-     * line is emitted. Holding all three differences as parameters keeps the
-     * shared half single-sourced, so the paths cannot drift the way two
-     * hand-copied call sites do.
-     *
-     * Returns the chosen state, or undefined when the gate declined to run — the
-     * caller then owns the CLI-override fallback, which is the only other way the
-     * provider can change on that path.
-     */
-    const runTrackerStepAt = async (
-      mode: 'recommended' | 'advanced',
-      seedProvider: TrackerProvider,
-      emitMessages: boolean,
-    ): Promise<TrackerFeatureState | undefined> => {
-      if (!shouldRunTrackerStep({
-        mode,
-        modePromptShown,
-        isTTY: process.stdin.isTTY,
-        hasCliOverride: cliTrackerOverride !== undefined,
-      })) {
-        return undefined;
-      }
-      const trackerStep = await runTrackerStep({
-        seed: { provider: seedProvider },
-        prompts: buildClackTrackerPrompts(),
-      });
-      if (trackerStep.kind === 'cancelled') {
-        p.cancel('Installation cancelled.');
-        process.exit(0);
-      }
-      if (emitMessages) {
-        for (const msg of trackerStep.messages) {
-          if (msg.level === 'success') p.log.success(msg.text);
-          else p.log.info(msg.text);
-        }
-      }
-      return trackerStep.state;
+    const questionInput = {
+      archive, modePromptShown, isTTY: process.stdin.isTTY,
+      seed: seed.features, manifest: existingManifest, reset: !!options.reset, storedGate,
+      overrides: { routing, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel },
     };
+    let answers: InitAnswers;
 
-    /**
-     * Decide the machine gate level for one wizard path: --gate-level, else the wizard step
-     * (gated on modePromptShown), else the stored value untouched. The step's outcome line is
-     * the post-install gate level summary row, on both paths.
-     *
-     * Returns the decision, the level raw as `resolveGateLevelForInit` returns it and whether it
-     * is the carried stored level. The caller assigns it to `gateDecision`: that value is the
-     * only precedence decision, and nothing after the call revises it.
-     */
-    const runGateLevelStepAt = async (mode: 'recommended' | 'advanced'): Promise<GateLevelDecision> => {
-      const outcome = await resolveGateLevelForInit({
-        cliLevel: cliGateLevel,
-        stored: gateDecision.level,
-        storedOrigin: carriedGate.origin,
-        mode,
-        modePromptShown,
-        isTTY: process.stdin.isTTY,
-        prompts: buildClackGateLevelPrompts(),
-      });
-      if (outcome.kind === 'cancelled') {
-        p.cancel('Installation cancelled.');
-        process.exit(0);
-      }
-      return { level: outcome.level, carried: outcome.carried };
-    };
-
-    // Safe-delete detection (both paths need this)
-    const platform = detectPlatform();
-    const safeDeleteInfo = getSafeDeleteInfo(platform);
-    // On Windows the function can not reach a Claude Code session, so init does not offer it there.
-    const safeDeleteAvailable = platform !== 'windows' && hasSafeDelete(platform);
-    const safeDeleteFiles = safeDeleteTargets();
-    const safeDeletePaths = safeDeleteFiles.map(target => target.profilePath);
-    // The blocks before this run; null when no profile was checked.
-    const safeDeleteState: SafeDeleteState | null = safeDeleteAvailable && safeDeletePaths.length > 0
-      ? combineSafeDeleteStates(await Promise.all(safeDeletePaths.map(readSafeDeleteState)))
-      : null;
-    // A profile that has the block shows that the user accepted it, so init completes the rest.
-    if (safeDeleteState === 'outdated') safeDeleteAction = 'upgrade';
+    const safeDeleteSetup = await readSafeDeleteSetup();
 
     if (useRecommended) {
       // ── Recommended path ──
 
-      // B4: compliance wizard step — runs only when the Setup-mode prompt actually ran
-      // (modePromptShown=true), preserving the promptless contracts of --recommended and !isTTY.
-      // shouldRunComplianceStep gates on modePromptShown rather than the mode name.
-      // With a saved manifest, --recommended and non-TTY runs with no mode flag reach this path.
-      // Only a TTY re-init with no mode flag goes straight to Advanced.
-      let wizardCompliance: ComplianceFeatureState | undefined;
-      if (shouldRunComplianceStep({
-        mode: 'recommended',
-        modePromptShown,
-        isTTY: process.stdin.isTTY,
-        hasCliOverride: cliComplianceOverride !== undefined,
-      })) {
-        const complianceStep = await runComplianceStep({
-          seed: seed.features.compliance,
-          prompts: buildClackCompliancePrompts(),
-        });
-        if (complianceStep.kind === 'cancelled') {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        wizardCompliance = complianceStep.state;
-        // Step messages not emitted here — the Recommended summary note (below) already
-        // prints the Compliance line from complianceSummary via formatComplianceSummary.
+      const questions = await askInitQuestions({ ...questionInput, mode: 'recommended' });
+      if (questions.kind === 'cancelled') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
       }
-
-      // Tracker wizard step — same gate as compliance, so both wizard paths are
-      // governed by the one documented gate table (AC-3.6). Runs only when the
-      // Setup-mode prompt actually ran, so --recommended and !isTTY stay promptless.
-      // emitMessages=false: the Recommended summary note (below) prints the
-      // Tracker line via formatTrackerSummary, so the step's own outcome line
-      // would be a duplicate.
-      const wizardTracker = await runTrackerStepAt(
-        'recommended', seed.features.tracker.provider, false,
-      );
-
-      // Gate level wizard step — same gate; --recommended and !isTTY keep the stored value.
-      // The decision is final here: applyCliToggles below carries no gate level.
-      gateDecision = await runGateLevelStepAt('recommended');
 
       // No attribution step here: the suppress-attribution question is Advanced-only (D27).
       // Recommended silently carries the seeded value in enabledFlags — fresh installs get
       // the registry default (off), re-inits get prior state. See shouldRunAttributionStep.
 
-      // Apply explicit CLI toggles on top of the seed.
-      // Precedence: explicit CLI flag > wizard result > seed value (prior state > registry default).
-      // proxy is included: --proxy/--no-proxy CLI flags override the seed in non-interactive mode.
+      // Apply explicit CLI toggles for the remaining features.
       const effectiveFeatures = applyCliToggles(seed.features, {
         ambient: options.ambient,
         memory: memoryOption,
-        hud: options.hud,
-        knowledge: knowledgeOption,
         curation: options.curation,
-        rules: options.rules,
-        proxy: proxyChoice,
         behavior: options.behavior,
-        compliance: cliComplianceOverride ?? wizardCompliance,
-        // Precedence: cliOverride ?? wizardResult ?? seed (applyCliToggles supplies the seed arm).
-        tracker: cliTrackerOverride ?? wizardTracker,
       });
       ambientEnabled = effectiveFeatures.ambient;
       memoryEnabled = effectiveFeatures.memory;
-      hudEnabled = effectiveFeatures.hud;
-      knowledgeEnabled = effectiveFeatures.knowledge;
       curationEnabled = effectiveFeatures.curation;
-      rulesEnabled = effectiveFeatures.rules;
-      proxyEnabled = effectiveFeatures.proxy;
       behaviorEnabled = effectiveFeatures.behavior;
-      complianceEnabled = effectiveFeatures.compliance.enabled;
-      complianceFrameworks = effectiveFeatures.compliance.frameworks;
-      trackerProvider = effectiveFeatures.tracker.provider;
       // enabledFlags is already initialised to seed.flags above.
 
       discoveredProjects = gitRoot !== null ? await discoverRepoRoots(claudeDir, homeDir) : [];
 
-      if (safeDeleteState === 'missing') safeDeleteAction = 'install';
+      const display = await askDisplayQuestions(false, seed.features, displayOverrides);
+      const rules = await askRulesQuestion(false, seed.features.rules, options.rules);
+      if (display.kind === 'cancelled' || rules.kind === 'cancelled') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
+      }
+      const safeDelete = await askSafeDeleteQuestion({
+        ...safeDeleteSetup, mode: 'recommended', isTTY: questionInput.isTTY,
+      });
+      answers = { ...questions.answers, ...display.value, rules: rules.value, safeDelete, plugins: plugins.value };
 
       // D-INIT-REAL-OUTCOME: the summary prints before the install runs, so its
       // .claudeignore row comes from what each project the install targets holds.
@@ -1892,28 +1665,28 @@ export const initCommand = new Command('init')
       // Print summary
       const defaultFlagCount = countActiveFlags(enabledFlags);
       const memoryOffHint = memoryLimit === null ? 'disabled (turn on: devflow memory --enable)' : 'disabled (does not work on Windows)';
-      const complianceSummary = formatComplianceSummary(complianceEnabled, complianceFrameworks);
+      const complianceSummary = formatComplianceSummary(answers.compliance.enabled, answers.compliance.frameworks);
       const summaryLines = [
         `Ambient mode:    ${ambientEnabled ? 'enabled' : 'disabled (turn on: devflow init --ambient)'}`,
         `Working memory:  ${memoryEnabled ? 'enabled' : memoryOffHint}`,
         `Curation:        ${curationEnabled ? 'enabled' : 'disabled (turn on: devflow curation --enable)'}`,
-        `Rules:           ${rulesEnabled ? 'enabled' : 'disabled'}`,
-        `HUD:             ${hudEnabled ? 'enabled' : 'disabled'}`,
-        `Knowledge bases: ${knowledgeEnabled ? 'enabled' : 'disabled'}`,
-        `Ext model routing: ${proxyEnabled ? 'enabled' : 'disabled'}`,
+        `Rules:           ${answers.rules ? 'enabled' : 'disabled'}`,
+        `HUD:             ${answers.hud ? 'enabled' : 'disabled'}`,
+        `Knowledge bases: ${answers.knowledge ? 'enabled' : 'disabled'}`,
+        `Ext model routing: ${answers.routing.enabled ? 'enabled' : 'disabled'}`,
         `Behavior rule:   ${behaviorEnabled ? 'enabled' : 'disabled'}`,
         `Compliance:      ${complianceSummary}`,
         // Recommended emits no per-step outcome lines, so this summary row is the
         // tracker step's ONLY surface on this path — both surfaces or it is
         // invisible on one path.
-        `Tracker:         ${formatTrackerSummary(trackerProvider)}`,
+        `Tracker:         ${formatTrackerSummary(answers.tracker)}`,
         // The level this run will record, or the stored one it keeps; the summary after the
         // install reports what the run really recorded.
-        `Gate level:      ${formatGateLevelRow(gateDecision.level, carriedGate.origin)}`,
+        `Gate level:      ${formatGateLevelRow(answers.gateLevel.level, answers.gateLevel.origin)}`,
         `View mode:       ${readViewMode(enabledFlags)}`,
         `Claude Code flags: ${defaultFlagCount} configured`,
         `.claudeignore:   ${resolveClaudeignoreOutcome(claudeignorePresent)}`,
-        SAFE_DELETE_SUMMARY_ROW[safeDeleteAction],
+        SAFE_DELETE_SUMMARY_ROW[answers.safeDelete],
       ].filter(l => l.trim()).join('\n');
 
       p.note(summaryLines + `\n\nCustomize later: ${color.cyan('devflow init --advanced')}`, 'Recommended settings applied');
@@ -1961,44 +1734,10 @@ export const initCommand = new Command('init')
         memoryEnabled = memoryChoice;
       }
 
-      if (options.hud !== undefined) {
-        hudEnabled = options.hud;
-      } else {
-        p.note(
-          'The HUD displays git branch, context usage, and session stats\n' +
-          'in the Claude Code status bar. Configurable via devflow hud.',
-          'HUD',
-        );
-        const hudChoice = await p.confirm({
-          message: 'Enable HUD? (Recommended)',
-          initialValue: seed.features.hud,
-        });
-        if (p.isCancel(hudChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        hudEnabled = hudChoice;
-      }
-
-      if (knowledgeOption !== undefined) {
-        knowledgeEnabled = knowledgeOption;
-      } else {
-        p.note(
-          'Per-feature knowledge bases capture cross-cutting patterns,\n' +
-          'conventions, and gotchas. /devflow:implement can create the first base\n' +
-          'from durable knowledge. Workflows update bases in documented areas.\n' +
-          'Applies to every project.',
-          'Feature Knowledge Bases',
-        );
-        const knowledgeChoice = await p.confirm({
-          message: 'Enable feature knowledge bases? (Recommended)',
-          initialValue: seed.features.knowledge,
-        });
-        if (p.isCancel(knowledgeChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        knowledgeEnabled = knowledgeChoice;
+      const display = await askDisplayQuestions(true, seed.features, displayOverrides);
+      if (display.kind === 'cancelled') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
       }
 
       if (options.curation !== undefined) {
@@ -2021,25 +1760,10 @@ export const initCommand = new Command('init')
         curationEnabled = curationChoice;
       }
 
-      if (options.rules !== undefined) {
-        rulesEnabled = options.rules;
-      } else {
-        p.note(
-          'Rules are ultra-condensed engineering principles (~10-15 lines each).\n' +
-          'Language rules only load for matching files (e.g., TypeScript rules\n' +
-          'activate for .ts files) — minimal token cost. The compliance rule is\n' +
-          'always available via `devflow compliance`.',
-          'Rules',
-        );
-        const rulesChoice = await p.confirm({
-          message: 'Enable rules? (Recommended)',
-          initialValue: seed.features.rules,
-        });
-        if (p.isCancel(rulesChoice)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        rulesEnabled = rulesChoice;
+      const rules = await askRulesQuestion(true, seed.features.rules, options.rules);
+      if (rules.kind === 'cancelled') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
       }
 
       // Behavior rule (Advanced-only; opt-in, default OFF; D-BEHAVIOR-OPT-IN). Runs after the
@@ -2048,7 +1772,7 @@ export const initCommand = new Command('init')
       if (shouldRunBehaviorStep({
         isTTY: process.stdin.isTTY,
         hasCliOverride: options.behavior !== undefined,
-        rulesEnabled,
+        rulesEnabled: rules.value,
       })) {
         const behaviorStep = await runBehaviorStep({
           seed: behaviorEnabled,
@@ -2067,91 +1791,11 @@ export const initCommand = new Command('init')
         behaviorEnabled = options.behavior;
       }
 
-      // External model routing (Advanced-only; default OFF; never part of Recommended)
-      if (proxyChoice !== undefined) {
-        proxyEnabled = proxyChoice;
-      } else {
-        p.note(
-          'Routes compatible agents through a local relay that forwards requests to\n' +
-          'GPT models via your OpenAI/Codex subscription.\n\n' +
-          'Sign in to each provider that you want to use (for example `codex login`). ' +
-          'Takes effect in new\nClaude Code sessions. Disable leaves a running relay alone until reboot.\n\n' +
-          'GPT model assignments are preserved (dormant) while routing is off and\n' +
-          're-activate when you re-enable routing. Use `devflow agents` to configure.',
-          'External Model Routing',
-        );
-        const answer = await p.confirm({
-          message: 'Enable external model routing (GPT models via your OpenAI/Codex subscription)?',
-          initialValue: seed.features.proxy,
-        });
-        if (p.isCancel(answer)) {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        proxyChoice = answer;
-        proxyEnabled = answer;
+      const questions = await askInitQuestions({ ...questionInput, mode: 'advanced' });
+      if (questions.kind === 'cancelled') {
+        p.cancel('Installation cancelled.');
+        process.exit(0);
       }
-
-      // Compliance feature (after proxy, before flags — runs in both Advanced and re-init paths).
-      // Gated by the same shouldRunComplianceStep predicate as the Recommended path so the
-      // documented gate table is the single authority for both — the two paths cannot drift.
-      // Here isTTY is guaranteed true (the non-TTY guard above exit-1'd), so the predicate
-      // reduces to "no --compliance/--no-compliance override".
-      if (shouldRunComplianceStep({
-        mode: 'advanced',
-        modePromptShown,
-        isTTY: process.stdin.isTTY,
-        hasCliOverride: cliComplianceOverride !== undefined,
-      })) {
-        // runComplianceStep: note with "Current setting:" header (legible on re-init),
-        // labeled Yes/No select (immune to Enter-through muscle memory), and framework multiselect.
-        // Returns {kind:'cancelled'} on Escape — caller owns the cancel idiom.
-        const complianceStep = await runComplianceStep({
-          seed: { enabled: complianceEnabled, frameworks: complianceFrameworks },
-          prompts: buildClackCompliancePrompts(),
-        });
-        if (complianceStep.kind === 'cancelled') {
-          p.cancel('Installation cancelled.');
-          process.exit(0);
-        }
-        complianceEnabled = complianceStep.state.enabled;
-        complianceFrameworks = complianceStep.state.frameworks;
-        // Advanced path has no end-of-wizard summary recap (unlike Recommended) — emit outcome line.
-        for (const msg of complianceStep.messages) {
-          if (msg.level === 'success') p.log.success(msg.text);
-          else p.log.info(msg.text);
-        }
-      } else if (cliComplianceOverride !== undefined) {
-        // --compliance or --no-compliance passed explicitly — honour without prompting.
-        complianceEnabled = cliComplianceOverride.enabled;
-        complianceFrameworks = cliComplianceOverride.frameworks;
-      }
-      // No third case in practice: on this path the predicate only returns false for a
-      // CLI override (isTTY is guaranteed true by the non-TTY guard above). If it ever
-      // did, the seed values assigned at declaration stand — which is the right default.
-
-      // Tracker feature (after compliance, before attribution). Gated by the same
-      // shouldRunTrackerStep predicate as the Recommended path, so the documented
-      // gate table is the single authority for both and they cannot drift.
-      // This call site is the one that matters on RE-INIT: re-init is Advanced-only
-      // by construction, so a Recommended-only wiring would be dead there.
-      // emitMessages=true: Advanced has no end-of-wizard summary recap, so the
-      // step's outcome line is this path's ONLY surface — mandatory, not decorative.
-      const advancedTracker = await runTrackerStepAt('advanced', trackerProvider, true);
-      if (advancedTracker !== undefined) {
-        trackerProvider = advancedTracker.provider;
-      } else if (cliTrackerOverride !== undefined) {
-        // --tracker passed explicitly — honour without prompting, and say so.
-        // The gate declined the step, and this path has no summary recap, so
-        // this line is the selection's ONLY surface (D-TRACKER-CLI-SURFACE).
-        trackerProvider = cliTrackerOverride.provider;
-        const overrideLine = trackerOverrideMessage(trackerProvider);
-        if (overrideLine.level === 'success') p.log.success(overrideLine.text);
-        else p.log.info(overrideLine.text);
-      }
-
-      // Gate level wizard step — same gate as the Recommended path; re-init lands here.
-      gateDecision = await runGateLevelStepAt('advanced');
 
       // Attribution feature (after compliance, before flags). This is the ONLY call site —
       // the attribution question is Advanced-only (D27); the Recommended path never asks and
@@ -2237,25 +1881,13 @@ export const initCommand = new Command('init')
         claudeignoreEnabled = false;
       }
 
-      // Safe-delete prompt (advanced only)
-      if (process.stdin.isTTY && safeDeleteState === 'missing') {
-        p.note(
-          'Overrides rm to use your system trash CLI instead of permanent\n' +
-          'deletion. Prevents accidental data loss from rm -rf.',
-          'Safe Delete',
-        );
-        const safeDeleteConfirm = await p.confirm({
-          message: `Install safe-delete to ${safeDeletePaths.join(' and ')}? (uses ${safeDeleteInfo.command ?? 'recycle bin'})`,
-          initialValue: true,
-        });
+      const safeDelete = await askSafeDeleteQuestion({
+        ...safeDeleteSetup, mode: 'advanced', isTTY: questionInput.isTTY,
+      });
+      answers = { ...questions.answers, ...display.value, rules: rules.value, safeDelete, plugins: plugins.value };
 
-        if (!p.isCancel(safeDeleteConfirm) && safeDeleteConfirm) {
-          safeDeleteAction = 'install';
-        }
-      }
-
-      // Security deny list placement (TTY only)
-      if (process.stdin.isTTY) {
+      // Ask only when both locations are available.
+      if (managedLimit === null && process.stdin.isTTY) {
         p.note(
           'Devflow includes a security deny list that blocks dangerous\n' +
           'commands (rm -rf, sudo, eval, etc). It can be installed as a\n' +
@@ -2345,7 +1977,11 @@ export const initCommand = new Command('init')
       const detected = detectDenyState(userSettingsJson, managedExists, managedContentJson);
       managedDenyDetected = detected.managed;
 
-      const flagValue = options.security as SecurityMode | undefined;
+      let flagValue = options.security as SecurityMode | undefined;
+      if (managedLimit !== null && (flagValue ?? priorChoices?.features.security) === 'managed') {
+        p.log.warn(managedLimit);
+        flagValue = 'user';
+      }
       // An uninstall can remove the deny list, so a saved mode does not conflict with an absent
       // list. Only a saved "none" counts, and only while no list is there.
       const savedMode = savedChoices?.features.security === 'none' && !detected.user && !detected.managed
@@ -2393,7 +2029,7 @@ export const initCommand = new Command('init')
     s.message('Installing components');
     const rootDir = getPackageRoot();
 
-    const pluginsToInstall = resolvePluginsToInstall(selectedPlugins, ambientEnabled, DEVFLOW_PLUGINS);
+    const pluginsToInstall = resolvePluginsToInstall(answers.plugins.selected, ambientEnabled, DEVFLOW_PLUGINS);
 
     // The EFFECTIVE selection — what the manifest will record, resolved here
     // rather than at manifest-write time because the skills install set is
@@ -2410,7 +2046,12 @@ export const initCommand = new Command('init')
     // Agents: install only from selected plugins
     const { agentsMap } = buildAssetMaps(pluginsToInstall);
     // Rules: install only from selected plugins (plugin-scoped, not universal)
-    const rulesMap = rulesEnabled ? buildRulesMap(pluginsToInstall) : new Map<string, string>();
+    const rulesMap = answers.rules ? buildRulesMap(pluginsToInstall) : new Map<string, string>();
+
+    if (!await checkInitUpdateLock(devflowDir)) {
+      s.stop('Installation failed');
+      return;
+    }
 
     // The one backup session of this run, made before any change. The install and the converge
     // after it share it, so the run makes at most one backup folder. When the shipped set cannot
@@ -2423,6 +2064,66 @@ export const initCommand = new Command('init')
     }
     const backups = openedBackups.session;
     backupReport.begin(backups);
+
+    // The same settled switches govern the shadow check, the copy and the install record.
+    const switches = machineSwitches({
+      curation: curationEnabled,
+      compliance: { enabled: answers.compliance.enabled },
+      tdd: tddEnabled,
+      design: seed.features.design,
+    });
+    const shadowRead = await checkSkillShadowReads({
+      claudeDir, devflowDir, skillsMap, switches, isPartialInstall: !!options.plugin, backups,
+    });
+    if (!shadowRead.ok) {
+      s.stop('Installation failed');
+      const file = escapeName(shadowRead.path);
+      if (shadowRead.kind === 'inspection') {
+        p.log.error(`Could not inspect ${file} (${escapeName(shadowRead.code)}).`);
+      } else {
+        if (shadowRead.kind === 'install-target') {
+          p.log.error(`The shadow of skill "${shadowRead.skill}" uses a file this install changes (${file}).`);
+        } else {
+          p.log.error(`Could not read shadow of skill "${shadowRead.skill}": ${file} (${escapeName(shadowRead.code)}).`);
+        }
+        p.log.info(`Repair the shadow or run: npx devflow-kit skills unshadow ${shadowRead.skill}`);
+      }
+      process.exit(1);
+    }
+
+    let noInstallRecord = existingManifest?.plugins.length === 0;
+    if (existingManifest === null) {
+      const manifestPath = path.join(devflowDir, 'manifest.json');
+      try {
+        await fs.lstat(manifestPath);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+        if (code !== 'ENOENT') {
+          s.stop('Installation failed');
+          p.log.error(`Could not inspect ${escapeName(manifestPath)} (${escapeName(code)}).`);
+          process.exit(1);
+        }
+        noInstallRecord = true;
+      }
+    }
+    if (noInstallRecord) {
+      const packaged = await loadPackagedHashes(rootDir);
+      if (!packaged.ok) {
+        s.stop('Installation failed');
+        p.log.error(`Could not read the devflow package: ${escapeName(packaged.path)} (${escapeName(packaged.code)}).`);
+        process.exit(1);
+      }
+      const files = backups.listedFiles().filter(file => !shadowRead.skillsRefused || !file.startsWith('skills/'));
+      const saved = await saveChangedFiles({ claudeDir, files, hashes: packaged.hashes, save: backups.copyChanged });
+      if (!saved.ok) {
+        s.stop('Installation failed');
+        const backupLocation = saved.source === undefined ? escapeName(saved.path)
+          : `${escapeName(saved.source)} to ${escapeName(saved.path)}`;
+        p.log.error(`Could not back up ${backupLocation} (${escapeName(saved.code)}).`);
+        backupReport.print();
+        process.exit(1);
+      }
+    }
 
     // D32/D35: Apply one-time migrations (global + per-project) tracked at ~/.devflow/migrations.json.
     // Migrations clean up ~/.devflow runtime data and never touch the installer's copy
@@ -2464,17 +2165,6 @@ export const initCommand = new Command('init')
       hadComplianceRule = true;
     } catch { /* absent — no legacy artifact */ }
 
-    // The SETTLED switches, after the flag, the prompt and the seed have all had their say
-    // (D-LEARNING-VARIANT-INSTALL), never a raw seed or a repository's narrowing: built once here
-    // and passed whole to the install, the converge and the install record, so the files installed
-    // and the manifest written at the end of init cannot disagree about them.
-    const switches = machineSwitches({
-      curation: curationEnabled,
-      compliance: { enabled: complianceEnabled },
-      tdd: tddEnabled,
-      design: seed.features.design,
-    });
-
     const installedVersion = existingManifest?.version ?? null;
     const versionsMatch = installedVersion !== null && installedVersion !== 'unknown' &&
       installedVersionMatches(installedVersion, runningVersion);
@@ -2513,7 +2203,7 @@ export const initCommand = new Command('init')
       process.exit(1);
     }
 
-    if (archiveChoice.kind === 'keep') {
+    if (answers.archive.kind === 'keep') {
       await refreshArchiveBundle(devflowDir, msg => installWarnings.push(msg));
     }
 
@@ -2532,8 +2222,8 @@ export const initCommand = new Command('init')
       claudeDir,
       devflowDir,
       switches,
-      frameworks: complianceFrameworks,
-      rulesEnabled,
+      frameworks: answers.compliance.frameworks,
+      rulesEnabled: answers.rules,
       plugins: effectivePlugins,
       warn: (msg) => installWarnings.push(msg),
       backups,
@@ -2554,7 +2244,7 @@ export const initCommand = new Command('init')
     // (D-COMPLIANCE-INSTALL-ALWAYS) — so removedPreexisting reports the rule alone, on a
     // partial install; hadComplianceRule covers full installs, where installViaFileCopy
     // wipes the rules dir before converge probes it.
-    if (!complianceEnabled && (variantConverge.compliance.removedPreexisting || hadComplianceRule)) {
+    if (!answers.compliance.enabled && (variantConverge.compliance.removedPreexisting || hadComplianceRule)) {
       p.log.info(
         'Compliance rule removed — if you previously had devflow-compliance installed, ' +
         'run `devflow compliance --enable` to re-enable with your framework selection.',
@@ -2569,7 +2259,7 @@ export const initCommand = new Command('init')
       await convergeBehaviorFromManifest({
         claudeDir,
         devflowDir,
-        manifest: { features: { behavior: behaviorEnabled, rules: rulesEnabled } },
+        manifest: { features: { behavior: behaviorEnabled, rules: answers.rules } },
         warn: (msg) => p.log.warn(msg),
       });
     } catch (err) {
@@ -2578,7 +2268,7 @@ export const initCommand = new Command('init')
         `${err instanceof Error ? err.message : String(err)}`,
       );
     }
-    if (behaviorEnabled && !rulesEnabled) {
+    if (behaviorEnabled && !answers.rules) {
       p.log.info('Behavior rule is on but rules are disabled, so it is not installed — run `devflow rules --enable`.');
     }
 
@@ -2590,7 +2280,7 @@ export const initCommand = new Command('init')
     logSummaryLines(formatKeptLegacySkills(legacySkills.kept));
 
     // Disable rules directory if rules not enabled: the files devflow did not ship move aside first.
-    if (!rulesEnabled) {
+    if (!answers.rules) {
       const rulesFolder = path.join(claudeDir, 'rules', 'devflow');
       if ((await removeRulesFolder(rulesFolder, backups)) === 'refused') {
         p.log.warn(rulesFolderRefusedMessage(rulesFolder));
@@ -2654,8 +2344,13 @@ export const initCommand = new Command('init')
     // === Settings & hooks (all automatic based on collected choices) ===
     s.message('Configuring settings');
 
-    // This step is best effort. The final settings pass reports its own read, parse, and write failures.
-    await installSettings(claudeDir, rootDir, devflowDir, verbose);
+    const settingsInstall = await installSettings(claudeDir, rootDir, devflowDir, verbose);
+    if (process.platform === 'win32' && !settingsInstall.ok) {
+      s.stop('Installation failed');
+      p.log.error('Could not configure settings.json. Check the file and run devflow init again.');
+      process.exitCode = 1;
+      return;
+    }
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
     // memory/curation/knowledge are the manifest's; a hand-written `features`
@@ -2680,7 +2375,7 @@ export const initCommand = new Command('init')
 
     // Configure HUD
     const existingHud = loadHudConfig();
-    saveHudConfig({ ...existingHud, enabled: hudEnabled });
+    saveHudConfig({ ...existingHud, enabled: answers.hud });
 
     // File extras — into the projects the Recommended summary's .claudeignore row checked.
     if (claudeignoreEnabled) {
@@ -2701,16 +2396,16 @@ export const initCommand = new Command('init')
     }
 
     // Safe-delete execution (decision was captured during prompt phase)
-    const safeDeleteChanges = safeDeleteAction === 'skip'
+    const safeDeleteChanges = answers.safeDelete === 'skip'
       ? []
-      : await setUpSafeDelete(safeDeleteFiles, safeDeleteInfo.command);
+      : await setUpSafeDelete(safeDeleteSetup.files, safeDeleteSetup.info.command);
     logSummaryLines(formatSafeDeleteStatus({
       interactive: process.stdin.isTTY === true,
       changes: safeDeleteChanges,
-      state: safeDeleteState,
-      available: safeDeleteAvailable,
-      profilePaths: safeDeletePaths,
-      info: safeDeleteInfo,
+      state: safeDeleteSetup.state,
+      available: safeDeleteSetup.available,
+      profilePaths: safeDeleteSetup.paths,
+      info: safeDeleteSetup.info,
     }));
 
     // Leave the deny list unchanged when init keeps the detected state.
@@ -2724,55 +2419,55 @@ export const initCommand = new Command('init')
         try { assertHistoricalDenySuperset(templateDeny); } catch (e) {
           p.log.warn(`Security template drift: ${e instanceof Error ? e.message : e}`);
         }
+      } else if (process.platform === 'win32' && securityMode !== 'none') {
+        s.stop('Installation failed');
+        p.log.error('Could not read the settings template or it is empty.');
+        p.log.info(INCOMPLETE_INSTALL_HELP);
+        process.exitCode = 1;
+        return;
       } else if (verbose) {
         p.log.warn('Could not read managed-settings template; deny list unchanged');
       }
 
-      if (securityMode === 'managed') {
-        if (managedSettingsConfirmed) {
-          // Managed path: attempt sudo write, fall back to user on failure
-          s.stop('Configuring managed settings (may prompt for sudo password)...');
-          const managed = await installManagedSettings(rootDir, verbose);
-          if (!managed) {
-            // Real fallback: actually write to user settings (not just a warning)
-            p.log.warn('Managed settings write failed — deny list written to user settings instead');
-            try {
-              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-              securityMode = 'user'; // update so manifest reflects reality
-              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (fallback)');
-            } catch (e) {
-              p.log.warn(`Could not write deny list to user settings either: ${e instanceof Error ? e.message : e}`);
-            }
-          } else {
-            // Managed write succeeded — strip from user settings to avoid duplication.
-            // Uses the canonical helper (atomic temp+rename; ENOENT-safe; only-write-if-changed).
-            const stripResult = await stripUserSecurityDenyList(userSettingsPath);
-            if (stripResult && verbose) p.log.info('Removed deny list from user settings (now in managed settings)');
+      if (securityMode === 'managed' && managedSettingsConfirmed) {
+        // Managed path: attempt sudo write, fall back to user on failure
+        s.stop('Configuring managed settings (may prompt for sudo password)...');
+        const managed = await installManagedSettings(rootDir, verbose);
+        if (!managed) {
+          p.log.warn('Managed settings write failed — deny list written to user settings instead');
+          try {
+            await applyUserSecurityDenyList(userSettingsPath, templateDeny);
+            securityMode = 'user';
+            if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (fallback)');
+          } catch (e) {
+            p.log.warn(`Could not write deny list to user settings either: ${e instanceof Error ? e.message : e}`);
           }
-          s.start('Finalizing installation...');
         } else {
-          // User declined sudo and chose the settings.json fallback.
-          // securityMode is 'managed' (from resolveSecurityAction or interactive choice) but
-          // managedSettingsConfirmed is false — honor the "fall back to settings.json" label
-          // by writing to user settings. Manifest will record 'user' to match reality.
-          if (templateDeny.length > 0) {
-            try {
-              await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-              securityMode = 'user'; // manifest must reflect where the deny list actually landed
-              if (verbose) p.log.success('Security deny list written to ~/.claude/settings.json (declined managed)');
-            } catch (e) {
-              p.log.warn(`Could not write deny list to user settings: ${e instanceof Error ? e.message : e}`);
-            }
-          }
+          const stripResult = await stripUserSecurityDenyList(userSettingsPath);
+          if (stripResult && verbose) p.log.info('Removed deny list from user settings (now in managed settings)');
         }
-      } else if (securityMode === 'user') {
-        // User mode (default): merge deny list into ~/.claude/settings.json
+        s.start('Finalizing installation...');
+      } else if (securityMode === 'user' || securityMode === 'managed') {
+        // A declined managed choice uses user settings too.
+        const declinedManaged = securityMode === 'managed';
         if (templateDeny.length > 0) {
           try {
             await applyUserSecurityDenyList(userSettingsPath, templateDeny);
-            if (verbose) p.log.success('Security deny list applied to ~/.claude/settings.json');
+            securityMode = 'user';
+            if (verbose) p.log.success(declinedManaged
+              ? 'Security deny list written to ~/.claude/settings.json (declined managed)'
+              : 'Security deny list applied to ~/.claude/settings.json');
           } catch (e) {
-            if (verbose) p.log.warn(`Could not apply security deny list: ${e instanceof Error ? e.message : e}`);
+            if (process.platform === 'win32') {
+              s.stop('Installation failed');
+              p.log.error(`Could not update settings: ${fileFailureDetails(userSettingsPath, e)}`);
+              p.log.info(INCOMPLETE_INSTALL_HELP);
+              process.exitCode = 1;
+              return;
+            }
+            const message = e instanceof Error ? e.message : e;
+            if (declinedManaged) p.log.warn(`Could not write deny list to user settings: ${message}`);
+            else if (verbose) p.log.warn(`Could not apply security deny list: ${message}`);
           }
         }
       } else if (securityMode === 'none') {
@@ -2804,25 +2499,27 @@ export const initCommand = new Command('init')
     const coreFeatures = {
       ambient: ambientEnabled,
       memory: memoryEnabled,
-      hud: hudEnabled,
-      knowledge: knowledgeEnabled,
+      hud: answers.hud,
+      knowledge: answers.knowledge,
       curation: curationEnabled,
-      rules: rulesEnabled,
+      rules: answers.rules,
     };
     const additionalFeatures = {
       behavior: behaviorEnabled,
       tdd: tddEnabled,
       design: switches.design,
-      compliance: { enabled: complianceEnabled, frameworks: normalizeFrameworks(complianceFrameworks) },
+      compliance: { enabled: answers.compliance.enabled, frameworks: normalizeFrameworks(answers.compliance.frameworks) },
     };
     const manifestState: InitManifestState = {
-      intended: { ...coreFeatures, ...additionalFeatures, proxy: proxyChoice ?? proxyEnabled },
+      intended: { ...coreFeatures, ...additionalFeatures, proxy: answers.routing.enabled },
       persisted: false,
       cleanup: null,
     };
 
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
+    let proxyEnabled = answers.routing.enabled;
     let waitedForProxyUpdate = false;
+    let settingsFailed = false;
     const proxyUpdate = await withProxyUpdateLock(devflowDir, proxyRefreshWaitOptions(message => {
       s.stop(message);
       waitedForProxyUpdate = true;
@@ -2833,7 +2530,7 @@ export const initCommand = new Command('init')
       const prior = await readProxyState(devflowDir);
       // An explicit choice wins. An inherited choice must use the state at acquisition.
       const currentManifest = await readManifest(devflowDir, { heal: false }) ?? savedChoices;
-      proxyEnabled = proxyChoice ?? (!options.reset && currentManifest?.features.proxy === true &&
+      proxyEnabled = answers.routing.choice ?? (!options.reset && currentManifest?.features.proxy === true &&
         prior.ok && (prior.value.enabled || !(await proxyJsonExists(devflowDir))));
       const effectivePort = prior.ok ? prior.value.port : DEFAULT_PROXY_PORT;
       const logPath = path.join(devflowDir, 'logs', 'proxy.log');
@@ -2906,9 +2603,10 @@ export const initCommand = new Command('init')
         proxyEnabled, claudeDir, devflowDir, verbose, curateFailed: variantConverge.curateAgent === 'failed',
       }, handle);
 
+      let installedTmpdir = existingManifest?.windowsTmpdir;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
       try {
-        let content = await fs.readFile(settingsPath, 'utf-8');
+        let content = await readSettingsFile(settingsPath);
         const original = content;
 
         // Ambient hooks — remove-then-add, upgrading a legacy ambient-prompt hook to preamble
@@ -2932,7 +2630,7 @@ export const initCommand = new Command('init')
         content = convergeMemoryHooks(content, memoryEnabled, devflowDir);
 
         // HUD statusLine
-        content = hudEnabled
+        content = answers.hud
           ? addHudStatusLine(content, devflowDir)
           : removeHudStatusLine(content);
 
@@ -2969,7 +2667,7 @@ export const initCommand = new Command('init')
         }
 
         // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
-        // Parse Settings once for the hook mutation; env mutation stays in string space.
+        let nextTmpdir = installedTmpdir;
         {
           const parsedSettings = JSON.parse(content) as Settings;
           const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
@@ -2979,7 +2677,10 @@ export const initCommand = new Command('init')
 
           removeProxyHooks(parsedSettings);
           if (proxyEnabled) addProxyHooks(parsedSettings, devflowDir);
-          content = JSON.stringify(parsedSettings, null, 2) + '\n';
+          const temp = path.sep === path.win32.sep ? configureWindowsTmpdir(parsedSettings, installedTmpdir) : undefined;
+          if (temp?.message) p.log.info(temp.message);
+          if (temp) nextTmpdir = temp.installed;
+          content = JSON.stringify(temp?.settings ?? parsedSettings, null, 2) + '\n';
         }
         // Proxy env: ANTHROPIC_BASE_URL strip-then-add, scoped to managed port.
         // D-STRIP-1: only strip when proxy.json exists — evidence that Devflow previously
@@ -2994,14 +2695,15 @@ export const initCommand = new Command('init')
           if (verbose) {
             if (ambientEnabled) p.log.success('Ambient mode hook installed');
             p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
-            p.log.info(`HUD ${hudEnabled ? 'enabled' : 'disabled'}`);
+            p.log.info(`HUD ${answers.hud ? 'enabled' : 'disabled'}`);
           }
         }
+        installedTmpdir = nextTmpdir;
       } catch (err) {
-        // settings.json write failed — warn but do not abort. The manifest records the
-        // intended state; the user can re-run devflow init to retry the settings write.
+        settingsFailed = true;
+        // The manifest records the intended state for the next install attempt.
         p.log.warn(
-          `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
+          `Could not configure settings.json: ${fileFailureDetails(settingsPath, err)}. ` +
           'Manifest records intended state; run devflow init again to retry.',
         );
       }
@@ -3031,13 +2733,14 @@ export const initCommand = new Command('init')
           // Resolved tracker selection. Already a validated TrackerProvider — it came
           // through parseTrackerId (CLI), the typed wizard select, or the seed, which
           // itself came through normalizeTrackerFeature on read.
-          tracker: { provider: trackerProvider, ...(trackerServers !== undefined ? { servers: trackerServers } : {}) },
+          tracker: { provider: answers.tracker, ...(trackerServers !== undefined ? { servers: trackerServers } : {}) },
           // The machine gate level: --gate-level, the wizard answer, or the prior value raw
-          // (see where `gateDecision` is read above).
-          ...(gateDecision.level !== undefined ? { gateLevel: gateDecision.level } : {}),
+          // (see the gate level decision in init-questions.ts).
+          ...(answers.gateLevel.level !== undefined ? { gateLevel: answers.gateLevel.level } : {}),
         },
         installedAt: existingManifest?.installedAt ?? now,
         updatedAt: now,
+        ...(installedTmpdir !== undefined ? { windowsTmpdir: installedTmpdir } : {}),
         // The install record, written only after a converge that finished clean (AC-29): an
         // unclean one leaves the field out, which reads as unknown and names `devflow init`.
         ...(installRecord !== null ? { installedVariants: installRecord } : {}),
@@ -3057,9 +2760,9 @@ export const initCommand = new Command('init')
         settingsPath,
         handle,
         preserveAttempts: renamedSetup && !options.reset && options.tracker === undefined &&
-          existingManifest?.features.tracker.provider === trackerProvider,
+          existingManifest?.features.tracker.provider === answers.tracker,
         io: buildTrackerLifecycleIO(),
-        captureIO: { readFile: fs.readFile, writeSettings: writeTargetSettings },
+        captureIO: { readFile: readSettingsFile, writeSettings: writeTargetSettings },
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
       const installDir = path.join(claudeDir, 'agents', 'devflow');
@@ -3090,6 +2793,7 @@ export const initCommand = new Command('init')
       settingsPath,
       gitRoot,
       memoryEnabled,
+      keepMemoryQueue: memoryLimit !== null && options.memory !== false,
       curationEnabled,
       curationMove,
     }, {
@@ -3097,28 +2801,34 @@ export const initCommand = new Command('init')
       warn: p.log.warn,
       error: p.log.error,
       setExitCode: code => { process.exitCode = code; },
-      readSettings: fs.readFile,
+      readSettings: readSettingsFile,
       lookupDrainLedgerRoot,
       drain: defaultQueueDrainIO,
     });
     if (settlement.kind === 'stop') return;
+    if (process.platform === 'win32' && (settingsFailed || !manifestState.persisted)) {
+      if (!waitedForProxyUpdate) s.stop('Installation failed');
+      p.log.info(INCOMPLETE_INSTALL_HELP);
+      process.exitCode = 1;
+      return;
+    }
     const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');
     else s.stop('Installation complete');
 
     // The managed config is in place. The archive can record and later restore its own edit.
-    if (archiveChoice.kind === 'enable' || archiveChoice.kind === 'disable') {
+    if (answers.archive.kind === 'enable' || answers.archive.kind === 'disable') {
       const archive = loadArchiveContext(devflowDir, process.cwd());
       if (archive === undefined) p.log.warn('Archive scripts are not available.');
-      else if (archiveChoice.kind === 'enable') {
-        const result = await enableArchive(archive, { source: archiveChoice.source, machineOnly: homeRootedRepo });
+      else if (answers.archive.kind === 'enable') {
+        const result = await enableArchive(archive, { source: answers.archive.source, machineOnly: homeRootedRepo });
         // Report future storage only if the user did not turn the archive off during setup.
         if (result.kind === 'ready' || (result.kind === 'not-ready' && !result.turnedOff)) {
           p.log.info(archiveSessionMessage(cwdGitRoot === null ? 'no-project' : result.kind));
         }
       } else {
-        disableArchive(archive, undefined, false, { offNotice: archiveChoice.offNotice });
+        disableArchive(archive, undefined, false, { offNotice: answers.archive.offNotice });
       }
     }
 
@@ -3126,12 +2836,19 @@ export const initCommand = new Command('init')
     // or when an agent still waits for its saved model: the refresh checks the sign-in, which init does not.
     await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir, p.log.warn, undefined, undefined, undefined, (unapplied?.apply.length ?? 0) > 0);
 
-    // Check for jq (hooks degrade gracefully without it, but features are reduced)
-    try {
-      execSync(process.platform === 'win32' ? 'where jq' : 'command -v jq', { stdio: 'ignore' });
-    } catch {
+    const windows = process.platform === 'win32';
+    let jqFound = false;
+    if (windows) {
+      jqFound = await hasJqOnWindows(process.env.PATH ?? '');
+    } else {
+      try {
+        execSync('command -v jq', { stdio: 'ignore' });
+        jqFound = true;
+      } catch { /* jq is optional. */ }
+    }
+    if (!jqFound) {
       p.log.warn('jq not found — some hook features will have reduced functionality');
-      p.log.info(`Install: ${color.cyan(process.platform === 'win32' ? 'winget install jqlang.jq' : 'brew install jq')}`);
+      p.log.info(`Install: ${color.cyan(windows ? 'winget install jqlang.jq' : 'brew install jq')}`);
     }
 
     // === Summary ===
@@ -3235,7 +2952,7 @@ export const initCommand = new Command('init')
     if (
       trackerLifecycle.manifestWritten &&
       installRecord !== null &&
-      postingNoticeDue(readInstalledVariants(existingManifest?.installedVariants), complianceEnabled)
+      postingNoticeDue(readInstalledVariants(existingManifest?.installedVariants), answers.compliance.enabled)
     ) {
       p.log.info(POSTING_OFF_NOTICE);
     }
@@ -3258,9 +2975,9 @@ export const initCommand = new Command('init')
     // overlay is what actually installed and pruned them, so a second count
     // here could only ever disagree with it.
     const trackerLines = formatTrackerAssetSummary({
-      provider: trackerProvider,
+      provider: answers.tracker,
       previous: existingManifest?.features.tracker.provider,
-      isDefault: trackerProvider === DEFAULT_TRACKER_PROVIDER,
+      isDefault: answers.tracker === DEFAULT_TRACKER_PROVIDER,
       installedRefs: installReport.overlaidRefs.length,
       removedRefs: installReport.sweptOrphans.filter(o => o.kind === 'reference').length,
       agent: trackerLifecycle.agent,
@@ -3269,10 +2986,10 @@ export const initCommand = new Command('init')
 
     // The gate level this run recorded, from the manifest the run wrote (D-INIT-REAL-OUTCOME).
     logSummaryLines(formatGateLevelSummary({
-      level: gateDecision.level,
+      level: answers.gateLevel.level,
       priorLevel: storedGate.value,
       priorOrigin: storedGate.origin,
-      kept: gateDecision.carried && carriedGate.origin === 'rejected',
+      kept: answers.gateLevel.carried && answers.gateLevel.origin === 'rejected',
       manifestWritten: trackerLifecycle.manifestWritten,
     }));
     logSummaryLines(formatDefaultSwitchLines({
@@ -3301,7 +3018,7 @@ export const initCommand = new Command('init')
       p.log.info(`External model routing: ${color.green('enabled')} — takes effect in new Claude Code sessions`);
     }
 
-    if (!canAsk && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, projectLanguages));
+    if (!canAsk && !options.plugin) logSummaryLines(formatUnaskedPlugins(effectivePlugins, answers.plugins.projectLanguages));
     if (denyListKept) logSummaryLines(formatUnaskedDenyList(securityMode));
 
     p.outro(color.green('Ready! Run any command in Claude Code to get started.'));

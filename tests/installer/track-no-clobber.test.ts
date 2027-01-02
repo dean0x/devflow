@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { readStampedTools } from '../../src/core/agent-frontmatter.js';
 import { TRACKER_MCP_SERVERS_DEFAULT, trackerServerTools } from '../../src/core/tracker.js';
-import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 
 const ownTrack = '---\nname: Track\ndescription: My tracker agent\n---\n';
 let home: string;
@@ -27,7 +27,7 @@ beforeEach(async () => {
 afterEach(async () => { await fs.rm(home, { recursive: true, force: true }); });
 
 function init(...args: string[]): string {
-  const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', ...args], {
+  const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init', ...args]), {
     cwd: work, env: sandboxEnv(home), encoding: 'utf-8', timeout: 90_000,
   });
   const out = `${result.stdout}${result.stderr}`;

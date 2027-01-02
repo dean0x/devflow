@@ -14,8 +14,7 @@ import { spawnSync, execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli } from './helpers.js';
-import { assertTempHome } from './setup/home-isolation.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 
@@ -70,23 +69,11 @@ function readManifest(): Record<string, unknown> & { features: Record<string, un
 }
 
 function runToggle(feature: string, flag: string): { status: number | null; out: string } {
-  // `memory --enable` writes ~/.claude/settings.json, so the sandbox is
-  // asserted at the call site rather than trusted — a spawn against the real
-  // HOME never starts. Every path the CLI resolves from the environment derives
-  // from HOME (the setup file has already unset CLAUDE_CONFIG_DIR).
-  // `os.homedir()` is the setup file's temp HOME, so the real home comes from assertTempHome.
-  assertTempHome(tmpHome);
-  const result = spawnSync(process.execPath, [CLI, feature, flag], {
+  const result = spawnSync(process.execPath, managedCliArgs([CLI, feature, flag]), {
     encoding: 'utf-8',
     timeout: 60_000,
     cwd: tmpRepo,
-    env: {
-      ...process.env,
-      HOME: tmpHome,
-      FORCE_COLOR: '0',
-      NO_COLOR: '1',
-      CI: '1',
-    },
+    env: sandboxEnv(tmpHome),
   });
   return { status: result.status, out: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }

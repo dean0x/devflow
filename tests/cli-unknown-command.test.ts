@@ -13,14 +13,14 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const CLI = requireBuiltCli();
 
 function runCli(...args: string[]) {
-  return spawnSync('node', [CLI, ...args], {
+  return spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
-    env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+    env: sandboxEnv(os.homedir()),
   });
 }
 
@@ -147,17 +147,17 @@ describe('CLI: the curation forms exit 0 (#529)', () => {
   });
 
   function runIn(...args: string[]) {
-    return spawnSync('node', [CLI, ...args], { encoding: 'utf-8', cwd, env: sandboxEnv(home), timeout: 60_000 });
+    return spawnSync('node', managedCliArgs([CLI, ...args]), { encoding: 'utf-8', cwd, env: sandboxEnv(home), timeout: 60_000 });
   }
 
   it('devflow curation --help exits 0', () => {
     expect(runIn('curation', '--help').status).toBe(0);
   });
 
-  it('devflow curation --status exits 0 and names the new feature word', () => {
+  it('devflow curation --status exits 0 and shows curation off with no manifest', () => {
     const result = runIn('curation', '--status');
     expect(result.status).toBe(0);
-    expect(`${result.stdout}${result.stderr}`).toContain('Curation: enabled');
+    expect(`${result.stdout}${result.stderr}`).toContain('Curation: disabled');
   });
 
   it('devflow init --help lists --curation and --no-curation, and not the old pair', () => {

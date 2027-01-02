@@ -1,10 +1,10 @@
 import { Command } from 'commander';
-import { promises as fs } from 'node:fs';
+import { readSettingsForUpdate, readSettingsFile } from '../../core/fs-atomic.js';
 import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
-import { normalizeScriptCommand, scriptCommand } from '../../targets/claude-code/hooks.js';
+import { matchesScriptCommand, scriptCommand } from '../../targets/claude-code/hooks.js';
 import { syncManifestFeature } from '../../core/manifest.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import {
@@ -66,7 +66,7 @@ export function addHudStatusLine(
  * Remove the HUD statusLine from settings JSON.
  * Idempotent — returns unchanged JSON if statusLine not present or not Devflow.
  */
-export function removeHudStatusLine(settingsJson: string): string {
+export function removeHudStatusLine(settingsJson: string, platform = process.platform, devflowDir?: string): string {
   const settings: Settings = JSON.parse(settingsJson);
 
   if (!settings.statusLine) {
@@ -74,7 +74,7 @@ export function removeHudStatusLine(settingsJson: string): string {
   }
 
   // Only remove if it's a Devflow HUD/statusline
-  if (!isDevFlowStatusLine(settings.statusLine)) {
+  if (!isDevFlowStatusLine(settings.statusLine, platform, devflowDir)) {
     return settingsJson;
   }
 
@@ -110,8 +110,8 @@ const DEVFLOW_STATUSLINE_SUFFIXES = [
  * are still recognised. A bare `statusline.sh` (the Claude Code docs' own example,
  * `~/.claude/statusline.sh`) or a path that merely contains a `devflow` segment is
  * the user's (remove or replace only what devflow provably wrote).
- * The Windows form of the command is matched the same way (`normalizeScriptCommand`). A
- * hand-edited command that is not a string is the user's, as in `endsWithAny`.
+ * A quoted Windows command uses the path check in `matchesScriptCommand` and has no arguments.
+ * A hand-edited command that is not a string is the user's.
  *
  * Every caller converges through this one predicate: `addHudStatusLine` (init's
  * settings pass with the HUD on, `init --hud-only`, `hud --enable`),
@@ -119,12 +119,8 @@ const DEVFLOW_STATUSLINE_SUFFIXES = [
  * uninstall's `runCleanupPhase`), and `hasHudStatusLine` / `hasNonDevFlowStatusLine`
  * (`hud --enable`, `hud --status`).
  */
-function isDevFlowStatusLine(statusLine: StatusLine): boolean {
-  // Parsed from a hand-editable settings.json, so the declared type is not a guarantee.
-  const raw: unknown = statusLine.command;
-  if (typeof raw !== 'string') return false;
-  const cmd = normalizeScriptCommand(raw);
-  return DEVFLOW_STATUSLINE_SUFFIXES.some((suffix) => cmd.endsWith(suffix));
+function isDevFlowStatusLine(statusLine: StatusLine, platform = process.platform, devflowDir?: string): boolean {
+  return matchesScriptCommand(statusLine.command, DEVFLOW_STATUSLINE_SUFFIXES, platform, devflowDir);
 }
 
 /**
@@ -192,7 +188,7 @@ export function createHudCommand(): Command {
       // Check settings.json
       const { settingsPath } = getInstallTarget();
       try {
-        const content = await fs.readFile(settingsPath, 'utf-8');
+        const content = await readSettingsFile(settingsPath);
         const enabled = hasHudStatusLine(content);
         p.log.info(
           `Status line: ${enabled ? color.green('enabled') : color.dim('disabled')}`,
@@ -201,6 +197,18 @@ export function createHudCommand(): Command {
         p.log.info(`Status line: ${color.dim('no settings.json found')}`);
       }
       return;
+    }
+
+    const { settingsPath } = getInstallTarget();
+    let checkedText: string | null = null;
+    if (options.enable || options.disable) {
+      const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
+      if (!checkedSettings.ok) {
+        p.log.error(checkedSettings.error);
+        process.exitCode = 1;
+        return;
+      }
+      checkedText = checkedSettings.text;
     }
 
     if (options.detail !== undefined || options.forecast !== undefined) {
@@ -219,14 +227,8 @@ export function createHudCommand(): Command {
     }
 
     if (options.enable) {
-      const { settingsPath } = getInstallTarget();
       const devflowDir = getDevFlowDirectory();
-      let settingsContent: string;
-      try {
-        settingsContent = await fs.readFile(settingsPath, 'utf-8');
-      } catch {
-        settingsContent = '{}';
-      }
+      let settingsContent = checkedText ?? '{}';
 
       // Ensure statusLine is registered (idempotent — adds only if missing).
       // This runs unconditionally so a missing statusLine is repaired even when
@@ -291,28 +293,35 @@ export function createHudCommand(): Command {
       const config = loadConfig();
       const wasEnabled = config.enabled;
 
-      // Always update config to disabled (idempotent).
-      if (wasEnabled) {
-        saveConfig({ ...config, enabled: false });
-      }
+      const windows = process.platform === 'win32';
+      if (wasEnabled && !windows) saveConfig({ ...config, enabled: false });
 
       // @D1 Always attempt to hard-remove the statusLine from settings.json,
       // regardless of config.enabled. This self-heals drift where hud.json says
       // disabled but a Devflow statusLine still lingers in settings.json from a
       // partial prior state (e.g. crash between config-write and settings-write).
-      const { settingsPath } = getInstallTarget();
       let statusLineRemoved = false;
       try {
-        const settingsContent = await fs.readFile(settingsPath, 'utf-8');
+        const settingsContent = checkedText ?? '{}';
         const updated = removeHudStatusLine(settingsContent);
         if (updated !== settingsContent) {
           await writeTargetSettings(settingsPath, updated);
           statusLineRemoved = true;
         }
       } catch {
-        // settings.json may not exist — non-fatal
+        if (windows) {
+          p.log.error('Could not update settings.json. Check the file and run devflow hud --disable again.');
+          process.exitCode = 1;
+          return;
+        }
       }
 
+      if (windows && wasEnabled) saveConfig({ ...config, enabled: false });
+      if (windows && !statusLineRemoved) {
+        if (wasEnabled) await syncManifestFeature(getDevFlowDirectory(), 'hud', false);
+        p.log.info('No Devflow status line to remove');
+        return;
+      }
       if (!wasEnabled && !statusLineRemoved) {
         p.log.info('HUD already disabled');
         return;

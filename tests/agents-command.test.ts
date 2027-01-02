@@ -643,6 +643,23 @@ describe('agents TUI saves and provider view', () => {
     });
   });
 
+  it('reports a refused save with the lock path and code and does not offer a retry', async () => {
+    const lock = path.join(devflowDir(), proxyLock.PROXY_UPDATE_LOCK_NAME);
+    const failure = { ok: false, error: 'refused', path: lock, code: 'EPERM' } as const;
+    vi.spyOn(proxyLock, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+    const retry = vi.mocked(prompts.confirm).mockClear();
+    const before = await fs.readFile(mappingFile());
+
+    const result = await runTui(async state => ({
+      action: 'save', state: { ...state, rows: state.rows.map(row => row.name === 'code' ? { ...row, configuredModel: 'haiku' } : row) },
+    }));
+
+    expect(result.exitCode).toBe(1);
+    expect(result.out).toContain(`"${lock}" (EPERM)`);
+    expect(retry).not.toHaveBeenCalled();
+    expect(await fs.readFile(mappingFile())).toEqual(before);
+  });
+
   it.each([false, true])('reports unsaved edits when the user declines or the retry stays busy (retry: %s)', async retrySave => {
     vi.spyOn(proxyLock, 'withProxyUpdateLock').mockResolvedValue({ ok: false, error: 'busy' });
     vi.mocked(prompts.confirm).mockReset().mockResolvedValueOnce(retrySave);

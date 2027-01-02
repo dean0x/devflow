@@ -313,6 +313,7 @@ d .devflow/scripts/core/
 - .devflow/scripts/core/curation-move-notice.js
 - .devflow/scripts/core/curation-move-skip.js
 - .devflow/scripts/core/curation-variants.js
+- .devflow/scripts/core/echo-value.js
 - .devflow/scripts/core/evidence-policy.js
 - .devflow/scripts/core/external-models.js
 - .devflow/scripts/core/fallback-rules.js
@@ -419,6 +420,7 @@ x .devflow/scripts/lib/archive-consent.cjs
 x .devflow/scripts/lib/archive-runtime.cjs
 x .devflow/scripts/lib/archive-setup.cjs
 x .devflow/scripts/lib/knowledge-format.cjs
+x .devflow/scripts/lib/program-path.cjs
 x .devflow/scripts/lib/project-config.cjs
 - .devflow/scripts/package.json
 x .devflow/scripts/plan-files.cjs
@@ -680,6 +682,16 @@ d <HOME>/.claude/rules/
 d <HOME>/.claude/skills/
 d <HOME>/.devflow/
 - <HOME>/.devflow/hud.json
+d <HOME>/.devflow/install-backups/
+d <HOME>/.devflow/install-backups/<RUN>/
+d <HOME>/.devflow/install-backups/<RUN>/copies/
+d <HOME>/.devflow/install-backups/<RUN>/copies/agents/
+d <HOME>/.devflow/install-backups/<RUN>/copies/agents/devflow/
+- <HOME>/.devflow/install-backups/<RUN>/copies/agents/devflow/setup.md
+- <HOME>/.devflow/install-backups/<RUN>/copies/agents/devflow/track.md
+d <HOME>/.devflow/install-backups/<RUN>/copies/skills/
+d <HOME>/.devflow/install-backups/<RUN>/copies/skills/devflow:compliance/
+- <HOME>/.devflow/install-backups/<RUN>/copies/skills/devflow:compliance/SKILL.md
 d <HOME>/.devflow/uninstall-copy/
 - <HOME>/.devflow/uninstall-copy/manifest.json
 - <HOME>/.devflow/uninstall-copy/settings.json

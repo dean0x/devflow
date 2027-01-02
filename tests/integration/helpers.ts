@@ -6,7 +6,7 @@ import { randomUUID } from 'crypto';
 import { encodeProjectDir } from '../../scripts/token-audit/discover.js';
 import { removeCaptureHooks, countCaptureHooks } from '../../src/cli/commands/capture.js';
 import { countMemoryHooks } from '../../src/cli/commands/memory.js';
-import { ROOT, requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, ROOT, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { REDIRECT_ENV_VARS } from '../setup/home-isolation.js';
 
 /**
@@ -242,10 +242,10 @@ export type InitRunner = (
   opts: { readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly timeout: number },
 ) => InitRun;
 
-const spawnInit: InitRunner = (args, opts) => {
-  const result = spawnSync(process.execPath, [requireBuiltCli(), ...args], {
+export const spawnInit: InitRunner = (args, opts) => {
+  const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]), {
     cwd: opts.cwd,
-    env: opts.env,
+    env: sandboxEnv(opts.env.HOME ?? ''),
     encoding: 'utf-8',
     timeout: opts.timeout,
   });

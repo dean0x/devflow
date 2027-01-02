@@ -35,7 +35,7 @@ import {
   type VariantManifestHost,
   type VariantSwitches,
 } from '../../src/core/curation-variants.js';
-import { requireBuiltCli, sandboxEnv } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { assertTempHome } from '../setup/home-isolation.js';
 
 const CLI = requireBuiltCli();
@@ -63,7 +63,7 @@ const skillDir = (): string => path.join(claudeDir(), 'skills', 'devflow:apply-d
 interface Run { status: number | null; out: string }
 
 function runCli(cwd: string, ...args: string[]): Run {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd,

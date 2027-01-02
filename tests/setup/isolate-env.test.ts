@@ -24,14 +24,14 @@
 import { describe, it, expect, beforeAll, afterAll, inject, vi } from 'vitest';
 import { spawnSync } from 'child_process';
 import { once } from 'events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { connect } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import unitConfig from '../../vitest.config.js';
 import integrationConfig from '../../vitest.integration.config.js';
 import { DEFAULT_PROXY_PORT } from '../../src/core/proxy-state.js';
-import { requireBuiltCli, sandboxEnv, walkFiles } from '../helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv, walkFiles } from '../helpers.js';
 import { chmodOwnDirs, gitSpawnEnv } from './global-setup.js';
 import {
   GIT_BIN_KEY,
@@ -182,6 +182,62 @@ describe('D-TEST-HOME-ISOLATION: assertTempHome red probes', () => {
     expect(() => assertTempHome(tempDir('df-iso-accept-'))).not.toThrow();
   });
 
+  function shortNameFixture() {
+    const parent = tempDir('df-iso-short-');
+    const long = path.join(parent, 'Long Temp Name');
+    const short = path.join(parent, 'LONGTE~1');
+    mkdirSync(path.join(long, 'home'), { recursive: true });
+    const realpath = (value: string): string => {
+      if (value === short) return realpathSync.native(long);
+      if (path.dirname(value) === short) return realpathSync.native(path.join(long, path.basename(value)));
+      return realpathSync.native(value);
+    };
+    return { long, short, realpath };
+  }
+
+  it('accepts a long home path under a temp root with a short name', () => {
+    const { long, short, realpath } = shortNameFixture();
+    expect(() => assertTempHome(path.join(long, 'home'), {}, { tmpRoot: short, realpath })).not.toThrow();
+  });
+
+  it('expands the existing part of a short home path before the home exists', () => {
+    const { long, short, realpath } = shortNameFixture();
+    const home = path.join(short, 'not-yet', 'home');
+    expect(() => assertTempHome(home, {}, { tmpRoot: long, realpath })).not.toThrow();
+  });
+
+  it('refuses a real home under temp when the recorded home uses a short name', () => {
+    const { long, short, realpath } = shortNameFixture();
+    const env = { [ORIGINAL_HOME_VAR]: path.join(short, 'home') };
+    expect(() => assertTempHome(path.join(long, 'home'), env, { tmpRoot: long, realpath })).toThrow(/real home/);
+  });
+
+  it('refuses a real home in a different letter case on a case-insensitive filesystem', ({ skip }) => {
+    const tmpRoot = tempDir('df-iso-case-');
+    const home = path.join(tmpRoot, 'Recorded Home');
+    mkdirSync(home);
+    const alias = path.join(tmpRoot, 'recorded home');
+    if (!existsSync(alias)) skip();
+    expect(() => assertTempHome(alias, { [ORIGINAL_HOME_VAR]: home }, { tmpRoot })).toThrow(/real home/);
+  });
+
+  it('refuses a sibling that starts with the same name as the temp folder', () => {
+    const tmpRoot = tempDir('df-iso-sibling-');
+    expect(() => assertTempHome(`${tmpRoot}-sibling`, {}, { tmpRoot })).toThrow(/not under/);
+  });
+
+  it('refuses a parent segment that leaves the temp folder', () => {
+    const tmpRoot = tempDir('df-iso-parent-');
+    expect(() => assertTempHome(`${tmpRoot}${path.sep}..${path.sep}home`, {}, { tmpRoot })).toThrow(/parent segment/);
+  });
+
+  it('refuses a missing home below a link outside the temp folder', () => {
+    const tmpRoot = realpathSync.native(tempDir('df-iso-link-root-'));
+    const link = path.join(tmpRoot, 'link');
+    symlinkSync(tempDir('df-iso-link-target-'), link, 'junction');
+    expect(() => assertTempHome(path.join(link, 'missing'), {}, { tmpRoot })).toThrow(/not under/);
+  });
+
   it('sandboxEnv refuses a real home too, and never inherits a redirect variable', () => {
     for (const home of realHomes()) {
       expect(() => sandboxEnv(home)).toThrow(/real home/);
@@ -214,7 +270,7 @@ describe('AC-1: an exported CLAUDE_CONFIG_DIR / DEVFLOW_DIR canary stays empty',
 
   function spawnInit(env: NodeJS.ProcessEnv, home: string): string {
     assertTempHome(home);
-    const result = spawnSync(process.execPath, [CLI, ...INIT_ARGS], {
+    const result = spawnSync(process.execPath, managedCliArgs([CLI, ...INIT_ARGS]), {
       cwd: home,
       encoding: 'utf-8',
       timeout: SUBPROCESS_TIMEOUT_MS,
@@ -240,7 +296,7 @@ describe('AC-1: an exported CLAUDE_CONFIG_DIR / DEVFLOW_DIR canary stays empty',
   it('RED PROBE: with the redirects left in place, the same init fills the canary', () => {
     const probeCanary = seededDir('df-iso-probe-', 'claude');
     const home = seededDir('df-iso-probe-home-', '.claude');
-    spawnInit({ ...exportedEnv(probeCanary), HOME: home }, home);
+    spawnInit({ ...exportedEnv(probeCanary), HOME: home, USERPROFILE: home }, home);
 
     const written = filesUnder(probeCanary);
     // CLAUDE_CONFIG_DIR is honoured (D-CLAUDE-CONFIG-DIR), so the Claude half of an
@@ -720,6 +776,39 @@ describe('git settings isolation: RED PROBES, the collectors report a leak', () 
     const folder = gitFolderOf(repo, probeEnv({ GIT_DIR: path.join(other, '.git') }));
     expect(isUnder(folder, canonical(repo))).toBe(false);
     expect(folder).toBe(canonical(path.join(other, '.git')));
+  });
+});
+
+describe('sandboxEnv paths', () => {
+  it('keeps the checked home after mixed-case extras from a spread', () => {
+    const home = tempDir('df-sandbox-home-');
+    const decoy = tempDir('df-sandbox-decoy-');
+    const extra = { Home: decoy, userProfile: decoy };
+    expect(sandboxEnv(home, { ...extra })).toMatchObject({ HOME: home, USERPROFILE: home });
+  });
+
+  it.each(['CLAUDE_CONFIG_DIR', 'Claude_Config_Dir'])('refuses an absolute %s outside scratch space', key => {
+    const home = tempDir('df-sandbox-home-');
+    const outside = path.parse(home).root;
+    const extra = { [key]: outside };
+    expect(() => sandboxEnv(home, extra)).toThrow(/as a test HOME/);
+  });
+
+  it('checks an absolute Claude directory passed through helper options', () => {
+    const home = tempDir('df-sandbox-home-');
+    const options = (extra: Record<string, string>) => sandboxEnv(home, { ...extra });
+    expect(() => options({ claude_config_dir: path.parse(home).root })).toThrow(/as a test HOME/);
+  });
+
+  it.each(['relative-config', '.claude'])('keeps the relative Claude directory %s', configured => {
+    const home = tempDir('df-sandbox-home-');
+    expect(sandboxEnv(home, { CLAUDE_CONFIG_DIR: configured }).CLAUDE_CONFIG_DIR).toBe(configured);
+  });
+
+  it('keeps a checked scratch Claude directory', () => {
+    const home = tempDir('df-sandbox-home-');
+    const configured = tempDir('df-sandbox-claude-');
+    expect(sandboxEnv(home, { CLAUDE_CONFIG_DIR: configured }).CLAUDE_CONFIG_DIR).toBe(configured);
   });
 });
 

@@ -4,8 +4,6 @@ import * as path from 'path';
 import * as os from 'os';
 import * as p from '@clack/prompts';
 import {
-  combineSelection,
-  shouldRetry,
   substituteSettingsTemplate,
   mergeDenyList,
   discoverProjectGitRoots,
@@ -15,7 +13,6 @@ import {
   formatComplianceSummary,
   persistManifestThenConvergeTracker,
   buildTrackerLifecycleIO,
-  trackerOverrideMessage,
   projectRoots,
   resolveClaudeignoreOutcome,
   formatClaudeignoreStatus,
@@ -24,6 +21,7 @@ import {
   type TrackerLifecycleIO,
 } from '../src/cli/commands/init.js';
 import { formatTrackerSummary } from '../src/cli/commands/tracker-prompts.js';
+import { combineSelection, shouldRetry, trackerOverrideMessage } from '../src/cli/commands/init-questions.js';
 import type { SummaryLine } from '../src/cli/commands/install-report.js';
 import { stripAnsi } from '../src/core/ansi.js';
 import * as archiveBundle from '../src/core/archive-bundle.js';
@@ -37,7 +35,7 @@ import {
 } from '../src/core/tracker.js';
 import { parsePluginSelection } from '../src/core/plugins.js';
 import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
-import { ROOT, makeManifest, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
+import { managedCliArgs, ROOT, makeManifest, requireBuiltCli, sandboxEnv, testBackups } from './helpers.js';
 import { readFrontmatterEffort, readFrontmatterModel } from '../src/core/agent-frontmatter.js';
 import { spawnSync } from 'node:child_process';
 import { DOCTOR_MARKER_NAME } from '../src/core/doctor-json.js';
@@ -100,9 +98,9 @@ it('init --reset clears provider choices and notice claims but keeps ownership a
       fs.writeFile(owned, ownedBytes, { mode: 0o600 }),
       fs.mkdir(path.join(claims, 'abc-0123456789abcdef'), { recursive: true, mode: 0o700 }),
     ]);
-    const result = spawnSync(process.execPath, [requireBuiltCli(), 'init', '--reset', '--recommended',
+    const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'init', '--reset', '--recommended',
       '--no-hud', '--no-ambient', '--no-memory', '--no-knowledge', '--no-curation', '--no-rules', '--no-proxy',
-    ], { cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: RESET_INIT_TIMEOUT_MS });
+    ]), { cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: RESET_INIT_TIMEOUT_MS });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     for (const target of [state, override, claims]) {
       await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -149,7 +147,7 @@ describe('init converges the installed Setup model and effort (AC-4)', () => {
 
   async function initSetup(model: string, effort: string, options: { cli?: string; args?: readonly string[] } = {}): Promise<string> {
     const { cli = requireBuiltCli(), args = PARTIAL_INSTALL } = options;
-    const result = spawnSync(process.execPath, [cli, 'init', '--recommended', ...args, ...SANDBOX_INIT_FLAGS], {
+    const result = spawnSync(process.execPath, managedCliArgs([cli, 'init', '--recommended', ...args, ...SANDBOX_INIT_FLAGS]), {
       cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
     });
     expect(result.signal, `init did not exit normally (timeout: ${SUBPROCESS_TIMEOUT_MS} ms)`).toBeNull();
@@ -3453,49 +3451,45 @@ describe('trackerOverrideMessage', () => {
   })
 })
 
-describe('init.ts structural guard — the Advanced --tracker arm emits its outcome line', () => {
-  const INIT_SOURCE = path.resolve(import.meta.dirname, '../src/cli/commands/init.ts')
-  const ADVANCED_ANCHOR = '// ── Advanced path: full interactive flow ──'
+describe('init tracker question guard — the Advanced flag emits its outcome line', () => {
+  const QUESTIONS_SOURCE = path.resolve(import.meta.dirname, '../src/cli/commands/init-questions.ts')
+  const TRACKER_ANCHOR = 'async function runTrackerStepAt('
   const ARM_ANCHOR = '} else if (cliTrackerOverride !== undefined) {'
 
   /**
    * Named collector: the body of the Advanced path's `--tracker` override arm,
    * from its `} else if` through the brace that closes it.
    *
-   * Scoped to the arm, not the file: `trackerOverrideMessage` appearing anywhere
-   * in a 2,400-line init.ts says nothing about whether THIS arm emits anything.
-   * `null` when the arm is absent — reported, never passed off as nothing to check.
+   * Scope the check to the override arm. A formatter elsewhere does not prove this arm emits a line.
    */
   function overrideArmBody(source: string): string | null {
-    const advanced = source.indexOf(ADVANCED_ANCHOR)
-    if (advanced === -1) return null
-    const start = source.indexOf(ARM_ANCHOR, advanced)
+    const tracker = source.indexOf(TRACKER_ANCHOR)
+    if (tracker === -1) return null
+    const start = source.indexOf(ARM_ANCHOR, tracker)
     if (start === -1) return null
-    const end = source.indexOf('\n      }', start)
+    const end = source.indexOf('\n  }', start)
     if (end === -1) return null
     return source.slice(start, end)
   }
 
-  it('the arm renders the line — it is the selection\'s only surface on that path', async () => {
-    const source = await fs.readFile(INIT_SOURCE, 'utf-8')
+  it('renders the override line only on the path without a summary', async () => {
+    const source = await fs.readFile(QUESTIONS_SOURCE, 'utf-8')
     const arm = overrideArmBody(source)
-    expect(arm, 'the Advanced --tracker override arm must be findable').not.toBeNull()
+    expect(arm, 'Cannot find the --tracker override arm').not.toBeNull()
     expect(arm).toContain('trackerProvider = cliTrackerOverride.provider')
-    expect(arm).toContain('trackerOverrideMessage')
-    expect(arm).toMatch(/p\.log\.(success|info)/)
+    expect(arm).toContain('if (emitMessages) emitStepMessages([trackerOverrideMessage(trackerProvider)], prompts);')
   })
 
   it('known-bad probe: the collector reports a silent arm and a missing one', () => {
-    // The assertion above is evidence only while this collector can fail.
     const silent =
-      `${ADVANCED_ANCHOR}\n` +
-      `      ${ARM_ANCHOR}\n` +
-      '        trackerProvider = cliTrackerOverride.provider;\n' +
-      '      }\n'
+      `${TRACKER_ANCHOR}\n` +
+      `  ${ARM_ANCHOR}\n` +
+      '    const trackerProvider = cliTrackerOverride.provider;\n' +
+      '  }\n'
     expect(overrideArmBody(silent)).toContain('trackerProvider = cliTrackerOverride.provider')
     expect(overrideArmBody(silent)).not.toContain('trackerOverrideMessage')
-    expect(overrideArmBody('// no advanced path here')).toBeNull()
-    expect(overrideArmBody(`${ADVANCED_ANCHOR}\n// but no override arm`)).toBeNull()
+    expect(overrideArmBody('// no tracker question here')).toBeNull()
+    expect(overrideArmBody(`${TRACKER_ANCHOR}\n// but no override arm`)).toBeNull()
   })
 })
 

@@ -33,7 +33,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 
-import { requireBuiltCli } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { assertTempHome } from './setup/home-isolation.js';
 import { installedReferenceManifest } from '../src/core/mds-variants.js';
 import { DEVFLOW_PLUGINS, FEATURE_OWNED_SKILLS, CURATION_GATED_SKILLS, prefixSkillName, skillsOf, getAllSkillNames } from '../src/core/plugins.js';
@@ -46,18 +46,11 @@ const SUBPROCESS_TIMEOUT_MS = 120_000;
 let tmpHome: string;
 
 function run(args: string[], cliPath = CLI_PATH): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, [cliPath, ...args], {
+  const result = spawnSync(process.execPath, managedCliArgs([cliPath, ...args]), {
     cwd: os.tmpdir(), // non-git dir → no project discovery
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
-    env: {
-      ...process.env,
-      HOME: tmpHome,
-      DEVFLOW_HOOK_DEBUG: undefined,
-      FORCE_COLOR: '0',
-      NO_COLOR: '1',
-      CI: '1',
-    },
+    env: sandboxEnv(tmpHome),
   });
   if (result.error) throw result.error;
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };

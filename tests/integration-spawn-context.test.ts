@@ -38,6 +38,7 @@ import {
   runClaudeAndWait,
   runClaudeStreaming,
   sandboxGit,
+  spawnInit,
   statusChange,
   type CheckoutStatusReader,
   type Credential,
@@ -478,12 +479,7 @@ describe('installDevflow', () => {
         timeout: opts.timeout,
         credentialKeys: CREDENTIAL_NAMES.filter((name) => opts.env[name] !== undefined),
       });
-      return spawnSync(process.execPath, [requireBuiltCli(), ...args], {
-        cwd: opts.cwd,
-        env: opts.env,
-        encoding: 'utf-8',
-        timeout: opts.timeout,
-      });
+      return spawnInit(args, opts);
     };
     const statusBefore = initWrittenStatus(checkoutStatus(ctx));
 

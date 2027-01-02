@@ -5,7 +5,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { readManifestPlugins, syncManifestFeature } from '../../core/manifest.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import {
   HOOKS_DIR_SUFFIX,
   endsWithAny,
@@ -26,7 +26,7 @@ const ORCHESTRATOR_HOOK_MARKER = 'session-start-orchestrator';
  * The command endings of each ambient hook devflow has ever registered.
  *
  * D-AMBIENT-EXACT-HOOK — the ambient instance of D-EXACT-HOOK-OWNER (hooks.ts): a
- * hook is devflow's when its command ENDS in one of these, under any directory — so
+ * bare hook is devflow's when its command ends in one of these, under any directory — so
  * installs made under a custom or repo-local devflow directory are still recognised —
  * and never because it merely contains a marker word: a user's
  * `~/bin/preamble-logger.sh` or `echo preamble` is theirs. The
@@ -218,26 +218,25 @@ export function createAmbientCommand(): Command {
     const claudeDir = getClaudeDirectory();
     const settingsPath = path.join(claudeDir, 'settings.json');
 
-    let settingsContent: string;
-    try {
-      settingsContent = await fs.readFile(settingsPath, 'utf-8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      if (options.status) {
-        p.log.info('Ambient mode: disabled (no settings.json found)');
-        return;
-      }
-      // Create minimal settings.json
-      settingsContent = '{}';
+    const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: !options.status });
+    if (!checkedSettings.ok) {
+      p.log.error(checkedSettings.error);
+      process.exitCode = 1;
+      return;
     }
+    if (checkedSettings.text === null && options.status) {
+      p.log.info('Ambient mode: disabled (no settings.json found)');
+      return;
+    }
+    const settingsContent = checkedSettings.text ?? '{}';
 
     // Parse settings once, guarded against corrupt files.
     // hasAmbientHook / hasOrchestratorHook accept Settings directly to avoid re-parsing.
     let parsedSettings: Settings;
     try {
       parsedSettings = JSON.parse(settingsContent) as Settings;
-    } catch (err) {
-      p.log.error(`Could not parse settings.json: ${(err as Error).message}`);
+    } catch {
+      p.log.error('settings.json is not valid JSON');
       return;
     }
 

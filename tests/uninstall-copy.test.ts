@@ -9,16 +9,15 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { promises as fs, existsSync, readdirSync, readFileSync, lstatSync } from 'fs';
+import { promises as fs, readdirSync, readFileSync, lstatSync } from 'fs';
 import { spawnSync } from 'child_process';
 import * as os from 'os';
 import * as path from 'path';
 
 import * as clack from '@clack/prompts';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { runFullPhaseForScope } from '../src/cli/commands/uninstall.js';
 import { getUninstallCopyDir, saveUninstallCopy } from '../src/core/uninstall-copy.js';
-import { getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
 import type { ManifestData } from '../src/core/manifest.js';
 
 const SPAWN_TIMEOUT_MS = 60_000;
@@ -63,7 +62,7 @@ describe('the CLI with no terminal', () => {
   const cli = requireBuiltCli();
 
   function run(...args: string[]): { status: number | null; out: string } {
-    const result = spawnSync(process.execPath, [cli, ...args], {
+    const result = spawnSync(process.execPath, managedCliArgs([cli, ...args]), {
       cwd: home, env: sandboxEnv(home, { SHELL: '/bin/zsh' }), encoding: 'utf-8', timeout: SPAWN_TIMEOUT_MS,
     });
     if (result.error) throw result.error;
@@ -141,7 +140,7 @@ describe('the CLI with no terminal', () => {
   }, SPAWN_TIMEOUT_MS);
 
   // A managed settings file with the deny list wins over a saved "none", so this needs a machine without one.
-  it.skipIf(existsSync(getManagedSettingsPath()))('a saved "none" keeps the deny list out', async () => {
+  it('a saved "none" keeps the deny list out', async () => {
     await seedCopy({ security: 'none' });
     const result = run('init', '--recommended');
     expect(result.status, result.out).toBe(0);
