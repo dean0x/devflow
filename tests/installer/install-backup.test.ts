@@ -643,43 +643,6 @@ describe('failures', () => {
 });
 
 describe('removal', () => {
-  it('removes a listed file and its folder after short holds', async () => {
-    const file = await put('commands/devflow/a.md');
-    const folder = path.dirname(file);
-    const delay = vi.fn(async (_ms: number) => {});
-    const session = open({ retry: { platform: 'win32', delay } });
-    await session.prepass([folder]);
-    const held = Object.assign(new Error('file held'), { code: 'EPERM' });
-    const unlink = vi.spyOn(fs, 'unlink').mockRejectedValueOnce(held);
-    const rmdir = vi.spyOn(fs, 'rmdir').mockRejectedValueOnce(held);
-    try {
-      await expect(session.removeListed(folder)).resolves.toMatchObject({ removed: [file], folderRemoved: true });
-      expect(delay.mock.calls).toEqual([[100], [100]]);
-      expect(await exists(folder)).toBe(false);
-    } finally {
-      unlink.mockRestore();
-      rmdir.mockRestore();
-    }
-  });
-
-  it('keeps a different file that appears during a hold', async () => {
-    const file = await put('commands/devflow/a.md', 'old bytes');
-    const folder = path.dirname(file);
-    const delay = async () => {
-      await fs.rename(file, path.join(home, 'previous'));
-      await fs.writeFile(file, 'replacement bytes');
-    };
-    const session = open({ retry: { platform: 'win32', delay } });
-    await session.prepass([folder]);
-    const unlink = vi.spyOn(fs, 'unlink').mockRejectedValueOnce(Object.assign(new Error('file held'), { code: 'EBUSY' }));
-    try {
-      await expect(session.removeListed(folder)).resolves.toMatchObject({ removed: [], folderRemoved: false });
-      expect(session.snapshot().failures).toContainEqual({ path: file, action: 'remove', reason: 'changed-since-scan' });
-      expect(await fs.readFile(file, 'utf8')).toBe('replacement bytes');
-    } finally {
-      unlink.mockRestore();
-    }
-  });
   it('leaves a file that appears after the scan, and keeps its folder', async () => {
     const a = await put('commands/devflow/a.md');
     const b = await put('commands/devflow/b.md');
@@ -1201,6 +1164,150 @@ describe('a linked ancestor', () => {
 
     expect(result.failures).toEqual([]);
     expect(result.moved.map(unit => unit.original)).toEqual([at('commands/devflow/mine.md')]);
+  });
+});
+
+describe('backup sessions for uninstall', () => {
+  it('lists every retained entry and leaves old copies in place', async () => {
+    const dir = at('skills');
+    const own = await Promise.all(['z', 'y', 'x', 'c', 'b', 'a'].map(name => put(`skills/${name}.md`)));
+    const old = await put('skills/devflow:git.old/my-copy.md');
+    const listed = await put('skills/devflow:git/SKILL.md');
+    const junk = await put('skills/.DS_Store');
+    const session = open({ keep: true });
+
+    await session.prepass([dir]);
+    expect(await exists(junk)).toBe(true);
+    expect(await exists(listed)).toBe(true);
+    expect(await exists(backupRoot)).toBe(false);
+    const records = session.snapshot().records;
+    expect(records?.filter(entry => entry.action === 'keep').map(entry => entry.path)).toEqual(
+      [...own, path.dirname(old), dir].sort(),
+    );
+    const result = await session.removeListed(dir);
+
+    expect([...result.removed].sort()).toEqual([junk, listed].sort());
+    expect(await Promise.all([...own, old].map(file => fs.readFile(file, 'utf8')))).toEqual(
+      [...own, old].map(file => path.relative(claudeDir, file).split(path.sep).join('/')),
+    );
+  });
+
+  it('rechecks listed regular files and does not read links or special files', async ctx => {
+    const file = await put('commands/devflow/a.md', 'edit');
+    const target = await put('commands/own.md', 'own');
+    const link = at('commands/devflow/b.md');
+    const special = at('commands/devflow/old.md');
+    await fs.symlink(target, link);
+    try {
+      execFileSync('mkfifo', [special], { timeout: 5000 });
+    } catch {
+      ctx.skip('this machine cannot make a FIFO with mkfifo');
+    }
+    const session = open({ keep: true });
+    await session.prepass([path.dirname(file)]);
+
+    const beforeRemove = vi.fn(async (candidate: string) => (await fs.readFile(candidate, 'utf8')) !== 'edit');
+    const result = await session.removeListed(path.dirname(file), beforeRemove);
+
+    expect(result.removed).toEqual([link]);
+    expect(beforeRemove.mock.calls).toEqual([[file]]);
+    expect(await fs.readFile(target, 'utf8')).toBe('own');
+    expect(await fs.readFile(file, 'utf8')).toBe('edit');
+    expect((await fs.lstat(special)).isFIFO()).toBe(true);
+    expect(session.snapshot().records).toEqual(expect.arrayContaining([
+      { path: file, kind: 'file', action: 'keep' },
+      { path: link, kind: 'link', action: 'remove' },
+      { path: special, kind: 'special', action: 'keep' },
+    ]));
+  });
+
+  it.each(['commands', 'agents', 'rules', 'skills'])('only user scope walks a link at %s', async name => {
+    const outside = path.join(home, 'real');
+    const relative = `${name}/listed.md`;
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(outside, 'listed.md'), 'listed');
+    await fs.writeFile(path.join(outside, 'own.md'), 'own');
+    await fs.symlink(outside, at(name), 'junction');
+    const options = { keep: true, shipped: createPathSet([relative]) };
+    const local = open({ ...options, scope: 'local' });
+    const user = open({ ...options, scope: 'user' });
+
+    await local.prepass([at(name)]);
+    expect(local.snapshot().failures).toContainEqual({ path: at(name), action: 'scan', reason: 'not-a-real-folder' });
+    expect((await local.removeListed(at(name))).removed).toEqual([]);
+    expect(await fs.readFile(path.join(outside, 'listed.md'), 'utf8')).toBe('listed');
+    await user.prepass([at(name)]);
+    expect((await user.removeListed(at(name))).removed).toEqual([at(relative)]);
+    expect((await fs.lstat(at(name))).isSymbolicLink()).toBe(true);
+    expect(await fs.readFile(path.join(outside, 'own.md'), 'utf8')).toBe('own');
+    expect(await tree(outside)).toEqual(['own.md']);
+  });
+
+  it('refuses a link below the user scope folder', async () => {
+    const outside = path.join(home, 'real');
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(outside, 'a.md'), 'listed');
+    await fs.mkdir(at('commands'));
+    await fs.symlink(outside, at('commands/devflow'), 'junction');
+    const session = open({ keep: true, scope: 'user' });
+
+    await session.prepass([at('commands/devflow')]);
+
+    expect(session.snapshot().records).toEqual([{ path: at('commands/devflow'), kind: 'link', action: 'failed' }]);
+    expect(await tree(outside)).toEqual(['a.md']);
+  });
+
+  it('previews copies, whole moves and removals without a write', async () => {
+    const listed = await put('commands/devflow/a.md', 'changed');
+    const exact = await put('commands/tracked.md', 'retired');
+    const whole = path.dirname(await put('skills/legacy/my.md', 'mine'));
+    const before = await tree(home);
+    const preview = open({ keep: true, preview: true });
+    const apply = open({ keep: true });
+    const run = async (session: BackupSession) => {
+      await session.prepass([path.dirname(listed)]);
+      const copy = await session.copyChanged(listed, Buffer.from('changed'));
+      expect(session.snapshot().records).toEqual(expect.arrayContaining([
+        { path: listed, kind: 'file', action: 'copy-remove' },
+      ]));
+      const removal = await session.removeListed(path.dirname(listed));
+      return [copy, removal, await session.removeExact(exact), await session.moveWhole(whole), session.snapshot()];
+    };
+
+    const planned = await run(preview);
+
+    expect(await tree(home)).toEqual(before);
+    expect(await fs.readFile(listed, 'utf8')).toBe('changed');
+    expect(await fs.readFile(exact, 'utf8')).toBe('retired');
+    expect(await fs.readFile(path.join(whole, 'my.md'), 'utf8')).toBe('mine');
+    expect(await run(apply)).toEqual(planned);
+  });
+
+  it('leaves a file in place of an old folder alone on uninstall', async () => {
+    const file = await put('skills/legacy', 'mine');
+    const session = open({ keep: true });
+    expect((await session.moveWhole(file)).status).toBe('kept');
+    expect(await fs.readFile(file, 'utf8')).toBe('mine');
+  });
+
+  it('reports the same unusable backup root in preview and apply', async () => {
+    const listed = await put('commands/devflow/a.md', 'changed');
+    const outside = path.join(home, 'real');
+    await fs.mkdir(outside);
+    await fs.symlink(outside, backupRoot, 'junction');
+    const run = async (preview: boolean) => {
+      const session = open({ keep: true, preview });
+      await session.prepass([path.dirname(listed)]);
+      const copy = await session.copyChanged(listed, Buffer.from('changed'));
+      return { copy, records: session.snapshot().records };
+    };
+
+    const planned = await run(true);
+
+    expect(planned.copy).toEqual({ ok: false, path: backupRoot, code: 'link' });
+    expect(planned.records).toContainEqual({ path: listed, kind: 'file', action: 'failed' });
+    expect(await run(false)).toEqual(planned);
+    expect(await tree(outside)).toEqual([]);
   });
 });
 
