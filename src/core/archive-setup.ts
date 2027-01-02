@@ -28,6 +28,7 @@ export interface ArchiveDoctor {
   readonly run: ArchiveRun;
   readonly archiveSetup: string | undefined;
   readonly curator: string | undefined;
+  readonly lessonsOff: boolean;
   readonly executableIssue: ArchiveExecutableIssue | undefined;
 }
 

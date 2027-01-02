@@ -26,7 +26,7 @@ if (command === 'doctor') {
   else if (!existsSync(file('store'))) fail('NOT_ACTIVE');
   else {
     const curator = read('curator-code') || 'ok';
-    const report = { nested: { closing: '}', text: 'HOOK_MISSING' }, setup: existsSync(file('module-hooks')) ? curator : 'HOOK_MISSING' };
+    const report = { nested: { closing: '}', text: 'HOOK_MISSING' }, setup: existsSync(file('module-hooks')) ? read('setup-code') || curator : 'HOOK_MISSING' };
     console.log('archive: ' + JSON.stringify(report, null, 2));
     console.log('curation: ' + JSON.stringify({ curator }, null, 2));
     console.log('Store note: This text does not report status.');
@@ -195,6 +195,20 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
       expect(await start()).toEqual(SILENT);
       expect(ready(missing)).toBe(true);
     }
+  });
+
+  it.each([
+    ['ok', undefined], ['SETTINGS_UNPARSABLE', 'SETTINGS_UNPARSABLE'],
+  ])('keeps the setup result %s when lessons are off', async (setupCode, notice) => {
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    put('store');
+    put('module-hooks');
+    put('setup-code', setupCode);
+    put('curator-code', 'NOT_ON_WINDOWS');
+    put(CODE, 'IO_ERROR\n');
+
+    expect(await start()).toEqual(SILENT);
+    expect(ready(CODE) ? get(CODE) : undefined).toBe(notice);
   });
 
   it('reports transient Git failure without changing consent or calling init', async () => {

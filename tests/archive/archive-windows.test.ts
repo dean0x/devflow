@@ -1,11 +1,13 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installArchiveBundle, resolveArchivePackage } from '../../src/core/archive-bundle.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
+import { loadArchiveSetup } from '../../src/core/archive-setup.js';
+import { scriptsDir } from '../../src/core/assets.js';
 import { requireBuiltCli, sandboxEnv } from '../helpers.js';
 
 const version = '0.6.0-beta.1';
@@ -23,14 +25,66 @@ function consent() {
   return loaded.value;
 }
 
-function packageFixture(packageVersion: string) {
+function windowsEnv() {
+  const drive = parse(root).root.slice(0, -1);
+  return sandboxEnv(root, {
+    HOMEDRIVE: drive, HOMEPATH: root.slice(drive.length), SYSTEMROOT: process.env.SYSTEMROOT ?? process.env.SystemRoot ?? '',
+  });
+}
+
+function git(cwd: string, ...args: string[]) {
+  const result = spawnSync('git', args, { cwd, env: windowsEnv(), encoding: 'utf8', timeout: 15_000 });
+  expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+}
+
+function repository(dir = join(root, 'Project Checkout')) {
+  fs.mkdirSync(dir, { recursive: true });
+  git(dir, 'init', '-q');
+  git(dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial', '--allow-empty');
+  return dir;
+}
+
+function archiveSetup() {
+  const loaded = loadArchiveSetup();
+  if (!loaded.ok) throw new Error('Cannot load archive setup');
+  for (const [name, value] of Object.entries(windowsEnv())) vi.stubEnv(name, value);
+  return loaded.value;
+}
+
+const windowsArchive = `
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const [command, ...args] = process.argv.slice(2);
+const marker = join(process.cwd(), '.git', 'session-store');
+const fault = join(process.cwd(), '.git', 'setup-fault');
+if (command === 'init') {
+  if (args.length !== 0) {
+    console.error('BAD_INPUT: Setup takes no options.');
+    process.exitCode = 1;
+  } else {
+    const answer = existsSync(marker) ? 'already initialized' : 'initialized';
+    writeFileSync(marker, JSON.stringify(args));
+    process.stdout.write(answer + '\\r\\nThe archive saves your sessions.\\r\\n');
+  }
+} else if (command === 'doctor') {
+  const setup = existsSync(fault) ? readFileSync(fault, 'utf8') : existsSync(marker) ? 'ok' : 'HOOK_MISSING';
+  console.log('archive: ' + JSON.stringify({ setup }));
+  console.log('curation: ' + JSON.stringify({ curator: 'NOT_ON_WINDOWS' }));
+  console.log('The archive saves your sessions.');
+} else if (command === 'curation' || command === 'notes') {
+  console.error('NOT_ON_WINDOWS: Lessons are off.');
+  process.exitCode = 1;
+}
+`;
+
+function packageFixture(packageVersion: string, program = `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(join(root, 'archive-started'))}, '');`) {
   const dir = join(root, 'package');
   fs.mkdirSync(join(dir, 'dist'), { recursive: true });
   fs.writeFileSync(join(dir, 'package.json'), JSON.stringify({
     name: '@dean0x/archive', version: packageVersion, type: 'module', bin: { archive: './dist/bin.js' },
   }));
-  fs.writeFileSync(join(dir, 'dist', 'bin.js'), `import { writeFileSync } from 'node:fs';
-writeFileSync(${JSON.stringify(join(root, 'archive-started'))}, '');`);
+  fs.writeFileSync(join(dir, 'dist', 'bin.js'), program);
   return dir;
 }
 
@@ -48,9 +102,20 @@ function writer(project: string, barrier: string) {
   return { ready, done };
 }
 
+async function installWindowsFixture() {
+  const pkg = await resolveArchivePackage(packageFixture(version, windowsArchive));
+  if (!pkg.ok) throw new Error(`Cannot find the archive: ${pkg.error}`);
+  expect(installArchiveBundle(devflow, pkg.value)).toEqual({ ok: true, value: version });
+  fs.cpSync(scriptsDir(), join(devflow, 'scripts'), { recursive: true });
+  expect(consent().machineYes(devflow, version).ok).toBe(true);
+}
+
+const forwardSlashes = (dir: string) => dir.replaceAll('\\', '/');
+const bashPath = (dir: string) => forwardSlashes(dir).replace(/^([a-z]):\//iu, '/$1/');
+
 describe.runIf(process.platform === 'win32')('archive on Windows', () => {
   beforeEach(() => {
-    root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'archive-win-')));
+    root = fs.mkdtempSync(join(tmpdir(), 'archive-win-'));
     devflow = join(root, '.devflow');
     archive = join(devflow, 'archive');
     file = join(archive, 'consent.json');
@@ -59,6 +124,7 @@ describe.runIf(process.platform === 'win32')('archive on Windows', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     fs.rmSync(root, { recursive: true });
   });
 
@@ -85,6 +151,92 @@ describe.runIf(process.platform === 'win32')('archive on Windows', () => {
     expect(fs.readFileSync(bin, 'utf8')).toBe(fs.readFileSync(pkg.value.binPath, 'utf8'));
     expect(fs.readdirSync(archive)).toEqual([version]);
   });
+
+  it('finds one project from its main and linked checkouts, letter case and slash forms', () => {
+    const repo = repository();
+    const linked = join(root, 'linked checkout');
+    git(repo, 'worktree', 'add', '-qb', 'linked', linked);
+    expect(fs.lstatSync(join(linked, '.git')).isFile()).toBe(true);
+    const { resolveArchiveProject } = archiveSetup();
+    const project = { root: fs.realpathSync.native(repo), key: fs.realpathSync.native(join(repo, '.git')) };
+    for (const cwd of [repo, linked, join(root, 'PROJECT CHECKOUT'), forwardSlashes(repo)]) {
+      expect(resolveArchiveProject(cwd)).toEqual({ ok: true, value: project });
+    }
+  });
+
+  it('finds the same project from its short folder name', ({ skip }) => {
+    const repo = repository();
+    const result = spawnSync('cmd.exe', ['/d', '/c', 'for %I in (.) do @echo %~fsI'], {
+      cwd: repo, env: windowsEnv(), windowsVerbatimArguments: true, encoding: 'utf8', timeout: 15_000,
+    });
+    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+    const short = result.stdout.trim();
+    const canonical = fs.realpathSync.native(repo);
+    if (!short || short.toLowerCase() === canonical.toLowerCase()) skip('The volume did not give a short path.');
+    expect(fs.realpathSync.native(short)).toBe(canonical);
+    expect(archiveSetup().resolveArchiveProject(short)).toEqual({
+      ok: true, value: { root: canonical, key: fs.realpathSync.native(join(repo, '.git')) },
+    });
+  });
+
+  it('uses the Git configuration of the user profile when HOME is absent', () => {
+    const repo = repository();
+    const { resolveArchiveProject } = archiveSetup();
+    vi.stubEnv('HOME', undefined);
+    expect(resolveArchiveProject(repo)).toEqual({
+      ok: true, value: { root: fs.realpathSync.native(repo), key: fs.realpathSync.native(join(repo, '.git')) },
+    });
+    git(repo, 'config', '--global', 'core.worktree', forwardSlashes(root));
+    expect(resolveArchiveProject(repo)).toEqual({ ok: false, error: 'NO_PROJECT' });
+  });
+
+  it('sets up the archive without lessons and accepts a note after each answer', async () => {
+    const repo = repository();
+    await installWindowsFixture();
+    const setup = archiveSetup();
+    const project = { root: fs.realpathSync.native(repo), key: fs.realpathSync.native(join(repo, '.git')) };
+    expect(consent().projectYes(devflow, project.key, version).ok).toBe(true);
+
+    for (const answer of ['initialized', 'already initialized']) {
+      expect(setup.setupArchiveProject(devflow, project)).toMatchObject({
+        kind: 'ready', run: { status: 0, stdout: `${answer}\r\nThe archive saves your sessions.\r\n` },
+      });
+    }
+    expect(fs.readFileSync(join(project.key, 'session-store'), 'utf8')).toBe('[]');
+    expect(setup.diagnoseArchiveProject(devflow, project)).toMatchObject({
+      archiveSetup: 'ok', curator: 'NOT_ON_WINDOWS', lessonsOff: true,
+    });
+  });
+
+  it.each([
+    { name: 'drive letter', format: forwardSlashes },
+    { name: 'drive folder', format: bashPath },
+  ])('sets up and reports the archive from a Git Bash path with a $name', async ({ format }) => {
+    const repo = repository();
+    const key = fs.realpathSync.native(join(repo, '.git'));
+    const notice = join(key, 'devflow-archive-code');
+    await installWindowsFixture();
+    const helper = join(devflow, 'scripts', 'archive-start.cjs');
+    const args = [join(root, '.DEVFLOW'), repo, join(repo, '.GIT')].map(format);
+    const start = () => {
+      const result = spawnSync(process.execPath, [helper, ...args], {
+        cwd: root, env: windowsEnv(), encoding: 'utf8', timeout: 30_000,
+      });
+      expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+    };
+
+    fs.writeFileSync(notice, 'IO_ERROR\n');
+    start();
+    expect(fs.existsSync(join(key, 'session-store'))).toBe(true);
+    expect(fs.existsSync(notice)).toBe(false);
+    expect(consent().readConsent(devflow)).toMatchObject({
+      ok: true, value: { kind: 'valid', consent: { projects: { [key]: { state: 'on' } } } },
+    });
+
+    fs.writeFileSync(join(key, 'setup-fault'), 'SETTINGS_UNPARSABLE');
+    start();
+    expect(fs.readFileSync(notice, 'utf8').trim()).toBe('SETTINGS_UNPARSABLE');
+  }, 35_000);
 
   it('saves and reads a project choice with a Windows path', () => {
     const key = join(root, 'project', '.git');

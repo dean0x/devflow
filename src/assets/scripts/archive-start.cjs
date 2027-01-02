@@ -13,11 +13,11 @@ const IF_ABSENT = { throwIfNoEntry: false };
 const CALL_FAILED = 'ARCHIVE_CALL_FAILED';
 
 function diagnose(devflowDir, project) {
-  const { run, archiveSetup: archive, curator } = setup.diagnoseArchiveProject(devflowDir, project);
+  const { run, archiveSetup: archive, curator, lessonsOff } = setup.diagnoseArchiveProject(devflowDir, project);
   // One failed module gives exit 1, but the report of the other one still stands.
   if (run.status !== 0 || run.code === 'GIT_FAILED') return { archive, code: run.code ?? CALL_FAILED };
   if (archive === undefined || curator === undefined) return { code: 'NO_ANSWER' };
-  return { archive, code: archive === 'ok' ? curator : archive };
+  return { archive, code: archive === 'ok' && !lessonsOff ? curator : archive };
 }
 
 /** Publish a private record in the common Git directory. Never use a linked target. */
@@ -96,7 +96,14 @@ function start(devflowDir, cwd, key) {
   if (!location.ok) return;
   const selected = readSelected(devflowDir);
   const resolved = setup.resolveArchiveProject(cwd);
-  if (!resolved.ok || resolved.value.key !== key) return;
+  if (!resolved.ok) return;
+  if (runtime.isWindows()) {
+    try {
+      if (!path.isAbsolute(key) || !fs.lstatSync(key, IF_ABSENT)?.isDirectory()) return;
+      key = fs.realpathSync.native(key);
+    } catch { return; }
+  }
+  if (resolved.value.key !== key) return;
   const project = resolved.value;
   if (project.root === path.dirname(devflowDir)) return;
   const entry = selected?.projects[key];
@@ -133,12 +140,21 @@ function start(devflowDir, cwd, key) {
   else setupAndRecord(devflowDir, project);
 }
 
+function matchesMachineDirectory(dir) {
+  const expected = path.resolve(homedir(), '.devflow');
+  if (!runtime.isWindows()) return path.resolve(dir) === expected;
+  try {
+    return runtime.inspectBundlePath(dir).ok && runtime.inspectBundlePath(expected).ok
+      && fs.realpathSync.native(dir) === fs.realpathSync.native(expected);
+  } catch { return false; }
+}
+
 // Anchor the machine directory to the same physical HOME as the installed entry.
-const [devflowDir, cwd, key] = process.argv.slice(2);
+const [devflowDir, cwd, key] = process.argv.slice(2).map(value => runtime.gitPathToNative(value));
 if (devflowDir !== undefined && cwd !== undefined && key !== undefined) {
   let home;
   try { home = fs.realpathSync.native(homedir()); } catch { /* HOME is not usable. */ }
-  if (home !== undefined && path.resolve(devflowDir) === path.resolve(homedir(), '.devflow')) {
+  if (home !== undefined && matchesMachineDirectory(devflowDir)) {
     start(path.join(home, '.devflow'), cwd, key);
   }
 }

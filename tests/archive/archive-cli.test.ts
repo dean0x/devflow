@@ -96,7 +96,10 @@ if (mode === 'git-failed') {
     if (mode === 'off-during-failed-setup') {
       console.error('IO_ERROR: Setup did not complete.');
       process.exitCode = 1;
-    } else console.log(already ? 'already initialized' : 'initialized');
+    } else {
+      console.log(already ? 'already initialized' : 'initialized');
+      if (mode === 'init-note') console.log('The archive saves your sessions.');
+    }
   }
 } else if (args[0] === 'uninstall') {
   if (state === 'on') throw new Error('Consent still on');
@@ -229,6 +232,16 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     repo = makeRepo('repo');
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it('confirms setup when a session note follows the answer', () => {
+    mkdirSync(join(home, '.claude'));
+    for (const answer of ['initialized', 'already initialized']) {
+      const result = run([...init, '--archive'], { mode: 'init-note' });
+      ok(result);
+      expect(result.stdout).toContain(`${answer}\nThe archive saves your sessions.`);
+      expect(result.stdout).toContain(PROJECT_READY);
+    }
+  });
 
   it('enables the machine and project, reports doctor as printed, and passes exact arguments and status', () => {
     ok(archive('--enable'));
