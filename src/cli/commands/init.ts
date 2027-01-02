@@ -2185,8 +2185,9 @@ export const initCommand = new Command('init')
       p.log.warn(`The deny list stays in managed settings.${remedy}`);
     } else if (denyAction.action === 'strip') {
       try {
-        await stripUserSecurityDenyList(target.settingsPath);
-        denyListChanged ||= userDenyDetected;
+        // Another program can add entries after the first check, so the removal itself gives the answer.
+        const stripped = await stripUserSecurityDenyList(target.settingsPath);
+        denyListChanged ||= stripped !== null && stripped.removed.length > 0;
       } catch (error) {
         securitySucceeded = false;
         securityMode = userDenyDetected ? 'user' : 'none';

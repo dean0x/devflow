@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings files stay intact.** If `init`, `devflow security` or `devflow hud --enable` cannot read a settings file or finish a write, that file stays as it was.
 - **Shell startup files get complete updates.** If init cannot finish the update to a file, that file stays as it was.
 - **Cancel stops init at every question.**
-- **The uninstall preview names each part that uninstall asks about.** It now also lists `.claudeignore`, the deny list and the safe-delete function.
+- **The uninstall preview names each part that uninstall asks about.** It now also lists the full removal of `~/.devflow/`, the session stores, `.claudeignore`, the deny list and the safe-delete function. With `--keep-docs`, it lists project data as kept.
 
 ### Changed
 - **A second init asks only what is new.** A first init asks for commands, languages and “Use the recommended settings?”. Yes skips the settings questions. No asks about each available setting. Use `--customize` to answer all applicable settings questions again.

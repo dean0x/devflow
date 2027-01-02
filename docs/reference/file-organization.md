@@ -210,7 +210,7 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Rules | `~/.claude/rules/devflow/` | Flat `.md`; installed from `src/assets/rules/` (plugin-scoped) |
 | Scripts | `~/.devflow/scripts/` | Helper scripts |
 | Unified long-term memory | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
-| Unified long-term memory store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
+| Unified long-term memory store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable keeps it. Uninstall keeps it unless you confirm its deletion in a terminal. Deletion of the clone deletes it. |
 | Unified long-term memory code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
 | Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Devflow moves files with other names here. With no install record, `init` saves copies in `copies/` under the run folder. |
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |

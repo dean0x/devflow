@@ -257,6 +257,31 @@ describe('init --recommended in a terminal', () => {
     expect(initInTerminal('--recommended')).not.toMatch(/deny list/i);
   }, TEST_MS);
 
+  it('says that the deny list is off if another program adds an entry while init runs', () => {
+    initInTerminal('--recommended');
+    expect(readManifest().features.security).toBe('none');
+    const preload = path.join(home, 'late-entry.cjs');
+    writeFileSync(preload, `
+      const fs = require('node:fs');
+      const rename = fs.promises.rename;
+      let added = false;
+      fs.promises.rename = async (from, to) => {
+        await rename(from, to);
+        if (added || to !== ${JSON.stringify(userSettingsPath())}) return;
+        added = true;
+        const settings = JSON.parse(fs.readFileSync(to, 'utf-8'));
+        fs.writeFileSync(to, JSON.stringify({ ...settings, permissions: { deny: ['Bash(rm -rf /*)'] } }));
+        console.log('LATE-ENTRY');
+      };
+    `);
+    const { status, out } = runNode(['-r', terminal, '-r', preload, CLI, 'init', '--recommended', '--no-hud', '--security', 'none']);
+
+    expect(status, out).toBe(0);
+    expect(out).toContain('LATE-ENTRY');
+    expect(userDenyList() ?? []).toEqual([]);
+    expect(out).toContain('To turn it on: npx devflow-kit security --enable');
+  }, TEST_MS);
+
   it('says that the deny list is off after init removes it', () => {
     initInTerminal('--recommended', '--security', 'user');
     saveDenyListMode('none');

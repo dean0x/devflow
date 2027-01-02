@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeDirectory, getManagedSettingsPath } from '../../targets/claude-code/claude-paths.js';
+import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { getGitRoot } from '../../core/git.js';
 import type { PausedArea } from '../../core/area-pause-notice.js';
@@ -54,7 +54,7 @@ import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agen
 import { hooksOf, normalizeScriptCommand, type HookMatcher, type Settings } from '../../targets/claude-code/hooks.js';
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
-import { removeManagedSettings, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
+import { removeManagedSettings, stripUserDenyList, detectDenyState, hasDevflowDenyEntries, readManagedSettings, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { stripFlags } from '../../core/flags.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
@@ -1365,6 +1365,7 @@ export async function enumerateDryRunExtras(
   devflowDir: string,
   scope: UninstallScope = 'user',
   prepared?: PreparedScope,
+  asksForStores = false,
 ): Promise<string[]> {
   const planned = prepared ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], true))?.get(scope);
   if (planned === undefined) return [];
@@ -1373,7 +1374,7 @@ export async function enumerateDryRunExtras(
   const scripts = path.join(devflowDir, 'scripts');
   const showScripts = await mayRead(scripts);
   const archive = !deferred && planned.archive !== undefined
-    ? await previewArchiveUninstall(planned.archive) : { lines: [], keepsScripts: false };
+    ? await previewArchiveUninstall(planned.archive, asksForStores) : { lines: [], keepsScripts: false };
   const extras: string[] = [];
   if (prepared === undefined) {
     if (!await assets.saveCopies(deferred ? mayRead : undefined)) return [];
@@ -1406,6 +1407,12 @@ export async function enumerateDryRunExtras(
   return extras;
 }
 
+/** Whether a full uninstall in a terminal offers to delete the whole devflow folder. */
+async function asksForFullWipe(devflowDir: string): Promise<boolean> {
+  const userContent = await enumerateUserDevFlowContent(devflowDir);
+  return resolveDevflowDirCleanup({ isTTY: true, userContent, devflowDir, homeDir: os.homedir() }) === 'prompt';
+}
+
 /** The `.claudeignore` that the cleanup phase asks about, or null. The preview reads the same answer. */
 async function findClaudeignore(gitRoot: string | null, cwd: string): Promise<string | null> {
   const file = path.join(gitRoot ?? cwd, '.claudeignore');
@@ -1423,12 +1430,14 @@ async function findDenyList(): Promise<{
   const userSettingsPath = path.join(getClaudeDirectory(), 'settings.json');
   const userSettings = await readRegularFileBytes(userSettingsPath, MAX_PREFLIGHT_FILE_BYTES);
   const userJson = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
-  let managedJson: string | null = null;
-  try {
-    managedJson = await fs.readFile(getManagedSettingsPath(), 'utf-8');
-  } catch { /* absent or unsupported platform */ }
-  const managedExists = managedJson !== null;
-  const { user, managed } = detectDenyState(userJson, managedExists, managedJson);
+  const { user } = detectDenyState(userJson, false, null);
+  const managedSettings = await readManagedSettings();
+  if (!managedSettings.ok && managedSettings.error.kind !== 'unsupported') {
+    p.log.warn(`Could not check managed settings. Kept ${managedSettings.error.path}.`);
+  }
+  const present = managedSettings.ok && managedSettings.value.kind === 'present' ? managedSettings.value : null;
+  const managedExists = present !== null;
+  const managed = hasDevflowDenyEntries(present?.settings.permissions?.deny ?? []);
   const places = [...(user ? ['user settings'] : []), ...(managed ? ['managed settings'] : [])];
   return places.length === 0 ? null : { userSettingsPath, userJson, user, managedExists, label: places.join(' + ') };
 }
@@ -1467,7 +1476,13 @@ export async function runDryRunPhase(opts: {
       return false;
     }
     extras.push(...assets.lines());
-    if (selective === null) extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, prepared));
+    if (selective === null) {
+      const asks = scope === 'user' && !opts.keepDocs;
+      extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, prepared, asks));
+      if (asks && !prepared.deferred && await asksForFullWipe(devflowDir)) {
+        extras.push(`Everything in ${escapeName(devflowDir)}/, with no copies (if confirmed)`);
+      }
+    }
     else logLinkReport(selective.links);
     if (prepared.deferred) {
       extras.push('The routing check or update must finish before Devflow can remove the other files.');
@@ -1488,8 +1503,9 @@ export async function runDryRunPhase(opts: {
       machineDevflowDir: getDevFlowDirectory(),
     });
     if (projectData.kind === 'plan') {
+      const outcome = opts.keepDocs ? 'kept: --keep-docs' : 'if confirmed';
       for (const entry of projectData.plan.remove) {
-        extras.push(`${path.join(projectData.plan.dir, entryLabel(entry))} (if confirmed)`);
+        extras.push(`${path.join(projectData.plan.dir, entryLabel(entry))} (${outcome})`);
       }
       for (const entry of projectData.plan.keepPaused) {
         extras.push(`${path.join(projectData.plan.dir, entryLabel(entry))} (kept: ${KEEP_PAUSED_REASON_ONE})`);
@@ -2117,7 +2133,8 @@ async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): P
   return new Set(answer === true ? withStores.map(({ key }) => key) : []);
 }
 
-async function previewArchiveUninstall(plan: ArchiveUninstallPlan): Promise<{ lines: string[]; keepsScripts: boolean }> {
+/** With `asksForStores`, uninstall offers to delete the first store of each project, as in `chooseArchivePurge`. */
+async function previewArchiveUninstall(plan: ArchiveUninstallPlan, asksForStores: boolean): Promise<{ lines: string[]; keepsScripts: boolean }> {
   const lines: string[] = [];
   let keepsScripts = false;
   let storesStay = false;
@@ -2139,7 +2156,8 @@ async function previewArchiveUninstall(plan: ArchiveUninstallPlan): Promise<{ li
     if ((await archiveLstat(code).catch(() => undefined))?.isFile()) lines.push(`${archivePathText(code)} (remove after archive cleanup)`);
     const stores = retainedArchiveStores({ key, root });
     storesStay ||= stores.length > 0;
-    lines.push(...stores.map(archiveStoreStays));
+    lines.push(...stores.map((store, index) =>
+      asksForStores && index === 0 ? `${formatArchiveStore(store)} (if confirmed)` : archiveStoreStays(store)));
   }
   const consentStays = plan.keepsConsent || storesStay || projectGone || keepsScripts;
   const removal = keepsScripts ? 'kept: archive cleanup cannot complete' : 'remove after archive cleanup';
@@ -2501,7 +2519,7 @@ export async function runCleanupPhase(opts: {
   if (!scopesToUninstall.includes('user')) return;
 
   // 4. Security deny list
-  const denyList = await findDenyList();
+  const denyList = keepDocs ? null : await findDenyList();
   if (denyList !== null) {
     const locationLabel = denyList.label;
     const securityDecision = resolveSecurityRemovalDecision({ anySecurityPresent: true, keepDocs, isTTY });
@@ -2522,7 +2540,6 @@ export async function runCleanupPhase(opts: {
     } else if (securityDecision === 'preserve') {
       p.log.info(`Security deny list preserved (${locationLabel}, non-interactive mode)`);
     }
-    // securityDecision === 'skip' when keepDocs is set — no message, no action
 
     if (shouldRemoveSecurity) {
       if (denyList.user && denyList.userJson !== null) {
