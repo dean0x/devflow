@@ -2860,7 +2860,7 @@ describe('runFullPhaseForScope (A8)', () => {
     }
   });
 
-  it.each(['full', 'plugin'])('%s uninstall keeps and names a listed file that changes after its copy', async mode => {
+  it.each(['full', 'plugin', 'local'])('%s uninstall keeps and names a listed file that changes after its copy', async mode => {
     const folder = path.join(claudeDir, 'commands', 'devflow');
     const file = path.join(folder, 'bug-analysis.md');
     await fs.mkdir(folder, { recursive: true });
@@ -2872,7 +2872,7 @@ describe('runFullPhaseForScope (A8)', () => {
       return open(target, flags, mode);
     });
     try {
-      if (mode === 'full') expect(await runFull('user')).toBe('complete');
+      if (mode !== 'plugin') expect(await runFull(mode === 'local' ? 'local' : 'user')).toBe('complete');
       else expect(await runSelectivePhaseForScope({ claudeDir, devflowDir, verbose: false,
         selectedPlugins: DEVFLOW_PLUGINS.filter(plugin => plugin.name === 'devflow-bug-analysis'),
       })).not.toBeNull();

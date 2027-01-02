@@ -31,12 +31,15 @@ interface Run { readonly code: number | null; readonly out: string }
 
 const childEnv = (): NodeJS.ProcessEnv => sandboxEnv(home);
 
-function devflow(...args: string[]): Run {
-  const run = spawnSync(process.execPath, managedCliArgs([join(ROOT, 'dist', 'cli.js'), ...args]), {
+function runDevflow(args: string[], preload?: string): Run {
+  const beforeCli = preload === undefined ? [] : ['--require', preload];
+  const run = spawnSync(process.execPath, managedCliArgs([...beforeCli, join(ROOT, 'dist', 'cli.js'), ...args]), {
     cwd: repo, env: childEnv(), encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
   });
   return { code: run.status, out: `${run.stdout}${run.stderr}` };
 }
+
+const devflow = (...args: string[]): Run => runDevflow(args);
 
 function devflowOk(...args: string[]): string {
   const run = devflow(...args);
@@ -255,6 +258,46 @@ describe('uninstall preview and removal', () => {
     }
     const actual = tree(base);
     expect([...new Set([...expected.keys(), ...actual.keys()])].filter(file => actual.get(file) !== expected.get(file))).toEqual([]);
+  }, TEST_TIMEOUT_MS);
+
+  it.each(['plugin', 'local'] as const)('finishes an interrupted %s removal with an explicit scope', mode => {
+    const isLocal = mode === 'local';
+    const root = isLocal ? repo : home;
+    const claude = join(root, '.claude');
+    const files = [join('commands', 'devflow', 'bug-analysis.md'), join('agents', 'devflow', 'debug.md')];
+    const manifest = join('.devflow', 'manifest.json');
+    const record = { version: '3.39.0', plugins: ['devflow-bug-analysis'], installedAt: 'then', updatedAt: 'then' };
+    put(root, manifest, JSON.stringify(record));
+    put(claude, ownCommand, 'my command');
+    for (const file of files) put(claude, file, `edit: ${file}`);
+
+    const preload = join(base, 'stop-after-unlink.cjs');
+    writeFileSync(preload, `const fs = require('node:fs').promises;
+const unlink = fs.unlink;
+fs.unlink = async file => {
+  await unlink(file);
+  if (file === ${JSON.stringify(join(claude, files[0]))}) process.exit(42);
+};
+`);
+    const args = ['uninstall', '--yes', '--keep-docs', '--scope', isLocal ? 'local' : 'user'];
+    if (!isLocal) args.push('--plugin', 'bug-analysis');
+    const first = runDevflow(args, preload);
+    expect(first.code, first.out).toBe(42);
+    expect(existsSync(join(claude, files[0]))).toBe(false);
+    expect(readFileSync(join(claude, files[1]), 'utf8')).toBe(`edit: ${files[1]}`);
+    expect(readFileSync(join(root, manifest), 'utf8')).toBe(JSON.stringify(record));
+    const backup = join(home, '.devflow', 'install-backups');
+    const [run, ...others] = readdirSync(backup);
+    expect(others).toEqual([]);
+
+    devflowOk(...args);
+    expect(readFileSync(join(claude, ownCommand), 'utf8')).toBe('my command');
+    for (const file of files) {
+      expect(existsSync(join(claude, file))).toBe(false);
+      expect(readFileSync(join(backup, run, 'copies', file), 'utf8')).toBe(`edit: ${file}`);
+    }
+    if (isLocal) expect(existsSync(join(root, manifest))).toBe(false);
+    else expect(JSON.parse(readFileSync(join(root, manifest), 'utf8'))).toMatchObject({ plugins: [] });
   }, TEST_TIMEOUT_MS);
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('names a blocked file and finishes on retry', () => {
