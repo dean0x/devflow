@@ -1,0 +1,43 @@
+name: diag-windows-holds
+on:
+  push:
+    branches: [diag/windows-holds]
+permissions:
+  contents: read
+# Measuring only. The same tests run with the repair and with the files of main.
+jobs:
+  holds:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [branch, main]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Take the product files of main
+        if: matrix.source == 'main'
+        run: |
+          git fetch --depth=1 origin 8fe8497e6c35d861d22459fdaebaf88ba0d9ed2b
+          git checkout FETCH_HEAD -- src
+          git status --short
+      - run: npm run build
+      - name: File holds
+        if: always()
+        run: npx vitest run --no-file-parallelism tests/windows-file-retry.test.ts
+      - name: Status line
+        if: always()
+        run: npx vitest run --no-file-parallelism tests/hud-render.test.ts
+      - name: Names and notes
+        if: always()
+        run: npx vitest run --no-file-parallelism tests/windows-names.test.ts
