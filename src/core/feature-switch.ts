@@ -1,6 +1,5 @@
-import { promises as fs } from 'fs';
 import * as path from 'path';
-import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { readSettingsFile, writeFileAtomicExclusive } from './fs-atomic.js';
 import { MANIFEST_LOCK_WAIT_MS, withManifestLock } from './manifest-lock.js';
 
 /**
@@ -208,7 +207,7 @@ function isMachineFeatureRecorded(
 
 async function readRawManifest(devflowDir: string): Promise<unknown> {
   try {
-    return JSON.parse(await fs.readFile(path.join(devflowDir, 'manifest.json'), 'utf-8'));
+    return JSON.parse(await readSettingsFile(path.join(devflowDir, 'manifest.json')));
   } catch {
     // ENOENT, EACCES or SyntaxError — no usable manifest.
     return undefined;

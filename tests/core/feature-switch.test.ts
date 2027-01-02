@@ -213,6 +213,19 @@ describe('readMachineFeature / writeMachineFeature (I/O)', () => {
   const readRaw = async (): Promise<{ features: Record<string, unknown>; updatedAt?: string }> =>
     JSON.parse(await fs.readFile(manifestPath(), 'utf-8'));
 
+  it('reads and changes a Windows manifest with a byte-order mark', async () => {
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      await writeManifest('\uFEFF' + JSON.stringify({ features: { memory: false } }));
+      expect(await readMachineFeature(devflowDir, 'memory')).toBe(false);
+      expect(await writeMachineFeature(devflowDir, 'memory', true)).toEqual({ ok: true, value: undefined });
+      expect((await readRaw()).features.memory).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+  });
+
   it('a missing manifest reads as on', async () => {
     expect(await readMachineFeature(devflowDir, 'memory')).toBe(true);
   });
