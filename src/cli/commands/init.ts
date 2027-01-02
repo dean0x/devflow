@@ -1532,6 +1532,7 @@ export const initCommand = new Command('init')
     let discoveredProjects: string[] = [];
     // Security mode is resolved from flag + manifest + detected reality via resolveSecurityAction.
     // The final value is written to the manifest and consumed by the dedicated security step.
+    const managedLimit = limitHere('managed');
     let securityMode: SecurityMode = 'user'; // placeholder; overwritten below by resolve
     let managedSettingsConfirmed = false;
 
@@ -1813,8 +1814,8 @@ export const initCommand = new Command('init')
       });
       answers = { ...questions.answers, ...display.value, rules: rules.value, safeDelete, plugins: plugins.value };
 
-      // Security deny list placement (TTY only)
-      if (process.stdin.isTTY) {
+      // Ask only when both locations are available.
+      if (managedLimit === null && process.stdin.isTTY) {
         p.note(
           'Devflow includes a security deny list that blocks dangerous\n' +
           'commands (rm -rf, sudo, eval, etc). It can be installed as a\n' +
@@ -1904,7 +1905,11 @@ export const initCommand = new Command('init')
       const detected = detectDenyState(userSettingsJson, managedExists, managedContentJson);
       managedDenyDetected = detected.managed;
 
-      const flagValue = options.security as SecurityMode | undefined;
+      let flagValue = options.security as SecurityMode | undefined;
+      if (managedLimit !== null && (flagValue ?? priorChoices?.features.security) === 'managed') {
+        p.log.warn(managedLimit);
+        flagValue = 'user';
+      }
       // An uninstall can remove the deny list, so a saved mode does not conflict with an absent
       // list. Only a saved "none" counts, and only while no list is there.
       const savedMode = savedChoices?.features.security === 'none' && !detected.user && !detected.managed

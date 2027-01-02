@@ -162,11 +162,15 @@ describe('install, second install and uninstall', () => {
   }, TEST_TIMEOUT_MS);
 });
 
+function windowsPreload(source = ''): string {
+  const preload = join(base, 'windows.cjs');
+  writeFileSync(preload, `Object.defineProperty(process, 'platform', { value: 'win32' });\n${source}`);
+  return preload;
+}
+
 function windowsLockFault(code: 'EPERM' | 'EBUSY', afterSettings = false): string {
-  const preload = join(base, 'lock-fault.cjs');
-  writeFileSync(preload, `const fs = require('node:fs');
+  return windowsPreload(`const fs = require('node:fs');
 const { join } = require('node:path');
-Object.defineProperty(process, 'platform', { value: 'win32' });
 const holder = join(process.env.HOME, '.devflow', '.proxy-update.lock', 'holder');
 const settings = join(process.env.HOME, '.claude', 'settings.json');
 const open = fs.openSync;
@@ -178,7 +182,6 @@ fs.openSync = (file, flags, ...args) => {
 };
 require('node:module').syncBuiltinESMExports();
 `);
-  return preload;
 }
 
 it.each([
@@ -627,7 +630,42 @@ describe('an install that stopped in the middle', () => {
   }, TEST_TIMEOUT_MS);
 });
 
+it.each(['flag', 'manifest', 'saved choices'])('uses user settings for a managed choice from the %s on Windows', source => {
+  const args = ['init', '--recommended'];
+  const manifest = join(home, '.devflow', 'manifest.json');
+  if (source === 'flag') {
+    args.push('--security', 'managed');
+  } else {
+    devflowOk('init', '--recommended', '--security', 'none');
+    const record = JSON.parse(readFileSync(manifest, 'utf-8'));
+    record.features.security = 'managed';
+    if (source === 'saved choices') {
+      const saved = join(dirname(manifest), 'uninstall-copy');
+      mkdirSync(saved);
+      writeFileSync(join(saved, 'manifest.json'), JSON.stringify(record));
+      rmSync(manifest);
+    } else {
+      writeFileSync(manifest, JSON.stringify(record));
+    }
+  }
+
+  const run = runDevflow(args, process.platform === 'win32' ? undefined : windowsPreload());
+  expect(run.code, run.out).toBe(0);
+  expect(run.out).toContain('Devflow managed settings do not work on Windows. Use user settings instead.');
+  expect(JSON.parse(readFileSync(manifest, 'utf-8')).features.security).toBe('user');
+  expect(JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf-8')).permissions.deny).not.toHaveLength(0);
+  expect(existsSync(join(home, 'managed-settings.json'))).toBe(false);
+}, TEST_TIMEOUT_MS);
+
 describe.runIf(process.platform === 'win32')('limits on Windows', () => {
+  it('leaves settings unchanged when the security command asks for managed settings', () => {
+    const before = tree(home);
+    const run = devflow('security', '--enable', '--managed');
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain('Devflow managed settings do not work on Windows. Use user settings instead.');
+    expect(tree(home)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
   it('init leaves each part off that does not work there, also when a flag asks for it', () => {
     const out = devflowOk('init', '--recommended', '--memory', '--knowledge', '--proxy', '--archive');
     expect(out).toContain('External model routing does not work on Windows.');
