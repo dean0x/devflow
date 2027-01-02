@@ -144,10 +144,16 @@ function acquireConsentLock(devflowDir) {
       }
     }
     function release() {
-      const held = stillHeld();
-      if (windowsStats) fs.closeSync(fd);
-      if (held) releaseLock(lock);
-      if (!windowsStats) fs.closeSync(fd);
+      if (windowsStats) {
+        let ours;
+        try { ours = watchPaths(devflowDir, dir, lock); if (!stillHeld()) return; }
+        catch { return; } finally { fs.closeSync(fd); }
+        try { whileBusy(() => { if (ours()) fs.rmdirSync(lock); }, lock); }
+        catch { /* Leave the lock in place. */ }
+        return;
+      }
+      if (stillHeld()) releaseLock(lock);
+      fs.closeSync(fd);
     }
     return { ok: true, value: { stillHeld, release } };
   } catch {

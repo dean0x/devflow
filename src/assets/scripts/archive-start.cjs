@@ -30,7 +30,7 @@ function recordCode(key, code) {
     const before = fs.lstatSync(target, IF_ABSENT);
     if (before !== undefined && !before.isFile()) return;
     if (code === 'ok') {
-      if (before !== undefined) fs.unlinkSync(target);
+      if (before !== undefined) runtime.whileBusy(() => fs.unlinkSync(target), key, target);
       return;
     }
     if (!CODE.test(code)) return;
@@ -43,7 +43,7 @@ function recordCode(key, code) {
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(temp, target);
+    runtime.whileBusy(() => fs.renameSync(next, target), key, next, target);
     temp = undefined;
   } catch {
     // A blocked marker does not change consent or the module setup.

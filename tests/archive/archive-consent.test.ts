@@ -102,6 +102,42 @@ describe('archive consent with Windows file rules', () => {
     expect(fs.readdirSync(dir)).toEqual(['consent.json']);
   });
 
+  it.each([false, true])('retries a busy consent lock release without removing a replacement (%s)', replace => {
+    put(JSON.stringify(model));
+    const lock = join(dir, 'consent.lock');
+    const previous = join(dir, 'previous-lock');
+    const rmdir = vi.spyOn(fs, 'rmdirSync').mockImplementationOnce(() => { throw busyError('EBUSY'); });
+    vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      if (replace) {
+        fs.renameSync(lock, previous);
+        mkdirSync(lock);
+      }
+      return 'timed-out';
+    });
+    withWindows(() => {
+      const acquired = consent().acquireConsentLock(root);
+      if (!acquired.ok) throw new Error(`Could not acquire the consent lock: ${acquired.error}`);
+      acquired.value.release();
+    });
+    expect(fs.existsSync(lock)).toBe(replace);
+    expect(fs.existsSync(previous)).toBe(replace);
+    expect(rmdir).toHaveBeenCalledTimes(replace ? 1 : 2);
+  });
+
+  it('leaves a consent lock in place when it stays busy past the wait limit', () => {
+    put(JSON.stringify(model));
+    const lock = join(dir, 'consent.lock');
+    const waits = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+    vi.spyOn(fs, 'rmdirSync').mockImplementation(() => { throw busyError('EBUSY'); });
+    withWindows(() => {
+      const acquired = consent().acquireConsentLock(root);
+      if (!acquired.ok) throw new Error(`Could not acquire the consent lock: ${acquired.error}`);
+      expect(acquired.value.release).not.toThrow();
+    });
+    expect(waits.mock.calls.reduce((total, call) => total + (call[3] ?? 0), 0)).toBe(500);
+    expect(fs.existsSync(lock)).toBe(true);
+  });
+
   it('stops after the wait limit and keeps the prior consent', () => {
     put(JSON.stringify(model));
     const waits = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');

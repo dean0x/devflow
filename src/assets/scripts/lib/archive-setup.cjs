@@ -228,7 +228,7 @@ function setupArchiveProject(devflowDir, project) {
   } catch { return { kind: 'busy' }; }
   try { return setupWithConsent(devflowDir, project); }
   finally {
-    try { if (runtime.inspectBundlePath(devflowDir).ok) fs.unlinkSync(marker); }
+    try { runtime.whileBusy(() => { if (runtime.inspectBundlePath(devflowDir).ok) fs.unlinkSync(marker); }, devflowDir, dir, marker); }
     catch { /* A marker that stays becomes stale. */ }
   }
 }
