@@ -1,0 +1,84 @@
+// Checks the state of the home folder between the steps of beta-check.yml. It changes nothing in `.claude` or `.devflow`.
+import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+
+const { EXPECTED, LATEST } = process.env;
+const claude = join(homedir(), '.claude');
+const devflow = join(homedir(), '.devflow');
+const snapshotFile = join(process.env.RUNNER_TEMP ?? tmpdir(), 'beta-check-snapshot.json');
+const problems = [];
+const check = (ok, text) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`);
+  if (!ok) problems.push(text);
+};
+const list = (...parts) => (existsSync(join(...parts)) ? readdirSync(join(...parts)).sort() : []);
+const manifestVersion = () => {
+  const file = join(devflow, 'manifest.json');
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf-8')).version : null;
+};
+const settings = () => {
+  const file = join(claude, 'settings.json');
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf-8')) : {};
+};
+const ourCommands = () => {
+  const { hooks = {}, statusLine } = settings();
+  const all = Object.values(hooks).flatMap(groups => groups.flatMap(group => group.hooks.map(hook => hook.command ?? '')));
+  return [...all, statusLine?.command ?? ''].filter(command => command.replaceAll('\\', '/').includes('/.devflow/'));
+};
+const snapshot = () => Object.fromEntries(
+  readdirSync(claude, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name))
+    .map(file => [relative(claude, file), createHash('sha256').update(readFileSync(file)).digest('hex')])
+    .sort(([a], [b]) => (a < b ? -1 : 1)),
+);
+
+const checks = {
+  tags() {
+    const tags = JSON.parse(execSync('npm view devflow-kit dist-tags --json', { encoding: 'utf-8' }));
+    check(tags.beta === EXPECTED, `npm tag beta is ${tags.beta}`);
+    check(tags.latest === LATEST, `npm tag latest is ${tags.latest}`);
+  },
+  version() {
+    const version = execSync('npx -y devflow-kit@beta --version', { encoding: 'utf-8' }).trim();
+    check(version === EXPECTED, `devflow-kit@beta prints ${version}`);
+  },
+  stopped(outcome) {
+    check(outcome === 'failure', `the old install ended with: ${outcome}`);
+    check(list(claude, 'commands', 'devflow').length > 0, 'the old install left commands');
+    check(!list(claude, 'skills').some(name => name.startsWith('devflow')), 'the old install left no skills');
+    check(manifestVersion() === null, 'the old install left no manifest');
+  },
+  installed() {
+    check(manifestVersion() === EXPECTED, `the manifest records ${manifestVersion()}`);
+    check(existsSync(join(claude, 'skills', 'devflow.git', 'SKILL.md')), 'the git skill is there');
+    check(list(claude, 'commands', 'devflow').includes('implement.md'), 'the implement command is there');
+    check(list(claude, 'agents', 'devflow').includes('git.md'), 'the git agent is there');
+    check(ourCommands().length > 1, `settings.json starts ${ourCommands().length} devflow commands`);
+    writeFileSync(snapshotFile, JSON.stringify(snapshot()));
+  },
+  same() {
+    const before = JSON.parse(readFileSync(snapshotFile, 'utf-8'));
+    const after = snapshot();
+    const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(file => before[file] !== after[file]);
+    check(Object.keys(after).length > 0, `${Object.keys(after).length} files in .claude`);
+    check(changed.length === 0, `changed files: ${changed.slice(0, 20).join(', ') || 'none'}`);
+    check(manifestVersion() === EXPECTED, `the manifest records ${manifestVersion()}`);
+  },
+  removed() {
+    const left = ['skills', 'commands', 'agents', 'rules']
+      .flatMap(kind => list(claude, kind).filter(name => name.startsWith('devflow')).map(name => `${kind}/${name}`));
+    check(left.length === 0, `left in .claude: ${left.join(', ') || 'none'}`);
+    check(ourCommands().length === 0, `settings.json starts ${ourCommands().length} devflow commands`);
+    check(!existsSync(join(devflow, 'scripts')), 'the scripts folder is gone');
+    check(manifestVersion() === null, 'the manifest is gone');
+  },
+};
+
+const [name, ...args] = process.argv.slice(2);
+if (!Object.hasOwn(checks, name ?? '')) throw new Error(`unknown check: ${name}`);
+checks[name](...args);
+if (problems.length > 0) process.exitCode = 1;

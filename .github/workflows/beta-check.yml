@@ -1,0 +1,67 @@
+name: Beta check
+
+# Throwaway branch: installs the published package on a clean Windows machine and removes it again.
+on:
+  push:
+    branches: [diag/beta-check]
+
+permissions:
+  contents: read
+
+env:
+  EXPECTED: 3.40.0-beta.1
+  LATEST: 3.39.1
+
+jobs:
+  check:
+    name: ${{ matrix.start }} (${{ matrix.shell }})
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [pwsh, bash]
+        start: [fresh, stopped]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+        working-directory: ${{ github.workspace }}/../beta-project
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Make a fresh project folder
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: mkdir ../beta-project && git init -q ../beta-project && mkdir -p ~/.claude
+      - name: Check the npm tags
+        run: node "${{ github.workspace }}/diag/beta-check.mjs" tags
+      - name: Show the version
+        run: npx -y devflow-kit@beta --version
+      - name: Check the version
+        run: node "${{ github.workspace }}/diag/beta-check.mjs" version
+      # The old version must stop here with an error: that is the state of the machine to repair.
+      - name: Install the old version, which stops
+        id: old
+        if: matrix.start == 'stopped'
+        continue-on-error: true
+        run: npx -y devflow-kit@${{ env.LATEST }} init --recommended
+      - name: Check that the old install stopped
+        if: matrix.start == 'stopped'
+        run: node "${{ github.workspace }}/diag/beta-check.mjs" stopped ${{ steps.old.outcome }}
+      - name: Install
+        run: npx -y devflow-kit@beta init --recommended
+      - name: Check the install
+        run: node "${{ github.workspace }}/diag/beta-check.mjs" installed
+      - name: Install again
+        run: npx -y devflow-kit@beta init --recommended
+      - name: Check that the second install changed nothing
+        run: node "${{ github.workspace }}/diag/beta-check.mjs" same
+      - name: Uninstall
+        run: npx -y devflow-kit@beta uninstall --yes
+      - name: Check that nothing is left
+        run: node "${{ github.workspace }}/diag/beta-check.mjs" removed
