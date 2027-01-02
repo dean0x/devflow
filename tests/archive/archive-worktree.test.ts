@@ -102,11 +102,23 @@ describe.skipIf(!supported)('archive worktrees', { timeout: TIMEOUT }, () => {
     expect(resolveArchiveProject(moved)).toEqual(NO_PROJECT);
   });
 
-  it('does not use a worktree moved by hand until Git repairs it', () => {
-    const moved = moveByHand();
+  it('uses the listed worktree and not its copy', () => {
+    const worktree = addWorktree();
+    const copy = join(scratch, 'copied checkout');
+    cpSync(worktree, copy, { recursive: true });
+
+    expect(resolveArchiveProject(copy)).toEqual(NO_PROJECT);
+    expect(resolveArchiveProject(worktree)).toEqual(project());
+  });
+
+  it.each(['false', 'true'])('does not use a worktree moved by hand until Git repairs it (relative paths: %s)', relativePaths => {
+    const worktree = addWorktree('-c', `worktree.useRelativePaths=${relativePaths}`);
+    const moved = join(scratch, 'deeper', 'folder', 'moved checkout');
+    mkdirSync(join(scratch, 'deeper', 'folder'), { recursive: true });
+    renameSync(worktree, moved);
     const beforeRepair = resolveArchiveProject(moved);
 
-    git(moved, 'worktree', 'repair');
+    git(repo, 'worktree', 'repair', moved);
 
     expect({ beforeRepair, afterRepair: resolveArchiveProject(moved) }).toEqual({
       beforeRepair: NO_PROJECT, afterRepair: project(),
@@ -120,7 +132,7 @@ describe.skipIf(!supported)('archive worktrees', { timeout: TIMEOUT }, () => {
     expect(resolveArchiveProject(moved)).toEqual(project());
   });
 
-  it('starts no archive program and adds no consent at session start after a move by hand', () => {
+  it('starts the archive in a worktree moved by hand only after Git repairs it', () => {
     const moved = moveByHand();
     const scripts = join(devflow, 'scripts');
     const bundle = join(devflow, 'archive', VERSION);
@@ -136,15 +148,19 @@ describe.skipIf(!supported)('archive worktrees', { timeout: TIMEOUT }, () => {
     `);
     expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
 
-    const { status, stdout, stderr } = spawnSync(process.execPath, [join(scripts, 'archive-start.cjs'), devflow, moved, key], {
-      cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL',
-    });
+    const start = () => {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [join(scripts, 'archive-start.cjs'), devflow, moved, key], {
+        cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: TIMEOUT, killSignal: 'SIGKILL',
+      });
+      expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' });
+      const selected = consent.readConsent(devflow);
+      if (!selected.ok || selected.value.kind !== 'valid') throw new Error('Cannot read archive consent');
+      return { archiveStarted: existsSync(called), projects: Object.keys(selected.value.consent.projects) };
+    };
 
-    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' });
-    const selected = consent.readConsent(devflow);
-    if (!selected.ok || selected.value.kind !== 'valid') throw new Error('Cannot read archive consent');
-    expect({ archiveStarted: existsSync(called), projectCount: Object.keys(selected.value.consent.projects).length })
-      .toEqual({ archiveStarted: false, projectCount: 0 });
+    expect(start()).toEqual({ archiveStarted: false, projects: [] });
+    git(repo, 'worktree', 'repair', moved);
+    expect(start()).toEqual({ archiveStarted: true, projects: [key] });
   });
 
   it('reports no archive project from the CLI after a move by hand', () => {

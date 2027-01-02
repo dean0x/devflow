@@ -236,7 +236,7 @@ To go back to an older version, first run `devflow archive --disable`. Then inst
 - If setup succeeds where you say Yes, the archive stores the next session in that project. In each other project, the first session sets it up. The archive stores the next session, not the first. It does not store forked sessions.
 - After a team commits `"curation": false`, an open session goes on until the next session start.
 - A symbolic link at `~/.devflow` or in the archive folder keeps the archive off. The command names the link.
-- If you moved a linked worktree by hand, run `git worktree repair` in it to use the archive. `git worktree move` needs no repair.
+- Devflow sets up the archive in a linked worktree only if its project lists it. If you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
 - If setup fails and no notice exists, the next session start can record a code but shows no archive notice. While the code stays, later starts show one line with the code. Run `devflow archive --status` to see the cause and the next step.
 - `ARCHIVE_NEEDS_UPDATE`: Devflow leaves a stand-alone archive as it is. If Devflow cannot check the store, it also leaves the store as it is. Devflow checks the records of both stores. It checks up to 100,000 entries in the session folders of the active store.
 - `ARCHIVE_OTHER_SESSIONS`: The store holds sessions of other agents. Devflow keeps the store and leaves the archive off for this project. If the selected bundle can use the store and its session IDs, Devflow shows a `forget` command. To turn the archive on here, use `forget` for each of those sessions. Then run `npx devflow-kit archive --enable --project`.
