@@ -391,11 +391,10 @@ echo "$_QG_MEMORY $_QG_CURATION"`, [manifest, projectDir]);
   }, HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS);
 
   it.each([
-    ['x86_64-pc-cygwin', 'linux-gnu', 'false', 'false true'],
-    ['x86_64-pc-linux-gnu', 'msys', 'true', 'true true'],
+    ['x86_64-pc-cygwin', 'linux-gnu', 'false', 'false false'],
+    ['x86_64-pc-linux-gnu', 'msys', 'true', 'true false'],
   ])('sets the gate from %s even without a parser', (machine, osType, fromEnv, gates) => {
     const env = platformEnv(machine, osType, 'none');
-    writeMachineFeatures(homeDir, { memory: true, curation: true });
     expect(readGates({ ...env, _DF_WINDOWS: fromEnv })).toBe(gates);
   });
 

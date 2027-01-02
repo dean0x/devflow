@@ -140,7 +140,123 @@ it('accepts a scratch home after Windows path expansion', () => {
     .toEqual({ error: 'requires HOME below the temp folder' });
 });
 
+describe('settings that cannot be read or parsed', () => {
+  const commands: readonly string[][] = [
+    ['init', '--recommended'], ['init', '--hud-only'],
+    ['uninstall', '--yes', '--scope', 'user'], ['uninstall', '--scope', 'user', '--plugin', 'devflow-implement'],
+    ['uninstall', '--yes', '--scope', 'local'],
+    ['hud', '--enable'], ['hud', '--disable'], ['ambient', '--enable'], ['ambient', '--disable'],
+    ['debug', '--enable'], ['debug', '--disable'], ['memory', '--enable'], ['memory', '--disable'],
+    ['flags', '--enable', 'code-mode'], ['proxy', '--disable'],
+    // Windows stops at the platform limit before it reads settings for proxy enable.
+    ...(process.platform === 'win32' ? [] : [['proxy', '--enable']]),
+    ['security', '--enable', '--user'], ['security', '--disable'],
+  ];
+
+  it.each(commands.flatMap(args => [true, false].map(unreadable => ({ label: args.join(' '), args, unreadable }))))(
+    '$label leaves the files alone (unreadable: $unreadable)', ({ args, unreadable }) => {
+      const claude = join(args.includes('local') ? repo : home, '.claude');
+      mkdirSync(claude, { recursive: true });
+      const settings = join(claude, 'settings.json');
+      writeFileSync(settings, unreadable ? '{"userValue":true}' : '{"userValue":');
+      let preload: string | undefined;
+      const nativeMode = unreadable && process.platform !== 'win32' && process.getuid?.() !== 0;
+      if (unreadable && !nativeMode) {
+        preload = join(base, 'settings-read.cjs');
+        writeFileSync(preload, `const { promises: fs } = require('node:fs');
+for (const name of ['open', 'readFile']) {
+  const prior = fs[name];
+  fs[name] = async (file, ...args) => {
+    if (file === ${JSON.stringify(settings)}) throw Object.assign(new Error('Cannot read file'), { code: 'EACCES' });
+    return prior(file, ...args);
+  };
+}`);
+      }
+      const before = tree(base);
+      if (nativeMode) chmodSync(settings, 0);
+      let run: Run;
+      try {
+        run = runDevflow(args, preload);
+      } finally {
+        if (nativeMode) chmodSync(settings, 0o600);
+      }
+      expect(run.code, run.out).toBe(1);
+      expect(tree(base)).toEqual(before);
+      expect(run.out).toContain(unreadable ? `Cannot read ${settings}: EACCES` : `${settings} is not valid JSON.`);
+      expect(run.out).toContain(unreadable
+        ? 'Make sure the file can be read, then run the command again.'
+        : 'Correct the file, then run the command again.');
+      expect(run.out).toContain('No change was made.');
+      expect(run.out).not.toContain('userValue');
+    }, TEST_TIMEOUT_MS,
+  );
+
+  const uninstallModes = [
+    { mode: 'full', args: ['--yes'], readsSettings: true },
+    { mode: 'ambient plugin', args: ['--plugin', 'ambient'], readsSettings: true },
+    { mode: 'implement plugin', args: ['--plugin', 'implement'], readsSettings: false },
+    { mode: 'full preview', args: ['--dry-run'], readsSettings: true },
+    { mode: 'ambient preview', args: ['--dry-run', '--plugin', 'ambient'], readsSettings: true },
+    { mode: 'implement preview', args: ['--dry-run', '--plugin', 'implement'], readsSettings: false },
+  ];
+
+  it.each(uninstallModes.flatMap(mode => [
+    { ...mode, form: 'empty', content: '' }, { ...mode, form: 'white space', content: ' \t\r\n' },
+  ]))('$mode uninstall leaves $form settings intact without a new backup', ({ args, readsSettings, content }) => {
+    devflowOk('init', '--recommended', '--ambient', '--security', 'none');
+    const settings = join(home, '.claude', 'settings.json');
+    writeFileSync(settings, content);
+    const preview = args.includes('--dry-run');
+    const refuses = readsSettings || (!preview && content !== '');
+    if (refuses) writeFileSync(join(home, '.claude', 'commands', 'devflow', 'implement.md'), 'Edited command\n');
+
+    const run = devflow('uninstall', ...args);
+
+    expect.soft(run.code, run.out).toBe(refuses ? 1 : 0);
+    expect.soft(readFileSync(settings, 'utf8')).toBe(content);
+    expect.soft(list('.devflow', 'install-backups')).toEqual([]);
+    expect.soft(list('.devflow')).not.toContain('uninstall-copy');
+    if (refuses) {
+      const message = preview ? 'settings.json (user)' : `${settings} is not valid JSON. Correct the file, then run the command again. No change was made.`;
+      expect.soft(run.out).toContain(message);
+    }
+  }, TEST_TIMEOUT_MS);
+
+  it('reports invalid settings that arrive during proxy disable', () => {
+    const settings = join(home, '.claude', 'settings.json');
+    const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+    const preload = join(base, 'settings-change.cjs');
+    const cut = '{"userValue":';
+    writeFileSync(settings, '{}');
+    writeFileSync(preload, `const fs = require('node:fs');
+const open = fs.openSync;
+fs.openSync = (file, flags, ...args) => {
+  const fd = open(file, flags, ...args);
+  if (file === ${JSON.stringify(holder)} && flags === 'wx') fs.writeFileSync(${JSON.stringify(settings)}, ${JSON.stringify(cut)});
+  return fd;
+};
+require('node:module').syncBuiltinESMExports();`);
+
+    const disable = runDevflow(['proxy', '--disable'], preload);
+    expect(disable.code, disable.out).toBe(1);
+    expect(disable.out).toContain(`${settings} is not valid JSON. Correct the file, then run the command again.`);
+    expect(disable.out).not.toContain('No change was made.');
+    expect(disable.out).not.toContain('userValue');
+    expect(readFileSync(settings, 'utf8')).toBe(cut);
+  }, TEST_TIMEOUT_MS);
+});
+
 describe('install, second install and uninstall', () => {
+  it('keeps a user file nine levels below the hooks folder', () => {
+    const folder = join(home, '.devflow', 'scripts', 'hooks', ...Array<string>(9).fill('user'));
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, 'notes.txt');
+    writeFileSync(file, 'Keep this file.');
+
+    expect(devflowOk('init', '--recommended')).toContain('Ready!');
+    expect(readFileSync(file, 'utf-8')).toBe('Keep this file.');
+  }, TEST_TIMEOUT_MS);
+
   it('installs, starts its hooks, and saves only generated files on uninstall', () => {
     devflowOk('init', '--recommended');
 
@@ -204,6 +320,22 @@ function windowsPreload(source = ''): string {
   return preload;
 }
 
+function replaceUpdateHolderAfterSettings(settings: string) {
+  const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+  const replacement = `${process.pid} ${'1'.repeat(32)}`;
+  const preload = windowsPreload(`const fs = require('node:fs');
+const rename = fs.promises.rename;
+let replaced = false;
+fs.promises.rename = async (from, to) => {
+  await rename(from, to);
+  if (!replaced && to === ${JSON.stringify(settings)} && fs.existsSync(${JSON.stringify(holder)})) {
+    replaced = true;
+    fs.writeFileSync(${JSON.stringify(holder)}, ${JSON.stringify(replacement)});
+  }
+};`);
+  return { holder, replacement, preload };
+}
+
 function windowsLockFault(code: 'EPERM' | 'EBUSY', afterSettings = false): string {
   return windowsPreload(`const fs = require('node:fs');
 const { join } = require('node:path');
@@ -233,6 +365,52 @@ it.each([
   expect(tree(home)).toEqual(before);
 }, TEST_TIMEOUT_MS);
 
+it.each(['EPERM', 'EBUSY'].flatMap(code => ['init', 'uninstall'].map(command => ({ code, command }))))(
+  '$command stops before changes when Windows refuses to replace a lock holder ($code)', ({ code, command }) => {
+    if (command === 'uninstall') devflowOk('init', '--recommended');
+    const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+    mkdirSync(dirname(holder), { recursive: true, mode: 0o700 });
+    writeFileSync(holder, `42 ${'0'.repeat(32)}`, { mode: 0o600 });
+    const preload = windowsPreload(`const fs = require('node:fs');
+const rename = fs.renameSync;
+const kill = process.kill;
+process.kill = (pid, ...args) => {
+  if (pid === 42 && args[0] === 0) throw Object.assign(new Error('Process not found'), { code: 'ESRCH' });
+  return kill(pid, ...args);
+};
+fs.renameSync = (from, to) => {
+  if (to === ${JSON.stringify(holder)}) throw Object.assign(new Error('Cannot replace file'), { code: '${code}' });
+  return rename(from, to);
+};
+require('node:module').syncBuiltinESMExports();`);
+    const before = tree(base);
+
+    const run = runDevflow(command === 'init' ? ['init', '--recommended'] : ['uninstall', '--yes', '--scope', 'user'], preload);
+
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(`at "${holder}" (${code})`);
+    expect(tree(base)).toEqual(before);
+  }, TEST_TIMEOUT_MS,
+);
+
+it.each(['EPERM', 'EBUSY'])('init stops when Windows refuses to release its test lock (%s)', code => {
+  const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+  const preload = windowsPreload(`const fs = require('node:fs');
+const unlink = fs.unlinkSync;
+fs.unlinkSync = file => {
+  if (file === ${JSON.stringify(holder)}) throw Object.assign(new Error('Cannot remove file'), { code: '${code}' });
+  return unlink(file);
+};
+require('node:module').syncBuiltinESMExports();`);
+
+  const run = runDevflow(['init', '--hud-only'], preload);
+
+  expect(run.code, run.out).toBe(1);
+  expect(run.out).toContain(`at "${holder}" (${code})`);
+  expect(list('.claude')).toEqual([]);
+  expect(list('.devflow')).toEqual(['.proxy-update.lock']);
+}, TEST_TIMEOUT_MS);
+
 it('installs the HUD when Windows cannot verify the update lock', () => {
   const lock = join(home, '.devflow', '.proxy-update.lock');
   mkdirSync(dirname(lock));
@@ -252,6 +430,24 @@ it('reports a partial install if Windows refuses the update lock after files cha
   expect(run.out).toContain('Devflow installed files. Run `devflow init` again to finish.');
   expect(run.out).not.toContain('No change was made');
   devflowOk('init', '--recommended');
+  expect(list('.devflow')).toContain('manifest.json');
+}, TEST_TIMEOUT_MS);
+
+it('repairs an init that loses the update lock after the settings change', () => {
+  const settings = join(home, '.claude', 'settings.json');
+  const { holder, replacement, preload } = replaceUpdateHolderAfterSettings(settings);
+  const args = ['init', '--recommended', '--ambient', '--security', 'none'];
+  const failed = runDevflow(args, preload);
+  expect(failed.code, failed.out).toBe(1);
+  expect(failed.out).toContain('in part');
+  expect(failed.out).not.toContain('Ready!');
+  expect(readFileSync(holder, 'utf8')).toBe(replacement);
+  expect(readFileSync(settings, 'utf8')).toContain(' preamble');
+  expect(list('.devflow')).not.toContain('manifest.json');
+
+  rmSync(dirname(holder), { recursive: true });
+  const repaired = runDevflow(args, windowsPreload());
+  expect(repaired.code, repaired.out).toBe(0);
   expect(list('.devflow')).toContain('manifest.json');
 }, TEST_TIMEOUT_MS);
 
@@ -302,6 +498,41 @@ describe('uninstall preview and removal', () => {
     expect(tree(base)).toEqual(before);
   }, TEST_TIMEOUT_MS);
 
+  it.each([
+    { mode: 'full', args: ['--scope', 'user'] },
+    { mode: 'plugin', args: ['--scope', 'user', '--plugin', 'ambient'] },
+    { mode: 'local', args: ['--scope', 'local'] },
+  ])('$mode uninstall stops after a settings change if another run holds the update lock', ({ mode, args }) => {
+    devflowOk('init', '--recommended', '--ambient', '--security', 'none');
+    const root = mode === 'local' ? repo : home;
+    const settings = join(root, '.claude', 'settings.json');
+    if (mode === 'local') {
+      put(repo, join('.devflow', 'manifest.json'), JSON.stringify(installRecord('3.39.0', 'devflow-ambient', 'devflow-implement')));
+      put(repo, join('.claude', edited), readFileSync(join(home, '.claude', edited)));
+      put(repo, join('.claude', 'settings.json'), readFileSync(join(home, '.claude', 'settings.json')));
+    }
+    const manifest = join(root, '.devflow', 'manifest.json');
+    const before = readFileSync(manifest);
+    const assets = tree(join(root, '.claude', 'commands'));
+    expect(readFileSync(settings, 'utf8')).toContain(' preamble');
+    const { holder, replacement, preload } = replaceUpdateHolderAfterSettings(settings);
+
+    const failed = runDevflow(['uninstall', '--yes', ...args], preload);
+    expect(failed.code, failed.out).toBe(1);
+    expect(failed.out).toContain('in part');
+    expect(failed.out).not.toContain('No change was made.');
+    expect(readFileSync(holder, 'utf8')).toBe(replacement);
+    expect(readFileSync(settings, 'utf8')).not.toContain(' preamble');
+    expect(readFileSync(manifest)).toEqual(before);
+    expect(tree(join(root, '.claude', 'commands'))).toEqual(assets);
+
+    rmSync(dirname(holder), { recursive: true });
+    const retried = runDevflow(['uninstall', '--yes', ...args], windowsPreload());
+    expect(retried.code, retried.out).toBe(0);
+    if (mode === 'plugin') expect(JSON.parse(readFileSync(manifest, 'utf8')).plugins).not.toContain('devflow-ambient');
+    else expect(existsSync(manifest)).toBe(false);
+  }, TEST_TIMEOUT_MS);
+
   it.each(['scripts', 'manifest.json', 'logs'])('reports a partial uninstall when Windows keeps %s', file => {
     devflowOk('init', '--recommended');
     put(home, join('.devflow', 'logs', 'sample.log'), 'example');
@@ -320,7 +551,9 @@ fs.rm = async (path, options) => {
     expect(run.out).not.toContain('No change was made');
     expect(existsSync(kept)).toBe(true);
     expect(existsSync(join(home, '.claude', edited))).toBe(false);
-    devflowOk(...args);
+    const retry = run.out.match(/To finish, run: npx devflow-kit (uninstall --scope user)/)?.[1];
+    expect(retry).toBeDefined();
+    devflowOk(...(retry ?? '').split(' '), '--yes');
     expect(existsSync(kept)).toBe(false);
   }, TEST_TIMEOUT_MS);
 
@@ -706,7 +939,36 @@ describe('curation after an install', () => {
 });
 
 describe('an install that stopped in the middle', () => {
-  it('on Windows, asks the user to run init again when a settings update fails', () => {
+  it('repairs the hooks after Windows refuses the later settings write', () => {
+    const settings = join(home, '.claude', 'settings.json');
+    const before = join(base, 'settings-before-update.json');
+    const preload = windowsPreload(`const fs = require('node:fs');
+const rename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {
+  if (to === ${JSON.stringify(settings)} && fs.readFileSync(from, 'utf8').includes(' preamble')) {
+    fs.copyFileSync(to, ${JSON.stringify(before)});
+    throw Object.assign(new Error('Could not replace settings'), { code: 'EPERM' });
+  }
+  return rename(from, to);
+};`);
+    const args = ['init', '--recommended', '--ambient', '--no-hud', '--security', 'none'];
+    const options = { temp: { folder: base, tmpdir: '' } };
+    const failed = runDevflow(args, preload, options);
+    expect(failed.code, failed.out).toBe(1);
+    expect(failed.out).toContain('(EPERM)');
+    expect(failed.out).not.toContain('Ready!');
+    expect(failed.out).not.toContain('No change was made.');
+    expect(existsSync(before)).toBe(true);
+    expect(readFileSync(settings)).toEqual(readFileSync(before));
+    expect(readFileSync(settings, 'utf8')).not.toContain(' preamble');
+
+    const repaired = runDevflow(args, windowsPreload(), options);
+    expect(repaired.code, repaired.out).toBe(0);
+    expect(installedHooks()).toContainEqual(expect.objectContaining({ command: expect.stringContaining(' preamble') }));
+    if (process.platform === 'win32') expect(JSON.parse(readFileSync(settings, 'utf8')).env?.TMPDIR).toBeDefined();
+  }, TEST_TIMEOUT_MS);
+
+  it.each(['EPERM', 'JSON'])('on Windows, reports the result of a settings update without its contents (%s)', code => {
     const settings = join(home, '.claude', 'settings.json');
     const preload = windowsPreload(`const fs = require('node:fs');
 const rename = fs.promises.rename;
@@ -714,7 +976,8 @@ let refused = false;
 fs.promises.rename = async (from, to) => {
   if (!refused && to === ${JSON.stringify(settings)} && JSON.parse(fs.readFileSync(from, 'utf8')).permissions?.deny?.length) {
     refused = true;
-    throw Object.assign(new Error('Could not write settings'), { code: 'EPERM' });
+    if ('${code}' === 'JSON') throw new SyntaxError('example file contents');
+    throw Object.assign(new Error('example file contents'), { code: 'EPERM' });
   }
   return rename(from, to);
 };
@@ -722,8 +985,47 @@ fs.promises.rename = async (from, to) => {
     const run = runDevflow(['init', '--recommended', '--security', 'user'], preload);
     expect(run.code, run.out).toBe(1);
     expect(run.out).toContain(settings);
+    expect(run.out).toContain(code === 'JSON' ? 'is not valid JSON' : '(EPERM)');
+    expect(run.out).not.toContain('example file contents');
     expect(run.out).toContain('npx devflow-kit init');
     expect(run.out).not.toContain('Ready!');
+  }, TEST_TIMEOUT_MS);
+
+  it.each(['user', 'managed'].flatMap(mode => ['unreadable', 'empty'].map(template => ({ mode, template }))))(
+    'stops Windows init for $mode settings when the template is $template', ({ mode, template }) => {
+      const file = join(ROOT, 'src', 'targets', 'claude-code', 'templates', 'managed-settings.json');
+      const preload = windowsPreload(`const { promises: fs } = require('node:fs');
+const read = fs.readFile;
+fs.readFile = async (file, ...args) => {
+  if (file !== ${JSON.stringify(file)}) return read(file, ...args);
+  if ('${template}' === 'empty') return '';
+  throw Object.assign(new Error('Cannot read template'), { code: 'EACCES' });
+};`);
+
+      const run = runDevflow(['init', '--recommended', '--security', mode], preload);
+
+      expect(run.code, run.out).toBe(1);
+      expect(run.out).toContain('settings template');
+      expect(run.out).toContain('npx devflow-kit init');
+      expect(run.out).not.toMatch(/Installation complete|Ready!/);
+      expect(list('.devflow')).not.toContain('manifest.json');
+    }, TEST_TIMEOUT_MS,
+  );
+
+  it.each(['--recommended', '--hud-only'])('reports an incomplete Windows install if it cannot save the record (%s)', option => {
+    const manifest = join(home, '.devflow', 'manifest.json');
+    const preload = windowsPreload(`const { promises: fs } = require('node:fs');
+const rename = fs.rename;
+fs.rename = async (from, to) => {
+  if (to === ${JSON.stringify(manifest)}) throw Object.assign(new Error('Cannot save the install record'), { code: 'EPERM' });
+  return rename(from, to);
+};`);
+
+    const run = runDevflow(['init', option], preload);
+
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain('npx devflow-kit init');
+    expect(run.out).not.toMatch(/Installation complete|HUD-only install complete|Ready!/);
   }, TEST_TIMEOUT_MS);
 
   /** The three paths that the init of 3.38.0 and 3.39.0 left on Windows before it stopped. */
@@ -742,17 +1044,49 @@ fs.promises.rename = async (from, to) => {
     expect(leftovers()).toEqual([]);
   }, TEST_TIMEOUT_MS);
 
-  function expectScriptInstallRefusal(file: string): void {
-    const failed = devflow('init', '--recommended');
+  const closeFile = 'Close the program that holds the file and run the same command again.';
+  const correctCause = 'Correct the cause, then run the same command again.';
+
+  function expectScriptInstallRefusal(failed: Run, file: string): void {
     expect(failed.code, failed.out).toBe(1);
-    expect(failed.out).toContain(`Could not install script file ${file}. Close the program that holds the file and run the same command again.`);
+    expect(failed.out).toContain(file);
     expect(failed.out).not.toContain('Ready!');
   }
+
+  it.each([
+    { platform: 'darwin', code: 'EACCES', reason: 'EACCES: permission denied', next: correctCause },
+    { platform: 'win32', code: 'EBUSY', reason: 'EBUSY: resource busy or locked', next: closeFile },
+    { platform: 'win32', code: 'EPERM', reason: 'EPERM: operation not permitted', next: closeFile },
+    { platform: 'win32', code: 'ENOSPC', reason: 'ENOSPC: no space left on device', next: correctCause },
+    { platform: 'darwin', code: 'EPERM', reason: 'EPERM: operation not permitted', next: correctCause },
+    { platform: 'win32', code: undefined, reason: 'Copy failed\u001b', next: correctCause },
+  ])('reports the script copy reason on $platform ($code)', ({ platform, code, reason, next }) => {
+    const file = join(home, '.devflow', 'scripts', 'hud', 'index.js');
+    const message = code === undefined ? reason : `${reason}, copyfile '${file}'`;
+    const preload = join(base, 'script-copy.cjs');
+    writeFileSync(preload, `const fs = require('node:fs').promises;
+const copy = fs.copyFile;
+fs.copyFile = async (from, to, ...args) => {
+  if (to !== ${JSON.stringify(file)}) return copy(from, to, ...args);
+  Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
+  throw Object.assign(new Error(${JSON.stringify(message)}), ${JSON.stringify({ code, dest: file })});
+};`);
+
+    const failed = runDevflow(['init', '--recommended'], preload);
+
+    expectScriptInstallRefusal(failed, file);
+    const detail = code === undefined ? `Copy failed\\x1b. Script file: ${file}` : message;
+    expect(failed.out).toContain(`${detail}. ${next}`);
+    expect(failed.out.split(file)).toHaveLength(2);
+    if (next === correctCause) expect(failed.out).not.toContain(closeFile);
+  }, TEST_TIMEOUT_MS);
 
   it.each(['hooks/run-hook', 'hud/index.js', 'package.json'])('stops if it cannot install %s', relativeFile => {
     const file = join(home, '.devflow', 'scripts', relativeFile);
     mkdirSync(file, { recursive: true });
-    expectScriptInstallRefusal(file);
+    const failed = devflow('init', '--recommended');
+    expectScriptInstallRefusal(failed, file);
+    expect(failed.out).toMatch(/\bE[A-Z]+:/);
   }, TEST_TIMEOUT_MS);
 
   it.runIf(process.platform === 'win32')('stops if another program holds an installed script', async () => {
@@ -769,7 +1103,9 @@ fs.promises.rename = async (from, to) => {
       await once(lock, 'spawn', { signal });
       const [ready] = await once(lock.stdout, 'data', { signal });
       expect(String(ready)).toContain('ready');
-      expectScriptInstallRefusal(file);
+      const failed = devflow('init', '--recommended');
+      expectScriptInstallRefusal(failed, file);
+      expect(failed.out).toMatch(/\bE[A-Z]+:/);
     } finally {
       if (lock.exitCode === null && lock.signalCode === null && lock.pid !== undefined) {
         const closed = once(lock, 'close', { signal: AbortSignal.timeout(10_000) });
@@ -860,28 +1196,48 @@ describe('settings with a byte-order mark', () => {
 
   it('previews and removes one plugin hook from marked settings on Windows', () => {
     okOnWindows('init', '--recommended', '--ambient');
-    const original = { ...JSON.parse(readFileSync(settingsPath(), 'utf8')), language: 'Spanish' };
-    writeFileSync(settingsPath(), `${mark}${JSON.stringify(original)}\n`);
+    const installed = installedHooks().find(hook => hook.event === 'UserPromptSubmit' && /\bpreamble\b/.test(hook.command));
+    expect(installed).toBeDefined();
+    const userHook = { type: 'command', command: 'echo my prompt' };
+    const ownGroup = { matcher: '', hooks: [userHook] };
+    const original = { language: 'Spanish', hooks: { UserPromptSubmit: [{
+      ...ownGroup, hooks: [{ type: 'command', command: installed?.command }, userHook],
+    }] } };
+    const bytes = Buffer.from(`${mark}${JSON.stringify(original)}\n`);
+    writeFileSync(settingsPath(), bytes);
 
     const preview = onWindows('uninstall', '--plugin', 'devflow-ambient', '--dry-run');
     expect(preview.code, preview.out).toBe(0);
     expect(preview.out).toContain('settings.json (user)');
-    expect(readMarkedSettings()).toEqual(original);
+    expect(readFileSync(settingsPath())).toEqual(bytes);
     okOnWindows('uninstall', '--plugin', 'devflow-ambient', '--yes');
     const updated = readMarkedSettings();
     expect(updated.language).toBe('Spanish');
-    expect(updated.hooks).not.toEqual(original.hooks);
+    expect(updated.hooks).toEqual({ UserPromptSubmit: [ownGroup] });
   }, TEST_TIMEOUT_MS);
 
   it('keeps saved choices in a marked manifest on Windows', () => {
-    okOnWindows('init', '--recommended', '--security', 'none');
+    writeFileSync(settingsPath(), '{"language":"Spanish"}');
+    okOnWindows('init', '--recommended', '--plugin', 'bug-analysis', '--security', 'none', '--no-ambient', '--no-curation', '--no-hud');
     const manifest = join(home, '.devflow', 'manifest.json');
-    expect(JSON.parse(readFileSync(manifest, 'utf8')).features.security).toBe('none');
+    const original = JSON.parse(readFileSync(manifest, 'utf8'));
+    expect(original.plugins).toContain('devflow-bug-analysis');
+    expect(original.plugins).not.toContain('devflow-implement');
+    expect(original.features).toMatchObject({ security: 'none', ambient: false, curation: false, hud: false });
+    const files = tree(join(home, '.claude', 'commands', 'devflow'));
+    expect(list('.claude', 'commands', 'devflow')).toContain('bug-analysis.md');
+    expect(list('.claude', 'commands', 'devflow')).not.toContain('implement.md');
+    const settings = readFileSync(settingsPath());
+    expect(JSON.parse(settings.toString('utf8'))).not.toHaveProperty('statusLine');
     writeFileSync(manifest, `${mark}${readFileSync(manifest, 'utf8')}`);
 
-    okOnWindows('init', '--recommended');
+    okOnWindows('init');
 
-    expect(JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, '')).features.security).toBe('none');
+    const updated = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, ''));
+    expect(updated.plugins).toEqual(original.plugins);
+    expect(updated.features).toEqual(original.features);
+    expect(tree(join(home, '.claude', 'commands', 'devflow'))).toEqual(files);
+    expect(readFileSync(settingsPath())).toEqual(settings);
   }, TEST_TIMEOUT_MS);
 
   it.each(['{', `${mark}${mark}{}`])('does not report success on Windows for invalid settings: %j', (text) => {
@@ -906,12 +1262,17 @@ describe('settings with a byte-order mark', () => {
     expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);
 
-  it.skipIf(process.platform === 'win32')('keeps the result and bytes of marked settings on macOS and Linux', () => {
+  it.skipIf(process.platform === 'win32')('keeps marked settings unchanged on macOS and Linux', () => {
     const text = `${mark}{"language":"Spanish"}\n`;
     writeFileSync(settingsPath(), text);
 
-    expect(devflowOk('init', '--recommended')).toContain('Ready!');
-    expect(devflowOk('hud', '--disable')).toContain('HUD disabled');
+    for (const args of [['init', '--recommended'], ['hud', '--disable']]) {
+      const run = devflow(...args);
+      expect(run.code, run.out).toBe(1);
+      expect(run.out).toContain(`${settingsPath()} starts with a byte-order mark.`);
+      expect(run.out).toContain('Save the file as UTF-8 without a byte-order mark, then run the command again.');
+      expect(run.out).toContain('No change was made.');
+    }
     expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);
 });
@@ -1027,13 +1388,24 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     install(temp);
     expect(readFileSync(settingsPath(), 'utf8')).toBe(bytes);
 
-    const file = spawnSync('bash', ['--noprofile', '--norc', '-c', 'mktemp'], {
+    const script = join(base, 'temp-file.sh');
+    const reader = join(base, 'read-bytes.cjs');
+    writeFileSync(reader, `process.stdout.write(require('node:fs').readFileSync(process.argv[2]).toString('base64'));`);
+    writeFileSync(script, String.raw`set -eu
+file=$(mktemp)
+printf '%s\n' "$file"
+printf 'first\r\nsecond\n\000' > "$file"
+node "$1" "$file"
+`);
+    const file = spawnSync('bash', ['--noprofile', '--norc', bashPath(script), bashPath(reader)], {
       env: sandboxEnv(home, { TEMP: temp, TMP: temp, TMPDIR: first }), cwd: repo, encoding: 'utf8', timeout: RUN_TIMEOUT_MS,
     });
     expect(file.status, file.stderr).toBe(0);
-    expect(file.stdout.trim().startsWith(`${first}/`)).toBe(true);
-    const nativeFile = file.stdout.trim().replace(/^\/([a-z])\//, '$1:/');
+    const [created, encoded] = file.stdout.split(/\r?\n/);
+    expect(created.startsWith(`${first}/`)).toBe(true);
+    const nativeFile = created.replace(/^\/([a-z])\//, '$1:/');
     expect(existsSync(nativeFile)).toBe(true);
+    expect(Buffer.from(encoded, 'base64')).toEqual(Buffer.from('first\r\nsecond\n\0'));
     rmSync(nativeFile);
 
     install(dirname(base));
@@ -1043,7 +1415,8 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     expect(settingsEnv()).not.toHaveProperty('TMPDIR');
   }, TEST_TIMEOUT_MS);
 
-  it('leaves no temporary folder setting after a failed install, repair and uninstall', () => {
+  it.each([undefined, 'D:/My Temp'])('keeps the correct temporary folder through repair and uninstall (%s)', userValue => {
+    if (userValue !== undefined) writeFileSync(settingsPath(), JSON.stringify({ env: { TMPDIR: userValue } }));
     const manifest = join(home, '.devflow', 'manifest.json');
     const preload = windowsPreload(`const fs = require('node:fs');
 const rename = fs.promises.rename;
@@ -1053,13 +1426,15 @@ fs.promises.rename = async (from, to) => {
 };
 `);
     const failed = runDevflow(['init', '--recommended'], preload, { temp: { folder: base, tmpdir: '' } });
-    expect(failed.out).toContain('Could not save the install record');
-    expect(settingsEnv()).not.toHaveProperty('TMPDIR');
+    expect(failed.code, failed.out).toBe(1);
+    expect(existsSync(manifest)).toBe(false);
+    expect(settingsEnv().TMPDIR).toBe(userValue ?? bashPath(base));
     const repaired = installTemp(base);
     expect(repaired.code, repaired.out).toBe(0);
-    expect(settingsEnv().TMPDIR).toBe(bashPath(base));
+    expect(settingsEnv().TMPDIR).toBe(userValue ?? bashPath(base));
+    expect(JSON.parse(readFileSync(manifest, 'utf8')).windowsTmpdir).toBe(userValue === undefined ? bashPath(base) : undefined);
     devflowOk('uninstall', '--yes');
-    expect(settingsEnv()).not.toHaveProperty('TMPDIR');
+    expect(settingsEnv().TMPDIR).toBe(userValue);
   }, TEST_TIMEOUT_MS);
 
   it.each(['settings', 'environment', 'edit after install'] as const)('keeps a user TMPDIR from %s', (source) => {

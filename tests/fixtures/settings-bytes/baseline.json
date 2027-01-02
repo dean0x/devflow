@@ -488,6 +488,7 @@
       ".devflow/scripts/core/curation-move-notice.js",
       ".devflow/scripts/core/curation-move-skip.js",
       ".devflow/scripts/core/curation-variants.js",
+      ".devflow/scripts/core/echo-value.js",
       ".devflow/scripts/core/evidence-policy.js",
       ".devflow/scripts/core/external-models.js",
       ".devflow/scripts/core/fallback-rules.js",

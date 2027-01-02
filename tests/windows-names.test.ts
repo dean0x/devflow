@@ -402,6 +402,24 @@ describe('prompt text on Windows', () => {
     }
   });
 
+  it('fills framework text in a Windows prompt larger than 1 MiB', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'devflow-prompt-'));
+    try {
+      const source = join(dir, 'SKILL.md');
+      const target = join(dir, 'copy.md');
+      writeFileSync(source, '{{framework}}' + 'x'.repeat(1024 * 1024));
+
+      await copyPromptFile(source, target, 'win32', {
+        skillName: 'compliance', compose: text => text.replace('{{framework}}', 'Framework text'),
+      });
+
+      const installed = readFileSync(target, 'utf-8');
+      expect(installed.startsWith('---\nname: devflow:compliance\n---\nFramework text')).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('changes nothing the second time, and nothing on macOS or Linux', () => {
     for (const file of shipped) {
       const source = readFileSync(file, 'utf-8');

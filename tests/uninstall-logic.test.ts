@@ -6,6 +6,7 @@ import * as path from 'path';
 import { type ConfirmPrompt, formatProjectDataPlan, partitionProjectData, resolveProjectDataPlan, computeAssetsToRemove, resolveSecurityRemovalDecision, enumerateUserDevFlowContent, userContentPaths, resolveDevflowDirCleanup, resolveProjectDataCleanup, removeDevFlowInstallArtifacts, installArtifactPaths, resolveInstallArtifactPaths, enumerateDryRunExtras, isDevFlowInstalled, runDryRunPhase, runSelectivePhaseForScope, runFullPhaseForScope, runCleanupPhase, resolveInstalledPlugins, uninstallCommand } from '../src/cli/commands/uninstall.js';
 import * as clack from '@clack/prompts';
 import { isSameLocation } from '../src/core/same-location.js';
+import { atomicTempPath } from '../src/core/fs-atomic.js';
 import { DEVFLOW_PLUGINS, parsePluginSelection, skillFolderName, skillsOf, type PluginDefinition } from '../src/core/plugins.js';
 import { TRACKER_ATTEMPTS_NAMES, TRACKER_PROVIDER_IDS, TRACKER_STAGED_PREFIX } from '../src/core/tracker.js';
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
@@ -2422,11 +2423,12 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(original);
   });
 
-  it.each([false, true])('gives the same settings warning in both modes (unreadable: %s)', async unreadable => {
+  it.each([false, true])('reports the settings problem in both modes (unreadable: %s)', async unreadable => {
     const settingsPath = path.join(claudeDir, 'settings.json');
     if (unreadable) await fs.mkdir(settingsPath);
     else await fs.writeFile(settingsPath, '{');
     const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(clack.log, 'error').mockImplementation(() => undefined);
     const args = ['--scope', 'user', '--plugin', 'devflow-ambient'];
     const manifest = path.join(devflowDir, 'manifest.json');
     const record = JSON.stringify({ version: '3.5.0', plugins: ['devflow-ambient'], installedAt: 'then', updatedAt: 'then' });
@@ -2434,10 +2436,11 @@ describe('full uninstall with a routing check', () => {
     const codes = [await runCommand(false, [...args, '--dry-run']), await runCommand(false, args)];
     expect(codes).toEqual([1, 1]);
     await expect(fs.readFile(manifest, 'utf8')).resolves.toBe(record);
-    expect(warn.mock.calls.flat().filter(line => line.includes('settings.json'))).toEqual([
-      expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'),
-      expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'),
-    ]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(unreadable ? 'Could not read settings.json' : 'Could not update settings.json'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(settingsPath));
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(unreadable
+      ? /settings\.json: E[A-Z]+\. Make sure the file can be read, then run the command again\. No change was made\.$/
+      : /is not valid JSON\. Correct the file, then run the command again\. No change was made\.$/));
   });
 
   async function seedLocalCommand() {
@@ -2917,6 +2920,32 @@ describe('full uninstall with a routing check', () => {
     expect(warn).toHaveBeenCalledWith(warning);
     await expect(fs.readFile(settingsPath, 'utf-8')).resolves.toBe(preview);
     await fs.access(path.join(devflowDir, DOCTOR_MARKER_NAME));
+  });
+
+  it.each(['hooks', 'user deny entries'])('keeps settings if the update lock is lost before removal of %s', async part => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const holderPath = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME, 'holder');
+    const deny = part === 'user deny entries';
+    const original = deny
+      ? JSON.stringify({ model: 'opus', permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } }, null, 2) + '\n'
+      : await seedProxySettings();
+    if (deny) await fs.writeFile(settingsPath, original);
+    let started = !deny;
+    vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+      if (!message.startsWith('Remove Devflow security deny list')) return false;
+      started = true;
+      return true;
+    });
+    const chmod = fs.chmod.bind(fs);
+    vi.spyOn(fs, 'chmod').mockImplementation(async (file, mode) => {
+      if (started && file === atomicTempPath(settingsPath)) await fs.unlink(holderPath);
+      return chmod(file, mode);
+    });
+    const outro = vi.spyOn(clack, 'outro');
+
+    expect(await runCommand(deny)).toBe(1);
+    expect(outro).toHaveBeenCalledWith(expect.stringContaining('Devflow uninstall did not complete.'));
+    await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(original);
   });
 
   it('removes the deny list under the update lock and leaves no Devflow root after a full wipe', async () => {

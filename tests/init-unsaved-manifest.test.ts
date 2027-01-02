@@ -58,10 +58,10 @@ function fixture(prior: Features | null, intended: Features = DISABLED, initialS
       return true;
     }),
   };
-  const persist = (tmpdirEdit?: { written: string; previous: string | undefined }) => {
+  const persist = () => {
     const options = {
       devflowDir: '/devflow', claudeDir: '/claude', manifestData: makeManifest({ features: intended }),
-      priorReadable: prior !== null, settingsPath: SETTINGS_PATH, handle: { stillHeld }, io, captureIO, tmpdirEdit,
+      priorReadable: prior !== null, settingsPath: SETTINGS_PATH, handle: { stillHeld }, io, captureIO,
     };
     return persistManifestFailClosed(options, state);
   };
@@ -73,16 +73,6 @@ function fixture(prior: Features | null, intended: Features = DISABLED, initialS
   }, log);
   return { state, stillHeld, io, captureIO, settings: () => settings, persist, log, settle };
 }
-
-it.each([
-  ['/c/new', undefined, undefined],
-  ['/c/new', '/c/old', '/c/old'],
-  ['/c/user', '/c/old', '/c/user'],
-] as const)('keeps the right temporary folder after the manifest write fails (%s, %s)', async (current, previous, expected) => {
-  const run = fixture(previous === undefined ? null : PRIOR, DISABLED, JSON.stringify({ env: { TMPDIR: current, OTHER: 'keep' } }));
-  await run.persist({ written: '/c/new', previous });
-  expect(JSON.parse(run.settings()).env).toEqual({ OTHER: 'keep', ...(expected === undefined ? {} : { TMPDIR: expected }) });
-});
 
 function expectNoDrain({ drain }: ReturnType<typeof settlementIO>): void {
   expect(drain.drainMemoryQueue).not.toHaveBeenCalled();
@@ -127,7 +117,9 @@ describe('settleManifestStep', () => {
     expect(run.log.warn.mock.calls).toEqual([[warning]]);
     expect(run.log.setExitCode).not.toHaveBeenCalled();
     expect(step.value.messages).toEqual([
-      { level: 'warn', text: 'Failed to write installation manifest (install succeeded): write failed' },
+      { level: 'warn', text: process.platform === 'win32'
+        ? 'Failed to write installation manifest: ' + path.join('/devflow', 'manifest.json') + ' (UNKNOWN)'
+        : 'Failed to write installation manifest (install succeeded): write failed' },
       { level: 'warn', text: 'Tracker selection (github) was not persisted — the sentinel and attempt counters are unchanged. Re-run devflow init, or devflow tracker --set github.' },
     ]);
     expect(run.captureIO.writeSettings).not.toHaveBeenCalled();
@@ -219,7 +211,7 @@ describe('settleManifestStep', () => {
 
     expect(step.kind).toBe('stop');
     expect(run.log.error.mock.calls).toEqual([[
-      'Devflow no longer holds the update lock.\nDevflow installed files. Run `devflow init` again to finish.',
+      'Devflow no longer holds the update lock.\nInit ran in part. Devflow installed files. Run `devflow init` again to finish.',
     ]]);
     expect(run.log.setExitCode.mock.calls).toEqual([[1]]);
     expect(run.log.warn).not.toHaveBeenCalled();

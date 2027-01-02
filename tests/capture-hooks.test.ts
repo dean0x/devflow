@@ -383,7 +383,7 @@ describe('capture-question', () => {
     const result = runHook(CAPTURE_QUESTION, { ...REAL_MULTI_QUESTION_PAYLOAD, cwd: projectDir, session_id }, homeDir, env);
 
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(fs.readFileSync(calls, 'utf8')).toBe('jq\n'.repeat(4));
+    expect(fs.readFileSync(calls, 'utf8')).toBe('jq\n'.repeat(5));
 
     const mem = readJsonl(path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl'));
     const curation = fs.readFileSync(path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl'), 'utf8');
@@ -843,7 +843,7 @@ describe('capture-prompt + capture-turn integration', () => {
     fs.rmSync(homeDir, { recursive: true, force: true });
   });
 
-  it('adds IDs in order only to memory, with one parse and one build per event', () => {
+  it('adds IDs in order only to memory, with one switch read per event', () => {
     const jq = resolveOnPath('jq', process.env.PATH ?? '/usr/bin:/bin');
     expect(jq, 'the process count uses the jq backend').toBeDefined();
     const calls = path.join(homeDir, 'json-calls');
@@ -852,9 +852,9 @@ describe('capture-prompt + capture-turn integration', () => {
     const prompt = 'implement\tfeature\x01X';
 
     expect(runHook(CAPTURE_PROMPT, { cwd: projectDir, session_id: 'A_1', prompt }, homeDir, env).exitCode).toBe(0);
-    expect(fs.readFileSync(calls, 'utf-8')).toBe('jq\n'.repeat(2));
+    expect(fs.readFileSync(calls, 'utf-8')).toBe('jq\n'.repeat(3));
     expect(runHook(CAPTURE_TURN, { cwd: projectDir, session_id: 'B-2', last_assistant_message: 'done' }, homeDir, env).exitCode).toBe(0);
-    expect(fs.readFileSync(calls, 'utf-8')).toBe('jq\n'.repeat(4));
+    expect(fs.readFileSync(calls, 'utf-8')).toBe('jq\n'.repeat(6));
 
     const user = { role: 'user', content: prompt, ts: expect.any(Number) };
     const assistant = { role: 'assistant', content: 'done', ts: expect.any(Number) };
@@ -900,7 +900,7 @@ describe('capture-prompt + capture-turn integration', () => {
  * that hold a narrowing repository file: one hook run plus
  * one node exec that may meet the syspolicyd wait. A repository file that can
  * narrow costs a hook run exactly one node exec — resolve-settings.cjs's fold
- * (D-GATES-FAST-PATH, pinned at one fork by TP-34 in queue-append.test.ts) —
+ * (checked in queue-append.test.ts) —
  * and that exec is intended: the parser, not a shell copy of it, decides the
  * file. The hook's stdin parse is jq when jq is installed; where it falls back
  * to node, that exec comes first and the fold then meets a drained queue, so a
@@ -937,27 +937,29 @@ describe('capture hooks read the machine-wide memory and curation switches only'
   const curationQueue = () => path.join(projectDir, '.devflow', 'curation', '.pending-turns.jsonl');
   const memoryQueue = () => path.join(projectDir, '.devflow', 'memory', '.pending-turns.jsonl');
 
-  /**
-   * Manifests of a shape no writer produces. Each holds a `\u` escape, which sends
-   * the gate's fast path to the full parse, so the resolver's fold sees the shape.
-   */
-  const ODD_MANIFESTS = [
-    ['a manifest that is an array', '["\\u0041"]', 0],
-    ['features set to a string', '{"features":"\\u0041"}', 1],
-    ['an object-valued gateLevel', '{"features":{"gateLevel":{"level":"\\u0041"}}}', 1],
-  ] as const;
-  const DAMAGED_MANIFESTS = [
-    ['an empty manifest', ''],
-    ['a cut-off manifest', '{"version":"2.0.0"'],
-    ['a manifest with no JSON', 'no JSON'],
-  ] as const;
+  const manifest = () => path.join(homeDir, '.devflow', 'manifest.json');
+  function writeRawManifest(text: string): void {
+    fs.mkdirSync(path.dirname(manifest()), { recursive: true });
+    fs.writeFileSync(manifest(), text);
+  }
 
-  function writeRawManifest(text: string): string {
-    const dir = path.join(homeDir, '.devflow');
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, 'manifest.json');
-    fs.writeFileSync(file, text);
-    return file;
+  const MANIFEST_CASES = [
+    { state: 'missing', setup: () => {}, memory: 1, curation: 0 },
+    { state: 'not readable', setup: () => fs.mkdirSync(manifest(), { recursive: true }), memory: 0, curation: 0 },
+    { state: 'damaged', setup: () => writeRawManifest('{"features":{"curation":fa'), memory: 0, curation: 0 },
+    { state: 'damaged (no object)', setup: () => writeRawManifest('[{"features":{"memory":true,"curation":true}}]'), memory: 0, curation: 0 },
+    { state: 'valid', setup: () => writeMachineFeatures(homeDir, { memory: false, curation: true }), memory: 0, curation: 1 },
+    { state: 'valid with no switch values', setup: () => writeRawManifest('{}'), memory: 1, curation: 1 },
+  ];
+
+  /** Hide only jq's availability probe. Keep all other commands on PATH. */
+  function withoutJq(): Record<string, string> {
+    const file = path.join(homeDir, 'bash-env');
+    fs.writeFileSync(file, `command() {
+  if [ "$#" -eq 2 ] && [ "$1" = "-v" ] && [ "$2" = "jq" ]; then return 1; fi
+  builtin command "$@"
+}\n`);
+    return { BASH_ENV: file };
   }
 
   const HOOKS: ReadonlyArray<readonly [string, string, () => object, number]> = [
@@ -976,7 +978,56 @@ describe('capture hooks read the machine-wide memory and curation switches only'
     ],
   ];
 
+  const noRows = () => {
+    for (const queue of [memoryQueue(), curationQueue()]) {
+      expect(readJsonl(queue)).toEqual([]);
+      expect(fs.existsSync(queue)).toBe(false);
+    }
+  };
+
   for (const [name, hook, input, rows] of HOOKS) {
+    it.each([
+      ['jq', 'exit 1'],
+      ['node', 'exit 1'],
+      ['jq', "printf 'true\\nunknown\\n'; exit 0"],
+      ['node', "printf 'true\\nunknown\\n'; exit 0"],
+    ])(`${name}: saves nothing (%#)`, (parser, response) => {
+      writeMachineFeatures(homeDir, { memory: false });
+      const basePath = process.env.PATH ?? '/usr/bin:/bin';
+      const real = resolveOnPath(parser, basePath);
+      expect(real).toBeDefined();
+      const shim = path.join(homeDir, parser);
+      writeFakeExecutable(shim, `#!/bin/bash
+if [ "\${!#}" = "$TEST_MANIFEST" ] || [ "\${4:-}" = "$TEST_MANIFEST" ]; then
+  printf 'called\\n' >> "$TEST_CALLS"
+  ${response}
+fi
+exec "$TEST_PARSER" "$@"
+`);
+      const calls = path.join(homeDir, 'gate-calls');
+      const env: Record<string, string> = {
+        PATH: `${homeDir}:${basePath}`, TEST_MANIFEST: manifest(), TEST_PARSER: real ?? '', TEST_CALLS: calls,
+      };
+      expect(resolveOnPath(parser, env.PATH)).toBe(shim);
+      if (parser === 'node') Object.assign(env, withoutJq());
+
+      const { exitCode, stderr } = runHook(hook, input(), homeDir, env);
+
+      expect(exitCode, stderr).toBe(0);
+      noRows();
+      expect(fs.readFileSync(calls, 'utf8')).toBe('called\n');
+    }, NARROWING_TEST_BUDGET_MS);
+
+    it.each(MANIFEST_CASES.flatMap((row) => [{ ...row, backend: 'with jq' }, { ...row, backend: 'without jq' }]))(
+      `${name} $backend: uses the switches when the manifest is $state`, ({ setup, memory, curation, backend }) => {
+      setup();
+      const { exitCode, stderr } = runHook(hook, input(), homeDir, backend === 'with jq' ? ENV : withoutJq());
+
+      expect(exitCode, stderr).toBe(0);
+      expect(readJsonl(memoryQueue())).toHaveLength(memory);
+      expect(readJsonl(curationQueue())).toHaveLength(curation);
+    }, NARROWING_TEST_BUDGET_MS);
+
     it(`${name}: switched off machine-wide → no curation append although the repo config says true`, () => {
       writeFeatureConfig(projectDir, { memory: true, learning: true });
       writeManifestFeatures(path.join(homeDir, '.devflow'), { learning: false });
@@ -993,13 +1044,6 @@ describe('capture hooks read the machine-wide memory and curation switches only'
 
       runHook(hook, input(), homeDir, ENV);
       expect(fs.existsSync(curationQueue())).toBe(false);
-    });
-
-    it(`${name}: a manifest without the key leaves curation on (fail-open)`, () => {
-      writeManifestFeatures(path.join(homeDir, '.devflow'), { ambient: true });
-
-      runHook(hook, input(), homeDir, ENV);
-      expect(readJsonl(curationQueue())).toHaveLength(rows);
     });
 
     it(`${name}: a stale repo config with the legacy learning key false does not switch curation off`, () => {
@@ -1032,46 +1076,19 @@ describe('capture hooks read the machine-wide memory and curation switches only'
       expect(fs.existsSync(memoryQueue())).toBe(false);
     });
 
-    it(`${name}: a manifest without the memory key leaves memory on (fail-open)`, () => {
-      writeManifestFeatures(path.join(homeDir, '.devflow'), { learning: true });
-
-      runHook(hook, input(), homeDir, ENV);
-      expect(readJsonl(memoryQueue())).toHaveLength(rows);
-    });
-
-    const expectMemoryOnly = () => {
-      expect(runHook(hook, input(), homeDir, ENV)).toEqual({ stdout: '', stderr: '', exitCode: 0 });
-      expect(readJsonl(memoryQueue())).toHaveLength(rows);
-      expect(fs.existsSync(curationQueue())).toBe(false);
-    };
-
-    it(`${name}: no config and no manifest → only memory captures`, expectMemoryOnly);
-
-    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-      `${name}: an unreadable manifest → only memory captures`, () => {
-        const file = writeRawManifest('{}');
-        fs.chmodSync(file, 0o000);
-        expectMemoryOnly();
-      },
-    );
-
-    it.each(DAMAGED_MANIFESTS)(`${name}: %s → only memory captures`, (_label, text) => {
+    it.each([
+      ['top level array', '["\\u0041"]', 0],
+      ['features set to a string', '{"features":"\\u0041"}', 1],
+      ['an object-valued gateLevel', '{"features":{"gateLevel":{"level":"\\u0041"}}}', 1],
+      ['invalid JSON inside braces', '{no JSON}', 0],
+    ] as const)(`${name}: applies the repository limit with %s`, (_label, text, curationRows) => {
+      writeRepoFile(projectDir, 'config.json', '{"features":{"memory":false}}');
       writeRawManifest(text);
-      expectMemoryOnly();
-    });
 
-    // A repository file that narrows memory uses the parser even if the manifest
-    // has no boolean false. In that case, braces alone do not make it valid.
-    it.each([...ODD_MANIFESTS, ['invalid JSON inside braces', '{no JSON}', 0] as const])(
-      `${name}: %s → the repository still narrows memory`, (_label, text, curationRows) => {
-        writeRepoFile(projectDir, 'config.json', '{"features":{"memory":false}}');
-        writeRawManifest(text);
-
-        expect(runHook(hook, input(), homeDir, ENV)).toEqual({ stdout: '', stderr: '', exitCode: 0 });
-        expect(fs.existsSync(memoryQueue())).toBe(false);
-        expect(readJsonl(curationQueue())).toHaveLength(curationRows);
-      }, NARROWING_TEST_BUDGET_MS,
-    );
+      expect(runHook(hook, input(), homeDir, ENV)).toEqual({ stdout: '', stderr: '', exitCode: 0 });
+      expect(fs.existsSync(memoryQueue())).toBe(false);
+      expect(readJsonl(curationQueue())).toHaveLength(curationRows);
+    }, NARROWING_TEST_BUDGET_MS);
   }
 
   it('does not save a prompt for curation after its off setting is cut off', () => {
@@ -1083,8 +1100,7 @@ describe('capture hooks read the machine-wide memory and curation switches only'
 
     writeRawManifest('{"version":"2.0.0","features":{"memory":false,"curation":fal');
     expect(capture()).toEqual({ stdout: '', stderr: '', exitCode: 0 });
-    expect(fs.existsSync(curationQueue())).toBe(false);
-    expect(readJsonl(memoryQueue())).toHaveLength(1);
+    noRows();
   }, NARROWING_TEST_BUDGET_MS);
 
   it('the manifest is read from $HOME/.devflow; an exported DEVFLOW_DIR is ignored and stays empty (D-ONE-HOME, AC-10)', () => {

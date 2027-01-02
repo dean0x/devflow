@@ -55,7 +55,7 @@ import { hooksOf, normalizeScriptCommand, type HookMatcher, type Settings } from
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
 import { removeManagedSettings, removeWindowsTmpdir, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
-import { jsonFileText, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, jsonFileText, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { stripFlags } from '../../core/flags.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
@@ -1416,6 +1416,10 @@ export async function enumerateDryRunExtras(
   return extras;
 }
 
+function removesAmbientPlugin(plugins: readonly PluginDefinition[]): boolean {
+  return plugins.some(plugin => plugin.name === 'devflow-ambient');
+}
+
 /** List on-disk assets through the same plan as the removal. */
 export async function runDryRunPhase(opts: {
   scopesToUninstall: ReadonlyArray<UninstallScope>;
@@ -1447,7 +1451,7 @@ export async function runDryRunPhase(opts: {
     else logLinkReport(selective.links);
     if (prepared.deferred) {
       extras.push('The routing check or update must finish before Devflow can remove the other files.');
-    } else if (selective === null || selectedPlugins.some(plugin => plugin.name === 'devflow-ambient')) {
+    } else if (selective === null || removesAmbientPlugin(selectedPlugins)) {
       const ok = await removeScopeSettings(scope, paths, false, {
         mode: selective === null ? 'full' : 'ambient', mayChange: assets.mayRead, preview: extras,
       });
@@ -1633,7 +1637,7 @@ export async function runSelectivePhaseForScope(opts: {
   const { assets, selective: { links, retained } } = prepared;
   const mayChange: ChangeGuard = handle === undefined ? assets.mayRead : async (target, onError) =>
     await assets.mayRead(target, onError) && handle.stillHeld();
-  if (selectedPlugins.some(sp => sp.name === 'devflow-ambient') &&
+  if (removesAmbientPlugin(selectedPlugins) &&
     !await removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'ambient', mayChange, stillHeld: handle?.stillHeld })) return null;
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
   // Revert only the surviving agents, before the removal.
@@ -1766,8 +1770,8 @@ async function removeScopeSettings(
       for (const line of settingsRemovalLines(original, content, scope)) preview.push(line);
     } else {
       if (!await mayChange(settingsPath, onError)) return !checkFailed;
-      if (stillHeld?.() === false) return false;
-      await writeTargetSettings(settingsPath, content);
+      if (stillHeld === undefined) await writeTargetSettings(settingsPath, content);
+      else if (!stillHeld() || !await writeTargetSettings(settingsPath, content, stillHeld)) return false;
       if (verbose) p.log.success(mode === 'ambient' ? 'Ambient mode hooks removed from settings.json'
         : `Devflow hooks removed from settings.json (${scope})`);
     }
@@ -2471,6 +2475,7 @@ export async function runCleanupPhase(opts: {
   settingsAlreadyRemoved?: boolean;
   /** The prompt every confirm in this phase goes through (default `p.confirm`). */
   confirm?: ConfirmPrompt;
+  onSettingsFailure?: () => void;
 }): Promise<boolean> {
   const { scopesToUninstall, keepDocs, verbose, cwd, isTTY } = opts;
   const confirm: ConfirmPrompt = opts.confirm ?? p.confirm;
@@ -2587,7 +2592,10 @@ export async function runCleanupPhase(opts: {
 
     if (shouldRemoveSecurity) {
       if (detectedSecurity.user && userSettingsJsonForSecurity !== null) {
-        if (!await removeConfirmedUserDenyList(userSettingsPathForSecurity, userSettingsJsonForSecurity)) complete = false;
+        if (!await removeConfirmedUserDenyList(userSettingsPathForSecurity, userSettingsJsonForSecurity)) {
+          complete = false;
+          opts.onSettingsFailure?.();
+        }
       }
       // Strip from managed settings (ENOENT-tolerant via removeManagedSettings)
       if (managedExistsForSecurity) {
@@ -2638,8 +2646,7 @@ async function removeConfirmedUserDenyList(settingsPath: string, preview: string
     if (!current.ok) return current.code === 'ENOENT' ? 'kept' : 'failed';
     if (jsonFileText(current.bytes.toString('utf8')) !== preview || marker !== 'free') return 'kept';
     const { json, removed } = stripUserDenyList(preview, DEVFLOW_HISTORICAL_DENY);
-    if (!handle.stillHeld()) return 'failed';
-    await writeSettingsFileAtomic(settingsPath, json);
+    if (!handle.stillHeld() || !await writeSettingsFileAtomic(settingsPath, json, handle.stillHeld)) return 'failed';
     p.log.success(`Security deny list removed from user settings (${removed.length} entries)`);
     return 'removed';
   });
@@ -2779,6 +2786,15 @@ export const uninstallCommand = new Command('uninstall')
     let incomplete = false;
     const both = scopesToUninstall.includes('local') && scopesToUninstall.includes('user');
     const scopes = await resolveScopes(both && !isSelectiveUninstall ? ['user', 'local'] : scopesToUninstall, gitRoot);
+    const allowEmpty = isSelectiveUninstall && !removesAmbientPlugin(selectedPlugins);
+    for (const { claudeDir } of scopes) {
+      const checkedSettings = await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath, { beforeChanges: true, allowEmpty });
+      if (!checkedSettings.ok) {
+        p.log.error(checkedSettings.error);
+        process.exitCode = 1;
+        return;
+      }
+    }
     const plans = await prepareScopes(scopes, false, isSelectiveUninstall ? selectedPlugins : undefined, undefined,
       !isSelectiveUninstall && !options.keepDocs && process.stdin.isTTY ? gitRoot : null);
     if (plans === null) {
@@ -2877,12 +2893,20 @@ export const uninstallCommand = new Command('uninstall')
 
     // === CLEANUP EXTRAS (only for full uninstall) ===
     if (!incomplete && !copyFailed && !isSelectiveUninstall) {
-      const complete = await runCleanupPhase({ scopesToUninstall, keepDocs: !!options.keepDocs, verbose, cwd: process.cwd(), isTTY: !!process.stdin.isTTY, settingsAlreadyRemoved: true });
-      incomplete = process.platform === 'win32' && !complete;
+      const complete = await runCleanupPhase({
+        scopesToUninstall, keepDocs: !!options.keepDocs, verbose, cwd: process.cwd(), isTTY: !!process.stdin.isTTY,
+        settingsAlreadyRemoved: true, onSettingsFailure: () => { incomplete = true; },
+      });
+      incomplete ||= process.platform === 'win32' && !complete;
     }
     if (incomplete || copyFailed) {
       process.exitCode = 1;
-      if (incomplete) p.outro(color.yellow('Devflow uninstall did not complete.'));
+      if (incomplete) {
+        if (process.platform === 'win32' && !isSelectiveUninstall) {
+          for (const scope of scopesToUninstall) p.log.info(`To finish, run: npx devflow-kit uninstall --scope ${scope}`);
+        }
+        p.outro(color.yellow('Devflow uninstall did not complete.'));
+      }
       return;
     }
     p.outro(formatUninstallOutro(refusedFolders.size));

@@ -1,4 +1,4 @@
-import { readSettingsFile } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, readSettingsFile } from '../../core/fs-atomic.js';
 import { Command, Option } from 'commander';
 import { existsSync, promises as fs } from 'fs';
 import * as path from 'path';
@@ -37,7 +37,6 @@ import { convergeTrackerArtifacts, SETUP_AGENT_NAME, type ConvergeTrackerArtifac
 import {
   installSettings,
   configureWindowsTmpdir,
-  removeWindowsTmpdir,
   installManagedSettings,
   installClaudeignore,
   hasClaudeignore,
@@ -581,8 +580,7 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   const provider = manifestData.features.tracker.provider;
   const messages: InitLifecycleMessage[] = [];
 
-  // The gate. Non-fatal for the install (which has already succeeded) but
-  // decisive for the tracker artifacts: an unpersisted selection converges none
+  // The tracker depends on a saved selection. An unpersisted selection converges none
   // of them, so the on-disk state stays internally consistent and the next
   // `devflow init` retries the whole transition from an unchanged starting point.
   try {
@@ -590,7 +588,9 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   } catch (error) {
     messages.push({
       level: 'warn',
-      text: `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
+      text: process.platform === 'win32'
+        ? `Failed to write installation manifest: ${fileFailureDetails(path.join(devflowDir, 'manifest.json'), error)}`
+        : `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
     });
     messages.push({
       level: 'warn',
@@ -661,7 +661,6 @@ export async function persistManifestFailClosed(opts: ManifestTrackerOptions & {
   readonly settingsPath: string;
   readonly handle: InitSettingsLock;
   readonly captureIO: CaptureCleanupIO;
-  readonly tmpdirEdit?: { readonly written: string; readonly previous: string | undefined } | undefined;
 }, state: InitManifestState): Promise<ManifestTrackerOutcome | null> {
   if (!opts.handle.stillHeld()) return null;
   state.intended = opts.manifestData.features;
@@ -672,17 +671,6 @@ export async function persistManifestFailClosed(opts: ManifestTrackerOptions & {
   if (!state.persisted && !opts.priorReadable) {
     state.cleanup = await removeCaptureHooksFromSettings(opts.settingsPath, opts.handle.stillHeld, opts.captureIO);
     if (state.cleanup === 'lock-lost') return null;
-  }
-  if (!state.persisted && opts.tmpdirEdit !== undefined) {
-    if (!opts.handle.stillHeld()) return null;
-    const { written, previous } = opts.tmpdirEdit;
-    const settings: unknown = JSON.parse(await opts.captureIO.readFile(opts.settingsPath, 'utf-8'));
-    if (isJsonObject(settings) && isJsonObject(settings.env) && settings.env.TMPDIR === written) {
-      const restored = previous === undefined
-        ? removeWindowsTmpdir(settings, written)
-        : { ...settings, env: { ...settings.env, TMPDIR: previous } };
-      if (!await opts.captureIO.writeSettings(opts.settingsPath, JSON.stringify(restored, null, 2) + '\n', opts.handle.stillHeld)) return null;
-    }
   }
   return outcome;
 }
@@ -966,7 +954,7 @@ export async function settleManifestStep<T>(input: {
   if (value === null) {
     io.stopSpinner();
     const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock, 'init');
-    io.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
+    io.error(`${reason}\n${lock.ok ? 'Init ran in part. ' : ''}Devflow installed files. Run \`devflow init\` again to finish.`);
     io.setExitCode(1);
 
     if (!persisted && !priorReadable) {
@@ -1190,6 +1178,14 @@ export async function hasJqOnWindows(
   return false;
 }
 
+function fileFailureDetails(file: string, error: unknown): string {
+  if (process.platform !== 'win32') return error instanceof Error ? error.message : String(error);
+  const label = escapeName(file);
+  if (error instanceof SyntaxError) return `${label} is not valid JSON`;
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+  return `${label} (${typeof code === 'string' && /^E[A-Z0-9_]{1,24}$/.test(code) ? code : 'UNKNOWN'})`;
+}
+
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -1197,7 +1193,7 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
 async function checkInitUpdateLock(devflowDir: string): Promise<boolean> {
   if (process.platform !== 'win32') return true;
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
-  const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, () => undefined);
+  const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded', requireRelease: true }, () => undefined);
   if (created) await fs.rmdir(devflowDir).catch(() => { /* Leave any new entries in place. */ });
   if (lock.ok || lock.error !== 'refused') return true;
   p.log.error(proxyUpdateLockMessage(lock, 'init'));
@@ -1298,6 +1294,13 @@ export const initCommand = new Command('init')
       if (check.value) p.log.warn(check.value);
     }
     const target = getInstallTarget(claudeDir);
+    const checkedSettings = await readSettingsForUpdate(target.settingsPath, { beforeChanges: true });
+    if (!checkedSettings.ok) {
+      p.log.error(checkedSettings.error);
+      process.exitCode = 1;
+      return;
+    }
+    const earlySettingsJson = checkedSettings.text;
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)
@@ -1310,16 +1313,10 @@ export const initCommand = new Command('init')
       // Update statusLine in settings.json
       const { settingsPath } = target;
       try {
-        let content: string;
-        try {
-          content = await readSettingsFile(settingsPath);
-        } catch {
-          content = '{}';
-        }
-        const updated = addHudStatusLine(content, devflowDir);
+        const updated = addHudStatusLine(earlySettingsJson ?? '{}', devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
-        p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
+        p.log.error(`Failed to update settings: ${fileFailureDetails(settingsPath, error)}`);
         process.exit(1);
       }
 
@@ -1360,7 +1357,13 @@ export const initCommand = new Command('init')
           buildHudOnlyManifest(existingHudManifest, version, new Date().toISOString(), hudStoredGate.value),
         );
         hudManifestWritten = true;
-      } catch { /* non-fatal */ }
+      } catch { /* A non-Windows install can still use the HUD. */ }
+      if (process.platform === 'win32' && !hudManifestWritten) {
+        p.log.error('Could not save the install record.');
+        p.log.info(INCOMPLETE_INSTALL_HELP);
+        process.exitCode = 1;
+        return;
+      }
       if (hudStoredGate.origin !== 'manifest') {
         logSummaryLines(formatGateLevelSummary({
           level: hudStoredGate.value,
@@ -1433,10 +1436,6 @@ export const initCommand = new Command('init')
     const earlyProjectConfig: FeatureConfig | null = gitRoot
       ? await readConfigIfPresent(gitRoot)
       : null;
-    let earlySettingsJson: string | null = null;
-    try {
-      earlySettingsJson = await readSettingsFile(target.settingsPath);
-    } catch { /* settings.json absent — treated as empty */ }
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
     // preservation, upgrade messaging, and security deny-state detection. resolveResetGatedInputs
@@ -2420,6 +2419,12 @@ export const initCommand = new Command('init')
         try { assertHistoricalDenySuperset(templateDeny); } catch (e) {
           p.log.warn(`Security template drift: ${e instanceof Error ? e.message : e}`);
         }
+      } else if (process.platform === 'win32' && securityMode !== 'none') {
+        s.stop('Installation failed');
+        p.log.error('Could not read the settings template or it is empty.');
+        p.log.info(INCOMPLETE_INSTALL_HELP);
+        process.exitCode = 1;
+        return;
       } else if (verbose) {
         p.log.warn('Could not read managed-settings template; deny list unchanged');
       }
@@ -2453,14 +2458,14 @@ export const initCommand = new Command('init')
               ? 'Security deny list written to ~/.claude/settings.json (declined managed)'
               : 'Security deny list applied to ~/.claude/settings.json');
           } catch (e) {
-            const message = e instanceof Error ? e.message : e;
             if (process.platform === 'win32') {
               s.stop('Installation failed');
-              p.log.error(`Could not update ${userSettingsPath}: ${message}`);
+              p.log.error(`Could not update settings: ${fileFailureDetails(userSettingsPath, e)}`);
               p.log.info(INCOMPLETE_INSTALL_HELP);
               process.exitCode = 1;
               return;
             }
+            const message = e instanceof Error ? e.message : e;
             if (declinedManaged) p.log.warn(`Could not write deny list to user settings: ${message}`);
             else if (verbose) p.log.warn(`Could not apply security deny list: ${message}`);
           }
@@ -2599,7 +2604,6 @@ export const initCommand = new Command('init')
       }, handle);
 
       let installedTmpdir = existingManifest?.windowsTmpdir;
-      let tmpdirEdit: { written: string; previous: string | undefined } | undefined;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
       try {
         let content = await readSettingsFile(settingsPath);
@@ -2664,7 +2668,6 @@ export const initCommand = new Command('init')
 
         // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
         let nextTmpdir = installedTmpdir;
-        let previousTmpdir: string | undefined;
         {
           const parsedSettings = JSON.parse(content) as Settings;
           const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
@@ -2676,10 +2679,7 @@ export const initCommand = new Command('init')
           if (proxyEnabled) addProxyHooks(parsedSettings, devflowDir);
           const temp = path.sep === path.win32.sep ? configureWindowsTmpdir(parsedSettings, installedTmpdir) : undefined;
           if (temp?.message) p.log.info(temp.message);
-          if (temp) {
-            nextTmpdir = temp.installed;
-            if (env?.TMPDIR === installedTmpdir) previousTmpdir = installedTmpdir;
-          }
+          if (temp) nextTmpdir = temp.installed;
           content = JSON.stringify(temp?.settings ?? parsedSettings, null, 2) + '\n';
         }
         // Proxy env: ANTHROPIC_BASE_URL strip-then-add, scoped to managed port.
@@ -2692,9 +2692,6 @@ export const initCommand = new Command('init')
 
         if (content !== original) {
           if (!await commitInitSettings(settingsPath, content, handle)) return null;
-          if (nextTmpdir !== undefined && nextTmpdir !== previousTmpdir && path.sep === path.win32.sep) {
-            tmpdirEdit = { written: nextTmpdir, previous: previousTmpdir };
-          }
           if (verbose) {
             if (ambientEnabled) p.log.success('Ambient mode hook installed');
             p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
@@ -2706,7 +2703,7 @@ export const initCommand = new Command('init')
         settingsFailed = true;
         // The manifest records the intended state for the next install attempt.
         p.log.warn(
-          `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
+          `Could not configure settings.json: ${fileFailureDetails(settingsPath, err)}. ` +
           'Manifest records intended state; run devflow init again to retry.',
         );
       }
@@ -2766,7 +2763,6 @@ export const initCommand = new Command('init')
           existingManifest?.features.tracker.provider === answers.tracker,
         io: buildTrackerLifecycleIO(),
         captureIO: { readFile: readSettingsFile, writeSettings: writeTargetSettings },
-        tmpdirEdit,
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
       const installDir = path.join(claudeDir, 'agents', 'devflow');
@@ -2810,7 +2806,7 @@ export const initCommand = new Command('init')
       drain: defaultQueueDrainIO,
     });
     if (settlement.kind === 'stop') return;
-    if (process.platform === 'win32' && settingsFailed) {
+    if (process.platform === 'win32' && (settingsFailed || !manifestState.persisted)) {
       if (!waitedForProxyUpdate) s.stop('Installation failed');
       p.log.info(INCOMPLETE_INSTALL_HELP);
       process.exitCode = 1;

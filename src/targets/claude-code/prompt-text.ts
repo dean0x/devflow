@@ -88,6 +88,10 @@ export async function copyPromptFile(source: string, target: string, platform = 
   const input = await readRegularFileBytes(source, MAX_PROMPT_TEXT_BYTES);
   if (!input.ok) {
     if (input.code !== 'EFBIG') throw Object.assign(new Error(`Could not read ${escapeName(source)} (${input.code}).`), { code: input.code });
+    if (opts.compose !== undefined) {
+      const text = opts.compose(await fs.readFile(source, 'utf-8'));
+      return fs.writeFile(target, installedPromptText(source, text, platform, opts.skillName), writeFlags);
+    }
     opts.warn?.(`Copied ${escapeName(source)} without changes: the file is larger than 1 MiB.`);
     return fs.copyFile(source, target, copyFlags);
   }

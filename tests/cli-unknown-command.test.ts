@@ -154,10 +154,10 @@ describe('CLI: the curation forms exit 0 (#529)', () => {
     expect(runIn('curation', '--help').status).toBe(0);
   });
 
-  it('devflow curation --status exits 0 and names the new feature word', () => {
+  it('devflow curation --status exits 0 and shows curation off with no manifest', () => {
     const result = runIn('curation', '--status');
     expect(result.status).toBe(0);
-    expect(`${result.stdout}${result.stderr}`).toContain('Curation: enabled');
+    expect(`${result.stdout}${result.stderr}`).toContain('Curation: disabled');
   });
 
   it('devflow init --help lists --curation and --no-curation, and not the old pair', () => {

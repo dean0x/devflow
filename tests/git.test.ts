@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ChildProcess, execFile, execFileSync, spawnSync, type ExecFileException } from 'child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'fs';
 import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import { getGitRoot, TRUNK_BRANCHES, TRUNK_BRANCH_PREFIXES, isTrunkBranch } from '../src/core/git.js';
@@ -225,4 +225,28 @@ describe('on Windows, devflow starts only programs of the system path', { timeou
     expect(result.stdout).toContain('Claude Code Flags');
     expect(result.stdout).toMatch(/^1\r?\n/);
   });
+
+  it.runIf(process.platform === 'win32')('starts Git from the system path', () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'devflow-git-path-')));
+    try {
+      const repo = join(home, 'project');
+      mkdirSync(join(home, '.claude'));
+      mkdirSync(repo);
+      execFileSync('git', ['init', '-q'], { cwd: repo, env: sandboxEnv(home), timeout: SUBPROCESS_TIMEOUT_MS });
+      copyFileSync(process.execPath, join(repo, 'git.exe'));
+
+      for (const [command, option] of [['init', '--recommended'], ['uninstall', '--yes']]) {
+        const trace = join(home, `${command}-git.jsonl`);
+        const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), command, option]), {
+          cwd: repo, encoding: 'utf8', input: '', timeout: SUBPROCESS_TIMEOUT_MS,
+          env: sandboxEnv(home, { GIT_TRACE2_EVENT: trace }),
+        });
+        expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+        expect(existsSync(trace), `${command} did not start Git`).toBe(true);
+        expect(readFileSync(trace, 'utf8')).toMatch(/"event":"start"[^\n]+"rev-parse","--show-toplevel"/);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 120_000);
 });

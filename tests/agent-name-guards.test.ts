@@ -85,7 +85,7 @@ interface RetiredForm {
 
 /** True when `text` holds any spelling of the retired form. */
 const hasRetiredHit = (form: RetiredForm, text: string): boolean =>
-  form.patterns.some(re => re.test(text))
+  form.patterns.some(re => re.test(form.name === 'Coder' ? text.replace(/(?<![\w$])TextDecoder(?![\w$])/g, ' ') : text))
 
 /**
  * A name no prose uses (a role noun like Coder, or a hyphenated one like Code-fix):
@@ -293,7 +293,7 @@ interface AllowlistEntry {
 
 const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
   // -----------------------------------------------------------------------
-  // Coder — URL_LINK, THIRD_PARTY
+  // Coder — URL_LINK
   // -----------------------------------------------------------------------
   {
     path: 'src/assets/skills/go/references/sources.md',
@@ -302,20 +302,6 @@ const RETIRED_ALLOWLIST: ReadonlyArray<AllowlistEntry> = [
       'URL_LINK: "CodeReviewComments" — link text for the Go wiki page; ' +
       'no agent spawn reference',
     contexts: ['CodeReviewComments'],
-  },
-  {
-    path: 'src/assets/scripts/lib/project-config.cjs',
-    name: 'Coder',
-    reason:
-      'THIRD_PARTY: "TextDecoder" — the WHATWG Encoding API the shared config parser ' +
-      'decodes policy, project and manifest bytes with (fatal on malformed UTF-8); no agent spawn reference',
-    contexts: ['TextDecoder'],
-  },
-  {
-    path: 'src/assets/scripts/plan-files.cjs',
-    name: 'Coder',
-    reason: 'THIRD_PARTY: TextDecoder rejects malformed UTF-8 in git output; not an agent name',
-    contexts: ['TextDecoder'],
   },
 
   // -----------------------------------------------------------------------
@@ -991,6 +977,14 @@ describe('GAP-5: no retired agent names in any shipped artifact (fail-loud when 
     ]
     const wrongly = benign.filter(text => collectRetiredNameViolations('probe.md', text, RETIRED_AGENT_FORM_B, []).length > 0)
     expect(wrongly, `Plain English or feature prose flagged as a retired agent name:\n${wrongly.join('\n---\n')}`).toEqual([])
+  })
+
+  it('accepts TextDecoder without hiding the retired name', () => {
+    const scan = (text: string) => collectRetiredNameViolations('probe.cjs', text, RETIRED_AGENT_FORM_B, [])
+    expect(scan('new TextDecoder()')).toEqual([])
+    const violation = ["  probe.cjs: references retired name 'Coder'"]
+    expect(scan('new TextDecoder(); Coder')).toEqual(violation)
+    expect(scan('new TextDecoderLike()')).toEqual(violation)
   })
 
   it('known-bad probe: an allowlist entry waives only its own contexts', () => {

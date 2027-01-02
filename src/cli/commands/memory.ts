@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
-import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { discoverProjectGitRoots } from '../../targets/claude-code/post-install.js';
 import { getGitRoot } from '../../core/git.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
@@ -424,10 +424,16 @@ export const memoryCommand = new Command('memory')
     const devflowDir = getDevFlowDirectory();
 
     let settingsContent: string;
-    try {
-      settingsContent = await readSettingsFile(settingsPath);
-    } catch {
-      settingsContent = '{}';
+    if (options.status) {
+      settingsContent = await readSettingsFile(settingsPath).catch(() => '{}');
+    } else {
+      const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
+      if (!checkedSettings.ok) {
+        p.log.error(checkedSettings.error);
+        process.exitCode = 1;
+        return;
+      }
+      settingsContent = checkedSettings.text ?? '{}';
     }
 
     const limit = limitHere('memory');

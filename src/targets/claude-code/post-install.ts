@@ -7,7 +7,7 @@ import { getManagedSettingsPath } from './claude-paths.js';
 import { scriptCommand } from './hooks.js';
 import { getInstallTarget, writeTargetSettings } from './install-targets.js';
 import type { Result } from '../../core/evidence-policy.js';
-import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, readSettingsForUpdate, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { SecurityMode } from '../../core/manifest.js';
 
@@ -1021,13 +1021,12 @@ export async function applyUserSecurityDenyList(
   settingsPath: string,
   currentTemplateDeny: string[],
 ): Promise<string> {
-  let existing: string;
-  try {
-    existing = await readSettingsFile(settingsPath);
-  } catch {
-    existing = '{}';
+  const read = await readSettingsForUpdate(settingsPath);
+  if (!read.ok) {
+    if (read.code === undefined) throw new SyntaxError(read.error);
+    throw Object.assign(new Error(read.error), { code: read.code });
   }
-  const merged = mergeDenyList(existing, currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
+  const merged = mergeDenyList(read.text ?? '{}', currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
   await writeSettingsFileAtomic(settingsPath, merged);
   return merged;
 }
@@ -1119,28 +1118,26 @@ export function configureWindowsTmpdir(settings: Record<string, unknown>, saved:
     return { settings, message: 'Init did not set TMPDIR. The env block in settings.json is not an object.' };
   }
   const env = isPlainObject(settings.env) ? settings.env : {};
-  const hasOwnValue = Object.keys(env).some(key => key.toUpperCase() === 'TMPDIR' && (key !== 'TMPDIR' || env[key] !== saved));
-  if (hasOwnValue) {
-    return { settings: removeWindowsTmpdir(settings, saved), message: 'Init kept TMPDIR from settings.json.' };
-  }
-
-  const withoutOwned = () => removeWindowsTmpdir(settings, saved);
-  const value = io.env.TMPDIR;
-  const savedPath = saved === undefined ? undefined : windowsTempPathKey(saved);
-  // Claude Code can pass our setting back in either path form.
-  const inherited = value && savedPath !== undefined && windowsTempPathKey(value) === savedPath;
-  if (value && !inherited && !isGitBashTempDefault(io, value)) {
-    return { settings: withoutOwned(), message: 'Init kept TMPDIR from the environment.' };
-  }
   const temp = io.temp();
-  const noDrive = 'The temporary folder has no drive letter. Init did not set TMPDIR.';
-  if (!WINDOWS_DRIVE_PATH.test(temp)) return { settings: withoutOwned(), message: noDrive };
-  const long = io.realpath(temp);
-  if (long === undefined) {
-    return { settings: withoutOwned(), message: 'Init could not find the temporary folder. It did not set TMPDIR.' };
-  }
-  if (!WINDOWS_DRIVE_PATH.test(long)) return { settings: withoutOwned(), message: noDrive };
-  const installed = long.replace(WINDOWS_DRIVE_PATH, (_, drive: string) => `/${drive.toLowerCase()}/`).replaceAll('\\', '/');
+  const long = WINDOWS_DRIVE_PATH.test(temp) ? io.realpath(temp) : temp;
+  const installed = long !== undefined && WINDOWS_DRIVE_PATH.test(long)
+    ? long.replace(WINDOWS_DRIVE_PATH, (_, drive: string) => `/${drive.toLowerCase()}/`).replaceAll('\\', '/')
+    : undefined;
+  // A prior run can leave the exact default before it saves the record.
+  const owned = saved ?? (env.TMPDIR === installed ? installed : undefined);
+  const value = io.env.TMPDIR;
+  const inherited = value && owned !== undefined && windowsTempPathKey(value) === windowsTempPathKey(owned);
+  const keepEnvironment = value && !inherited && !isGitBashTempDefault(io, value);
+  const recorded = keepEnvironment ? saved : owned;
+  const hasOwnValue = Object.keys(env).some(key => key.toUpperCase() === 'TMPDIR' && (key !== 'TMPDIR' || env[key] !== recorded));
+  const withoutOwned = () => removeWindowsTmpdir(settings, saved);
+  if (hasOwnValue) return { settings: withoutOwned(), message: 'Init kept TMPDIR from settings.json.' };
+  if (keepEnvironment) return { settings: withoutOwned(), message: 'Init kept TMPDIR from the environment.' };
+  if (installed === undefined) return {
+    settings: withoutOwned(),
+    message: long === undefined ? 'Init could not find the temporary folder. It did not set TMPDIR.'
+      : 'The temporary folder has no drive letter. Init did not set TMPDIR.',
+  };
   return { settings: env.TMPDIR === installed ? settings : { ...settings, env: { ...env, TMPDIR: installed } }, installed };
 }
 
@@ -1278,15 +1275,18 @@ export async function installSettings(
     const settingsTemplate = await fs.readFile(sourceSettingsPath, 'utf-8');
     const settingsContent = substituteSettingsTemplate(settingsTemplate, devflowDir);
 
-    let settingsExists = false;
-    try {
-      await fs.access(settingsPath);
-      settingsExists = true;
-    } catch {
-      settingsExists = false;
+    const read = await readSettingsForUpdate(settingsPath);
+    if (!read.ok && read.code !== undefined) throw Object.assign(new Error(read.error), { code: read.code });
+    if (!read.ok || read.text === '') {
+      if (verbose) {
+        p.log.warn(
+          'settings.json could not be parsed — Devflow hooks not added. ' +
+          'Fix the JSON manually and re-run devflow init.',
+        );
+      }
+      return { ok: false, error: { kind: 'unparseable' } };
     }
-
-    if (!settingsExists) {
+    if (read.text === null) {
       await writeTargetSettings(settingsPath, settingsContent);
       if (verbose) {
         p.log.success('Settings configured');
@@ -1295,22 +1295,7 @@ export async function installSettings(
     }
 
     // Settings exist — parse and merge (never overwrite wholesale)
-    let existingParsed: Record<string, unknown>;
-    try {
-      existingParsed = JSON.parse(await readSettingsFile(settingsPath)) as Record<string, unknown>;
-    } catch (cause: unknown) {
-      // Leave an unreadable or invalid file unchanged (D-SETTINGS-1).
-      if (verbose) {
-        p.log.warn(
-          'settings.json could not be parsed — Devflow hooks not added. ' +
-          'Fix the JSON manually and re-run devflow init.',
-        );
-      }
-      return cause instanceof SyntaxError
-        ? { ok: false, error: { kind: 'unparseable' } }
-        : { ok: false, error: { kind: 'failed', cause } };
-    }
-
+    const existingParsed = JSON.parse(read.text) as Record<string, unknown>;
     const templateParsed = JSON.parse(settingsContent) as Record<string, unknown>;
 
     // Merge template into existing (mutates existingParsed in place).
