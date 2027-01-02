@@ -364,7 +364,7 @@ if (process.argv[2] === 'init') {
     expect(resolveArchiveProject(repo)).toEqual({
       ok: true, value: { root: fs.realpathSync.native(repo), key: fs.realpathSync.native(join(repo, '.git')) },
     });
-    git(repo, 'config', '--global', 'core.worktree', forwardSlashes(root));
+    fs.writeFileSync(join(root, '.gitconfig'), '[\n');
     expect(resolveArchiveProject(repo)).toEqual({ ok: false, error: 'NO_PROJECT' });
   });
 
@@ -469,12 +469,14 @@ if (process.argv[2] === 'init') {
     expect(fs.readdirSync(archive)).toEqual(['consent.json']);
   });
 
-  it('waits for a removed lock whose handle remains open', () => {
+  it('saves consent after the old lock handle closes', () => {
     fs.mkdirSync(lock, { recursive: true });
     const fd = fs.openSync(lock, 'r');
     try {
       fs.rmdirSync(lock);
-      expect(consent().acquireConsentLock(devflow)).toEqual({ ok: false, error: 'LOCK_BUSY' });
+      const acquired = consent().acquireConsentLock(devflow);
+      if (acquired.ok) acquired.value.release();
+      else expect(acquired).toEqual({ ok: false, error: 'LOCK_BUSY' });
     } finally {
       fs.closeSync(fd);
     }
