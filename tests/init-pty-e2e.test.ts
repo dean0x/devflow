@@ -133,6 +133,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       const lines = result.output.split('\n').filter(line => line.replace(/^[│┌└◆▲●\s]+/u, '') !== '');
       expect.soft(lines).not.toContain('●  Components installed via file copy');
       expect.soft(lines.length).toBeLessThanOrEqual(6);
+      const warnings = lines.filter(line => /[▲■]/u.test(line));
+      expect(warnings).toEqual([expect.stringContaining('Deny list: off.')]);
       expect(result.output).toContain('Settings unchanged. To change: npx devflow-kit init --customize');
       expect(result.output).toContain('Deny list: off. To turn it on: npx devflow-kit security --enable');
     }
@@ -556,7 +558,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       ['Deny list', DENY, 'user settings', 'sudo and eval'],
       ...ARCHIVE_QUESTIONS.map(question => ['Unified long-term memory', question, 'not set', 'Keeps private copies']),
     ]) {
-      const boxes = [...result.output.matchAll(new RegExp(`◇ {2}${title} ─([^╯]+╯)[^◆]*◆ {2}([^\\n]+)`, 'gu'))];
+      const boxes = [...result.output.matchAll(new RegExp(`◇ {2}${title} ─([^╯]+╯)\\s*│\\s*◆ {2}([^\\n]+)`, 'gu'))];
       expect(boxes, title).toHaveLength(1);
       const body = boxes[0]?.[1] ?? '';
       expect(boxes[0]?.[2]).toBe(question);
@@ -737,14 +739,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const deny = JSON.parse(readFileSync(user, 'utf8')).permissions.deny;
     const managedText = JSON.stringify({ permissions: { deny } });
     writeFileSync(managed, managedText);
-    const before = snapshotHome(sandbox.home);
+    const before = [snapshotHome(sandbox.home), snapshotHome(sandbox.repo)];
 
     const result = await runInitTerminal(sandbox, question => question === REMOVE_MANAGED ? answer : undefined, REMOVE_DENY_LIST);
 
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions).toEqual([REMOVE_MANAGED]);
     expect(readFileSync(managed, 'utf8')).toBe(managedText);
-    if (answer === CANCEL) expect(snapshotHome(sandbox.home)).toEqual(before);
+    expect(expectBox(result, 'Managed settings')).toContain('Current setting: both files');
+    if (answer === CANCEL) expect([snapshotHome(sandbox.home), snapshotHome(sandbox.repo)]).toEqual(before);
     else {
       expect(result.output).toContain('The deny list stays in managed settings.');
       expect(JSON.parse(readFileSync(manifest, 'utf8')).features.security).toBe('managed');

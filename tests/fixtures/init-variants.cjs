@@ -32,7 +32,10 @@ if (lessons || newCommand) {
   });
 }
 
-if (lessons === 'old-node') Object.defineProperty(process.versions, 'node', { value: '22.21.1' });
+// The archive needs Node 22.22. The result must not depend on the Node that runs the tests.
+if (lessons) {
+  Object.defineProperty(process.versions, 'node', { value: lessons === 'old-node' ? '22.21.1' : '22.22.0' });
+}
 if (lessons) {
   const resolve = Module._resolveFilename;
   Module._resolveFilename = function (specifier, ...args) {
@@ -42,16 +45,25 @@ if (lessons) {
   };
 }
 
+const WRITES = ['appendFile', 'chmod', 'copyFile', 'cp', 'link', 'mkdir', 'mkdtemp', 'open', 'rename', 'rm', 'rmdir',
+  'symlink', 'truncate', 'unlink', 'utimes', 'writeFile'];
+
+function opensForWrite(flags) {
+  if (typeof flags === 'number') return (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT)) !== 0;
+  return typeof flags === 'string' && flags !== 'r' && flags !== 'rs';
+}
+
 if (trace) {
   let pending = true;
   for (const [api, methods] of [
-    [fs, ['mkdirSync', 'writeFileSync', 'renameSync']],
-    [fs.promises, ['mkdir', 'writeFile', 'rename']],
+    [fs, WRITES.flatMap(name => [name, `${name}Sync`]).concat('createWriteStream')],
+    [fs.promises, WRITES],
   ]) {
     for (const key of methods) {
       const method = api[key];
+      if (typeof method !== 'function') continue;
       api[key] = function (target, ...args) {
-        if (pending && typeof target === 'string' && path.isAbsolute(target)) {
+        if (pending && (!key.startsWith('open') || opensForWrite(args[0]))) {
           pending = false;
           process.stdout.write('INIT TEST FIRST WRITE\n');
         }

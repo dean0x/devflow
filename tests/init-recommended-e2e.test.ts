@@ -563,17 +563,17 @@ describe('init --recommended in a terminal', () => {
 
 describe('malformed known settings', () => {
   it.each([
-    ['array', '["array-output-marker"]', 'array-output-marker'],
-    ['prototype key', '{"__proto__":"7.31.41"}', '7.31.41'],
-    ['long id', JSON.stringify({ ['long-setting-id-'.repeat(4)]: '7.32.42' }), 'long-setting-id-'.repeat(4)],
-    ['version suffix', '{"hud":"1.8.0-output-marker"}', 'output-marker'],
-    ['huge version', '{"hud":"99999999999999999999.0.0"}', '99999999999999999999'],
-  ])('does not print the contents of a record with %s', (_case, record, marker) => {
+    ['array', '["array-output-marker"]', ['array-output-marker']],
+    ['prototype key', '{"__proto__":"7.31.41"}', ['__proto__', '7.31.41']],
+    ['long id', JSON.stringify({ ['long-setting-id-'.repeat(4)]: '7.32.42' }), ['long-setting-id-', '7.32.42']],
+    ['version suffix', '{"hud":"1.8.0-output-marker"}', ['1.8.0', 'output-marker']],
+    ['huge version', '{"hud":"99999999999999999999.0.0"}', ['99999999999999999999']],
+  ])('does not print the contents of a record with %s', (_case, record, markers) => {
     mkdirSync(path.dirname(manifestPath()), { recursive: true });
     const manifest = JSON.stringify(makeManifest());
     writeFileSync(manifestPath(), `${manifest.slice(0, -1)},"knownSettings":${record}}`);
     const out = initWithNoTerminal('--recommended');
-    expect(out).not.toContain(marker);
+    for (const marker of markers) expect(out).not.toContain(marker);
   }, TEST_MS);
 });
 
