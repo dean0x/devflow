@@ -73,7 +73,7 @@ The directive names no model. Setup uses the model and effort in its installed f
 
 `/code-review`, `/bug-analysis` and `/research` prepare a private session folder when they create a run folder. Review, Debug, Research and Synthesize have agent hooks that can copy the original report text. An agent that you start directly can also leave a copy if the session folder exists.
 
-The hook reads `SubagentHandback` text from `PostToolUse`, or the last message from `SubagentStop` outside auto mode. It accepts at most 16 MiB of hook JSON. The first copy needs a report start line. A later different reply from the same agent cancels the copy.
+The hook reads `SubagentHandback` text from `PostToolUse`, or the last message from `SubagentStop` outside auto mode. It accepts at most 16 MiB of hook JSON. The first copy needs a report start line. The hook allows text before it under the same start rules as [`collect`](../commands.md#report-saves). The hook stores the original reply. A later different reply from the same agent cancels the copy.
 
 Copies are at `~/.devflow/report-copies/<session ID>/<agent ID>.md`. Each ID has 1 to 64 ASCII letters, digits, underscores or hyphens. The script creates the two copy folders with mode `0700` and the files with mode `0600`. Only your user account has access under these modes. The command calls `plan-files.cjs collect <run-dir> [--head <commit>] <name>=<value> ...` to read the copies. It gives one pair per reply. A bad pair name fails only its own pair. A duplicate name fails in each pair that uses it.
 
