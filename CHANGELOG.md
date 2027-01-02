@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Uninstall keeps your own files.** It names your files that it finds in Devflow folders. If a check stops the preview, it shows why instead of a removal list.
+- **Uninstall saves and names changed Devflow files.** It also saves old Devflow skill folders and some files that `init` built. If a copy fails, uninstall stops before it changes the install. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list.
+
 ---
 
 ## [3.40.0-beta.1] - 2027-01-02
@@ -30,8 +35,6 @@ Run `npx devflow-kit@beta init`. It also repairs an install of an earlier versio
 - **`init` checks each selected skill shadow before it changes the install.** Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
 - **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries, or if the name has no shadow and is not a known skill.
 - **`init` names the folder if a selected skill shadow exceeds the copy limits.** It stops before it changes the install.
-- **Uninstall keeps your own files.** It names your files that it finds in Devflow folders. If a check stops the preview, it shows why instead of a removal list.
-- **Uninstall saves and names changed Devflow files.** It also saves old Devflow skill folders and some files that `init` built. If a copy fails, uninstall stops before it changes the install. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list.
 - **`init` names the skill and file if it cannot read the compliance skill's shadow.** The rest of the install continues.
 
 ### Changed
