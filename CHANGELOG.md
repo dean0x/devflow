@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [3.40.0-beta.2] - 2027-01-02
+
+Run `npx devflow-kit@beta init` to install, update or repair Devflow on Windows with [Git for Windows](https://git-scm.com/downloads/win). This version has the changes and the known limits of [3.40.0-beta.1](https://github.com/dean0x/devflow/releases/tag/v3.40.0-beta.1), but uninstall now keeps your own files.
+
 ### Fixed
 
 - **Uninstall keeps your own files.** It names your files that it finds in Devflow folders. If a check stops the preview, it shows why instead of a removal list.
@@ -3257,7 +3263,8 @@ devflow init
 
 ---
 
-[Unreleased]: https://github.com/dean0x/devflow/compare/v3.40.0-beta.1...HEAD
+[Unreleased]: https://github.com/dean0x/devflow/compare/v3.40.0-beta.2...HEAD
+[3.40.0-beta.2]: https://github.com/dean0x/devflow/compare/v3.40.0-beta.1...v3.40.0-beta.2
 [3.40.0-beta.1]: https://github.com/dean0x/devflow/compare/v3.39.1...v3.40.0-beta.1
 [3.39.1]: https://github.com/dean0x/devflow/compare/v3.39.0...v3.39.1
 [3.39.0]: https://github.com/dean0x/devflow/compare/v3.38.0...v3.39.0
