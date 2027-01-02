@@ -511,7 +511,7 @@ export interface CurationStoreApi {
   quarantineRejected(file: string, rejected: Array<{ line: number; text: string }>, opts?: { now?: number }): number;
   readJsonlForWrite(file: string, opts?: { now?: number }): Row[];
   writeExclusive(tmp: string, content: string): void;
-  writeFileAtomic(file: string, content: string): void;
+  writeFileAtomic(file: string, content: string, retry?: { platform?: NodeJS.Platform; wait?: (ms: number) => void }): void;
   writeJsonlAtomic(file: string, rows: readonly Row[]): void;
   hasCurationDir(root: string): boolean;
   withDecisionsLock<T>(

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { skillFolderName } from '../src/core/plugins.js';
 import { swapFolderIn } from '../src/targets/claude-code/folder-swap.js';
 import { makeHome, openSession, put, removeHome } from './installer/install-backup-harness.js';
+import { makeV2LogRow, runJsonHelper, seedCurationTree, snapshotTree } from './decisions/curation-fixtures.js';
 
 const HOLD_SCRIPT = `
 $ErrorActionPreference = 'Stop'
@@ -51,6 +53,29 @@ async function withFileHeld<T>(file: string, run: (release: () => Promise<void>)
 }
 
 describe.skipIf(process.platform !== 'win32')('Windows file holds', () => {
+  it.each(['decisions-ledger.jsonl', 'index.md'])('keeps the number free when %s is held', async name => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'curation-hold-')));
+    try {
+      const paths = seedCurationTree(root, { log: [makeV2LogRow()] });
+      const assign = () => runJsonHelper(root, ['assign-anchor', 'decision', 'obs_store_one']);
+      await fs.writeFile(paths.ledger, '');
+      await fs.writeFile(path.join(paths.curationDir, 'index.md'), 'old index\n');
+      const before = snapshotTree(paths.curationDir);
+      await withFileHeld(path.join(paths.curationDir, name), async () => {
+        const failed = assign();
+        expect(failed).toMatchObject({ code: 1, stdout: '', stderr: expect.stringMatching(/EPERM|EBUSY|EACCES/) });
+        expect(snapshotTree(paths.curationDir)).toEqual(before);
+      });
+      expect(assign()).toMatchObject({ code: 0, stdout: expect.stringContaining('ADR-001') });
+      expect(assign()).toMatchObject({ code: 1, stdout: '', stderr: expect.stringContaining('already promoted') });
+      expect((await fs.readdir(paths.curationDir)).sort()).toEqual([
+        'decisions-ledger.jsonl', 'decisions-log.jsonl', 'decisions.md', 'index.md', 'pitfalls.md',
+      ]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 16_000);
+
   it.each([{ releaseEarly: true }, { releaseEarly: false }])('preserves a whole skill folder when releaseEarly is $releaseEarly', async ({ releaseEarly }) => {
     const home = await makeHome();
     const skill = `skills/${skillFolderName('compliance')}`;

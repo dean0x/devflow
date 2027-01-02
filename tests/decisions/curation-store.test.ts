@@ -6,7 +6,8 @@
 // observation validation, the ledger projection, content history, the pre-v2
 // backup, and the read-only listing, due-selection and show helpers.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fsCalls from 'node:fs';
 import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import { createRequire } from 'module';
@@ -287,6 +288,83 @@ describe('atomic writers', () => {
     store.writeFileAtomic(target, 'two');
     expect(fs.readFileSync(target, 'utf8')).toBe('two');
     expect(fs.readdirSync(tmp)).toEqual(['out.txt']);
+  });
+
+  it.each(['write', 'close', 'rename'])('keeps old bytes and removes the temp after a failed %s', fault => {
+    const target = path.join(tmp, 'out.txt');
+    fs.writeFileSync(target, 'old');
+    const error = Object.assign(new Error(`failed ${fault}`), { code: 'EIO' });
+    const write = fsCalls.writeFileSync;
+    const close = fsCalls.closeSync;
+    if (fault === 'write') vi.spyOn(fsCalls, 'writeFileSync').mockImplementationOnce(file => {
+      write(file, 'partial');
+      throw error;
+    });
+    if (fault === 'close') vi.spyOn(fsCalls, 'closeSync').mockImplementationOnce(fd => {
+      close(fd);
+      throw error;
+    });
+    if (fault === 'rename') vi.spyOn(fsCalls, 'renameSync').mockImplementationOnce(() => { throw error; });
+    try {
+      expect(() => store.writeFileAtomic(target, 'new')).toThrow(error);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(fs.readFileSync(target, 'utf8')).toBe('old');
+    expect(fs.readdirSync(tmp)).toEqual(['out.txt']);
+  });
+
+  it.each([
+    { platform: 'win32', code: 'EPERM', tries: 5, succeeds: true },
+    { platform: 'win32', code: 'EBUSY', tries: 5, succeeds: false },
+    { platform: 'win32', code: 'EACCES', tries: 5, succeeds: false },
+    { platform: 'win32', code: 'EIO', tries: 1, succeeds: false },
+    { platform: 'darwin', code: 'EPERM', tries: 1, succeeds: false },
+  ] as const)('tries a $code rename on $platform at most $tries times', ({ platform, code, tries, succeeds }) => {
+    const target = path.join(tmp, 'out.txt');
+    fs.writeFileSync(target, 'old');
+    const original = fsCalls.renameSync;
+    const last = Object.assign(new Error('last rename failed'), { code });
+    const wait = vi.fn();
+    const rename = vi.spyOn(fsCalls, 'renameSync').mockImplementation((from, to) => {
+      if (succeeds && wait.mock.calls.length === 4) original(from, to);
+      else throw last;
+    });
+    try {
+      let result: unknown;
+      try { store.writeFileAtomic(target, 'new', { platform, wait }); } catch (error) { result = error; }
+      expect(result).toBe(succeeds ? undefined : last);
+      expect(rename).toHaveBeenCalledTimes(tries);
+      expect(wait.mock.calls).toEqual(Array.from({ length: tries - 1 }, () => [100]));
+    } finally {
+      rename.mockRestore();
+    }
+    expect(fs.readFileSync(target, 'utf8')).toBe(succeeds ? 'new' : 'old');
+    expect(fs.readdirSync(tmp)).toEqual(['out.txt']);
+  });
+
+  it.each([true, false])('retries temp removal and reports a persistent failure: %s', releases => {
+    const target = path.join(tmp, 'out.txt');
+    fs.writeFileSync(target, 'old');
+    const original = fsCalls.unlinkSync;
+    const renameError = Object.assign(new Error('cannot publish'), { code: 'EIO' });
+    const wait = vi.fn();
+    const cleanup = vi.spyOn(fsCalls, 'unlinkSync').mockImplementation(file => {
+      if (releases && wait.mock.calls.length === 4) original(file);
+      else throw Object.assign(new Error('temp is held'), { code: 'EBUSY' });
+    });
+    vi.spyOn(fsCalls, 'renameSync').mockImplementationOnce(() => { throw renameError; });
+    try {
+      const write = () => store.writeFileAtomic(target, 'new', { platform: 'win32', wait });
+      if (releases) expect(write).toThrow(renameError);
+      else expect(write).toThrow(/cannot publish.*temp is held/s);
+      expect(cleanup).toHaveBeenCalledTimes(5);
+      expect(wait.mock.calls).toEqual([[100], [100], [100], [100]]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(fs.readFileSync(target, 'utf8')).toBe('old');
+    expect(fs.readdirSync(tmp)).toEqual(releases ? ['out.txt'] : ['out.txt', `out.txt.tmp.${process.pid}`]);
   });
 
   it('writeFileAtomic does not follow a symlink planted at its PID-scoped temp path', () => {
