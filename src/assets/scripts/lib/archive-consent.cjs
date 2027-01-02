@@ -128,14 +128,35 @@ function newEntry(state, { now = defaults.now, randomId = defaults.randomId }) {
   return { state, id: randomId(), at: now().toISOString() };
 }
 
+const CONSENT_LOCK_STALE_MS = 60_000;
+const consentLockPath = dir => join(dir, 'consent.lock');
+const canLock = (root, dir) => fs.lstatSync(root).isDirectory() && privateDirectory(fs.lstatSync(dir));
+
+/** Check whether an immediate attempt can take the lock. Do not wait or change it. */
+function consentLockBlocker(devflowDir) {
+  const dir = join(devflowDir, 'archive');
+  const lock = consentLockPath(dir);
+  try {
+    if (!canLock(devflowDir, dir)) return 'INVALID_CONSENT';
+    const stat = fs.lstatSync(lock, { throwIfNoEntry: false });
+    if (stat === undefined) return undefined;
+    if (!stat.isDirectory() || Date.now() - stat.mtimeMs <= CONSENT_LOCK_STALE_MS) return 'LOCK_BUSY';
+    const entries = fs.opendirSync(lock, { bufferSize: 1 });
+    try { return entries.readSync() === null ? undefined : 'LOCK_BUSY'; }
+    finally { entries.closeSync(); }
+  } catch {
+    return 'WRITE_FAILED';
+  }
+}
+
 /** A stale lock can pass to another writer. Keep its inode open so its number cannot be reused. */
 function acquireConsentLock(devflowDir) {
   const dir = join(devflowDir, 'archive');
-  const lock = join(dir, 'consent.lock');
+  const lock = consentLockPath(dir);
   try {
-    if (!fs.lstatSync(devflowDir).isDirectory() || !privateDirectory(fs.lstatSync(dir))) return invalid;
+    if (!canLock(devflowDir, dir)) return invalid;
     const { acquireMkdirLock, releaseLock } = require('../hooks/lib/mkdir-lock.cjs');
-    if (!acquireMkdirLock(lock, 2000)) return { ok: false, error: 'LOCK_BUSY' };
+    if (!acquireMkdirLock(lock, 2000, CONSENT_LOCK_STALE_MS)) return { ok: false, error: 'LOCK_BUSY' };
     const fd = fs.openSync(lock, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
     function stillHeld() {
       try {
@@ -295,7 +316,8 @@ function setBundleVersion(devflowDir, version, expectedVersion) {
 }
 
 module.exports = {
-  consentPath, readConsent, readConsentSnapshot, acquireConsentLock, archiveConsentIsOn, projectHasConsent, listProjects,
+  consentPath, readConsent, readConsentSnapshot, acquireConsentLock, consentLockBlocker,
+  archiveConsentIsOn, projectHasConsent, listProjects,
   machineYes, recommendedYes, machineOff, projectYes,
   projectOff, projectForbidden, automaticYes, setBundleVersion,
 };

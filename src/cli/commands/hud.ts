@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
-import { normalizeScriptCommand, scriptCommand } from '../../targets/claude-code/hooks.js';
+import { matchesScriptCommand, scriptCommand } from '../../targets/claude-code/hooks.js';
 import { syncManifestFeature } from '../../core/manifest.js';
 import { escapeName } from '../../targets/claude-code/install-backup.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
@@ -68,7 +68,7 @@ export function addHudStatusLine(
  * Remove the HUD statusLine from settings JSON.
  * Idempotent — returns unchanged JSON if statusLine not present or not Devflow.
  */
-export function removeHudStatusLine(settingsJson: string): string {
+export function removeHudStatusLine(settingsJson: string, platform = process.platform, devflowDir?: string): string {
   const settings: Settings = JSON.parse(settingsJson);
 
   if (!settings.statusLine) {
@@ -76,7 +76,7 @@ export function removeHudStatusLine(settingsJson: string): string {
   }
 
   // Only remove if it's a Devflow HUD/statusline
-  if (!isDevFlowStatusLine(settings.statusLine)) {
+  if (!isDevFlowStatusLine(settings.statusLine, platform, devflowDir)) {
     return settingsJson;
   }
 
@@ -112,8 +112,8 @@ const DEVFLOW_STATUSLINE_SUFFIXES = [
  * are still recognised. A bare `statusline.sh` (the Claude Code docs' own example,
  * `~/.claude/statusline.sh`) or a path that merely contains a `devflow` segment is
  * the user's (remove or replace only what devflow provably wrote).
- * The Windows form of the command is matched the same way (`normalizeScriptCommand`). A
- * hand-edited command that is not a string is the user's, as in `endsWithAny`.
+ * A quoted Windows command uses the path check in `matchesScriptCommand` and has no arguments.
+ * A hand-edited command that is not a string is the user's.
  *
  * Every caller converges through this one predicate: `addHudStatusLine` (init's
  * settings pass with the HUD on, `init --hud-only`, `hud --enable`),
@@ -121,12 +121,8 @@ const DEVFLOW_STATUSLINE_SUFFIXES = [
  * uninstall's `runCleanupPhase`), and `hasHudStatusLine` / `hasNonDevFlowStatusLine`
  * (`hud --enable`, `hud --status`).
  */
-function isDevFlowStatusLine(statusLine: StatusLine): boolean {
-  // Parsed from a hand-editable settings.json, so the declared type is not a guarantee.
-  const raw: unknown = statusLine.command;
-  if (typeof raw !== 'string') return false;
-  const cmd = normalizeScriptCommand(raw);
-  return DEVFLOW_STATUSLINE_SUFFIXES.some((suffix) => cmd.endsWith(suffix));
+function isDevFlowStatusLine(statusLine: StatusLine, platform = process.platform, devflowDir?: string): boolean {
+  return matchesScriptCommand(statusLine.command, DEVFLOW_STATUSLINE_SUFFIXES, platform, devflowDir);
 }
 
 /**

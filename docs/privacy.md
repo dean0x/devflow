@@ -6,8 +6,10 @@
 
 | Part | What it changes | To turn it off |
 |---|---|---|
-| Commands, agents, skills and rules | Folders with the name `devflow` in `~/.claude/` (or `$CLAUDE_CONFIG_DIR`), and skills with the prefix `devflow:` | `devflow uninstall` |
-| Scripts, settings and logs | `~/.devflow/` | `devflow uninstall`. It keeps a copy of your choices and of your Claude Code settings file in `~/.devflow/uninstall-copy/`. Delete the folder if you do not want it. If the relay for external models still runs, it also keeps `~/.devflow/proxy.pid`. |
+| Commands, agents, skills and rules | Folders in the Claude directory | `devflow uninstall` removes only files that Devflow installed. It names and keeps your own files in the folders it checks. |
+| Scripts, settings and logs | `~/.devflow/` | `devflow uninstall` removes `~/.devflow/scripts` as a whole. If the relay for external models still runs, it keeps `~/.devflow/proxy.pid`. |
+| Install backups | `~/.devflow/install-backups/` | Delete the backup run folders that you no longer need. A confirmed full wipe also removes them. |
+| Saved choices | `~/.devflow/uninstall-copy/` | With a valid manifest, a full user uninstall saves it and any Claude Code settings file here. A confirmed wipe keeps no copy. Delete the folder if you do not need it. |
 | Hooks and status line | Entries in `~/.claude/settings.json`. A status line of your own stays. | `devflow hud --disable` for the status line |
 | Deny list | Off on a new install with Recommended. The start choice is user settings. An existing list stays in place unless you choose a change. Run `devflow security --enable` to add 170 entries to `permissions.deny`: 145 `Bash` operations and 25 `Read` patterns. See [Security](cli-reference.md#security-deny-list). | `devflow security --disable` |
 | Safe-delete | An `rm` function that moves files to the trash. On a new install, Recommended adds it to your shell startup files if Devflow finds a supported trash command. Without a terminal and without `--recommended`, a new install does not add it. | `devflow safe-delete --disable` |
@@ -87,4 +89,18 @@ With compliance on, the review commands can post a comment on the pull request. 
 npx devflow-kit uninstall
 ```
 
-An interactive run asks before it removes the data of the current project. The files that you share through Git always stay. See [Uninstall](cli-reference.md#uninstall) for each option.
+Uninstall leaves your own files in the Claude directory and names those it finds.
+It saves and names Devflow files that differ from the package after it applies saved model choices to packaged agents.
+This can include files that `init` built and you did not change.
+A full uninstall also moves old Devflow skill folders with their contents.
+
+The backup is not encrypted. Devflow keeps the original bytes and relative paths.
+Find the files in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/`.
+File copies are in `copies/` inside that folder.
+Delete the run folder to remove that backup.
+If a copy fails, uninstall stops before it changes the install.
+If you confirm a full wipe, uninstall deletes files in `~/.devflow/` with no copy, even files not listed in the prompt.
+
+An interactive run asks before it removes the data of the current project.
+The files that you share through Git always stay.
+See [Uninstall](cli-reference.md#uninstall) for each option.

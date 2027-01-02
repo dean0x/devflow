@@ -141,9 +141,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       expect.soft(lines).not.toContain('●  Components installed via file copy');
       expect.soft(lines.length).toBeLessThanOrEqual(6);
       const warnings = lines.filter(line => /[▲■]/u.test(line));
-      expect(warnings).toEqual([expect.stringContaining('Deny list: off.')]);
+      expect(warnings).toEqual([]);
       expect(result.output).toContain('Settings unchanged. To change: npx devflow-kit init --customize');
-      expect(result.output).toContain('Deny list: off. To turn it on: npx devflow-kit security --enable');
+      expect(result.output).not.toContain('Deny list: off.');
     }
     if (mode === 'Advanced') {
       expect.soft(result.output).not.toMatch(/Compliance: disabled/u);

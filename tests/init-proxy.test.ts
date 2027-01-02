@@ -312,13 +312,23 @@ describe('init routing configuration', () => {
         fs.writeFileSync(${JSON.stringify(initRename)}, 'written');
       };
       let disabled = false;
+      const disableAfterRead = file => {
+        if (disabled || file !== ${JSON.stringify(manifest)}) return;
+        execFileSync(process.execPath, [${JSON.stringify(cli)}, 'proxy', '--disable'], { cwd: process.cwd(), env: process.env });
+        disabled = true;
+      };
       fs.promises.readFile = async (file, ...args) => {
         const bytes = await readFile(file, ...args);
-        if (!disabled && file === ${JSON.stringify(manifest)}) {
-          disabled = true;
-          execFileSync(process.execPath, [${JSON.stringify(cli)}, 'proxy', '--disable'], { cwd: process.cwd(), env: process.env });
-        }
+        disableAfterRead(file);
         return bytes;
+      };
+      const open = fs.promises.open;
+      fs.promises.open = async (file, ...args) => {
+        const handle = await open(file, ...args);
+        if (file !== ${JSON.stringify(manifest)}) return handle;
+        const close = handle.close.bind(handle);
+        handle.close = async () => { await close(); disableAfterRead(file); };
+        return handle;
       };
     `);
     await promisify(execFile)(process.execPath, managedCliArgs(['--require', hook, cli, 'init', '--recommended', '--plugin', 'implement',

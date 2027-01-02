@@ -2205,8 +2205,9 @@ export const initCommand = new Command('init')
       p.log.warn(`The deny list stays in managed settings.${remedy}`);
     } else if (denyAction.action === 'strip') {
       try {
-        await stripUserSecurityDenyList(target.settingsPath);
-        denyListChanged ||= userDenyDetected;
+        // Another program can add entries after the first check, so the removal itself gives the answer.
+        const stripped = await stripUserSecurityDenyList(target.settingsPath);
+        denyListChanged ||= stripped !== null && stripped.removed.length > 0;
       } catch (error) {
         securitySucceeded = false;
         securityMode = userDenyDetected ? 'user' : 'none';
@@ -2889,7 +2890,9 @@ export const initCommand = new Command('init')
     logSummaryLines(safeDeleteLines);
     if (gitignore === 'changed' && showDetails) p.log.info('Changed in this project: .gitignore (it now ignores files of Devflow)');
     if (!askPlugins && !options.plugin) logSummaryLines(formatMissingLanguages(effectivePlugins, answers.plugins.projectLanguages));
-    if (denyFilesChecked) logSummaryLines(formatInitDenyList(securityMode, denyAction.notice, profile === 'recommended', showDetails));
+    if (denyFilesChecked) logSummaryLines(formatInitDenyList(
+      securityMode, denyAction.notice, profile === 'recommended', showDetails, savedDeny === 'none' && !denyListChanged,
+    ));
     if (!overSaved) {
       if (variantConverge.converged && !savedFeatures.compliance.enabled) {
         p.log.info(`Compliance checks: ${INIT_SETTINGS.compliance.command}\nTo change a setting, a command or a language:\n${CUSTOMIZE_INIT}`);

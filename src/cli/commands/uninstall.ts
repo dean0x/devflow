@@ -4,17 +4,18 @@ import * as os from 'os';
 import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
-import { getInstallationPaths, getClaudeDirectory, getDevFlowDirectory, getHomeDirectory, getManagedSettingsPath } from '../../targets/claude-code/claude-paths.js';
+import { getInstallationPaths, getDevFlowDirectory, getHomeDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { getGitRoot } from '../../core/git.js';
 import type { PausedArea } from '../../core/area-pause-notice.js';
 import { isSameLocation } from '../../core/same-location.js';
-import { DEVFLOW_PLUGINS, SKILL_NAMESPACE, WORKFLOW_FOLDER_NAMES, registeredPluginNames, buildAssetMaps, getAllSkillNames, getAllAgentNames, getAllCommandNames, parsePluginSelection, resolveFeatureRedirect, skillFolderName, skillNameOfFolder, skillsOf, selectedWorkflowFolders, FEATURE_OWNED_SKILLS, type PluginDefinition } from '../../core/plugins.js';
+import { DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, registeredPluginNames, buildAssetMaps, parsePluginSelection, resolveFeatureRedirect, skillFolderName, skillNameOfFolder, skillsOf, selectedWorkflowFolders, workflowFolderNames, type PluginDefinition } from '../../core/plugins.js';
+import type { WorkflowFolder } from '../../core/mds-variants.js';
 import { machineSwitches } from '../../core/curation-variants.js';
-import { readManifest, readManifestPlugins, removeManifestPlugins } from '../../core/manifest.js';
+import { readManifest, readManifestPlugins, removeManifestPlugins, type ManifestData } from '../../core/manifest.js';
 import { saveUninstallCopy } from '../../core/uninstall-copy.js';
-import { sweepOrphanedAssets, mdFileName, mdEntryName, type SweepResult } from '../../core/orphan-sweep.js';
-import { LEGACY_SKILL_NAMES } from '../../targets/claude-code/legacy.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { mdFileName } from '../../core/orphan-sweep.js';
 import { removeAmbientHook } from './ambient.js';
 import { removeMemoryHooks } from './memory.js';
 import { removeCaptureHooks } from './capture.js';
@@ -33,7 +34,7 @@ import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../../core/provi
 import { OVERRIDE_FILE } from '../../core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../../core/routing-owned.js';
 import {
-  canRemoveMovedProxyLock, PROXY_UPDATE_LOCK_NAME, PROXY_UPDATE_LOCK_STALE_PREFIX,
+  canRemoveMovedProxyLock, inspectProxyUpdateAdmission, isRemovableMovedProxyLock, PROXY_UPDATE_LOCK_NAME, PROXY_UPDATE_LOCK_STALE_PREFIX,
   proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock, type ProxyUpdateLockError,
 } from '../../core/proxy-update-lock.js';
 import { hudCacheDir } from '../../core/cache.js';
@@ -50,10 +51,10 @@ import {
 } from '../../core/tracker.js';
 import { CLAUDE_MD_AUDIT_STAMP_FILE, CLAUDE_MD_AUDIT_STAMP_TMP_PREFIX } from '../../core/claude-md-audit.js';
 import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agent-models.js';
-import type { Settings } from '../../targets/claude-code/hooks.js';
+import { hooksOf, normalizeScriptCommand, type HookMatcher, type Settings } from '../../targets/claude-code/hooks.js';
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
-import { removeManagedSettings, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
+import { removeManagedSettings, stripUserDenyList, detectDenyState, hasDevflowDenyEntries, readManagedSettings, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
 import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { stripFlags } from '../../core/flags.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
@@ -72,10 +73,13 @@ import { probeTrackedArea, type TrackedAreasAnswer } from '../../core/tracked-ar
 import { restampInstalledCommands } from '../../targets/claude-code/language-stamp.js';
 import { installRenderedCharter } from '../../targets/claude-code/charter-render.js';
 import { installCommandsAndAgents } from '../../targets/claude-code/installer.js';
-import { BACKUP_ROOT_NAME, escapeName } from '../../targets/claude-code/install-backup.js';
+import { BACKUP_ROOT_NAME, escapeName, MAX_INSTALL_COPY_BYTES } from '../../targets/claude-code/install-backup.js';
 import { isUnrealFolder, newLinkReport, refuseUnrealFolder, refusedFolderStatement, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { formatReplacedLinksSummary, type SummaryLine } from './install-report.js';
-import { judgeBareLegacySkill } from '../../targets/claude-code/legacy-sweep.js';
+import { loadPackagedHashes } from '../../targets/claude-code/packaged-hashes.js';
+import { isDevFlowInstalled, planUninstall, type UninstallPlan } from '../../targets/claude-code/uninstall-plan.js';
+
+export { isDevFlowInstalled };
 
 /**
  * Which install `uninstall` acts on: the machine-wide install (`user`), or a
@@ -95,12 +99,9 @@ interface ScopeInstallPaths {
  * D-LEGACY-LOCAL-CLEANUP: `init --scope local` no longer exists (D-SCOPE-RETIRED
  * in claude-paths.ts), but repos installed by it still carry its assets, so
  * `uninstall` keeps detecting and removing them. This is the ONLY place a
- * repo-local install path is derived, and it is private to uninstall: nothing
- * installs there any more. A local-only uninstall never reaches the user's
- * settings.json or anything else under HOME — the settings strip edits
- * `<gitRoot>/.claude/settings.json`, the legacy commands-rule purge is skipped,
- * and the machine-wide steps (security deny list, safe-delete) run only when
- * the user scope is being uninstalled too.
+ * repo-local install path is derived. A local-only uninstall saves backups in the
+ * machine folder but edits only the local settings. Only a user uninstall runs
+ * the machine-wide cleanup steps.
  *
  * Returns null when either repo-local directory IS a machine-wide one — a
  * repository rooted at HOME (a dotfiles repo) puts `<gitRoot>/.claude` and
@@ -131,7 +132,7 @@ async function scopeInstallPaths(scope: UninstallScope, gitRoot: string | null):
  * The check a removal or settings rewrite passes before it acts on `target`: true
  * to go ahead, false when it was skipped, the skip already reported. Never throws.
  */
-export type ChangeGuard = (target: string) => Promise<boolean>;
+export type ChangeGuard = UninstallPlan['mayRead'];
 
 /**
  * The user scope's guard for a path that is not inside a Devflow install folder, and for the removal
@@ -140,8 +141,8 @@ export type ChangeGuard = (target: string) => Promise<boolean>;
  * entry that is a link removes the link and never what it points to, so a full uninstall removes a
  * linked Devflow folder as it removes a real one.
  *
- * A read, write or removal inside a Devflow install folder never uses this guard: it uses
- * {@link devflowFolderGuard}, which refuses a link.
+ * The backup session checks links inside install folders. A selective uninstall also uses
+ * {@link devflowFolderGuard} for changes to the files that stay.
  */
 const changeUserOwned: ChangeGuard = async () => true;
 
@@ -206,7 +207,7 @@ export function formatUninstallRefusedSummary(report: Pick<LinkReport, 'refusedF
   return report.refusedFolders.map(folder => ({
     level: 'warn',
     message:
-      `${refusedFolderStatement(folder)} Devflow removed and changed nothing there. ` +
+      `${refusedFolderStatement(escapeName(folder))} Devflow removed and changed nothing there. ` +
       `Remove the link or replace it with a real folder, then run the uninstall again.`,
   }));
 }
@@ -284,28 +285,33 @@ function pathsDownTo(folders: ScopeInstallPaths, target: string): string[] | nul
  * folder, is skipped and reported the same way. The rest of the install is still
  * removed, so a real, unlinked legacy install comes out whole.
  */
-function legacyLocalChangeGuard(folders: ScopeInstallPaths, skipped: string): ChangeGuard {
+function legacyLocalChangeGuard(folders: ScopeInstallPaths, skipped: string, links?: LinkReport): ChangeGuard {
   const reported = new Set<string>();
   const report = (subject: string, reason: string): void => {
     if (reported.has(subject)) return;
     reported.add(subject);
     p.log.warn(`${skipped}: ${reason}`);
   };
-  return async (target) => {
+  return async (target, onError) => {
     const chain = pathsDownTo(folders, target);
     if (chain === null) {
-      report(target, `${target} is outside the legacy install`);
+      report(target, `${escapeName(target)} is outside the legacy install`);
       return false;
     }
     let link: string | null;
     try {
       link = await firstSymbolicLink(chain);
     } catch (error) {
-      report(target, `${target} could not be checked for a symbolic link (${error instanceof Error ? error.message : String(error)})`);
+      if (onError === undefined) report(target, `${escapeName(target)} could not be checked for a symbolic link`);
+      else onError((error as NodeJS.ErrnoException | null)?.code ?? 'UNKNOWN');
       return false;
     }
     if (link === null) return true;
-    report(link, `${link} is a symbolic link, and devflow removes or changes nothing through one`);
+    if (links !== undefined && devflowFolderChain(folders.claudeDir, target)?.includes(link)) {
+      if (!links.refusedFolders.includes(link)) links.refusedFolders.push(link);
+      return false;
+    }
+    report(link, `${escapeName(link)} is a symbolic link, and devflow removes or changes nothing through one`);
     return false;
   };
 }
@@ -318,8 +324,10 @@ function legacyLocalChangeGuard(folders: ScopeInstallPaths, skipped: string): Ch
  * its `links` report and gets {@link devflowFolderGuard}, which refuses a linked Devflow folder.
  */
 function scopeChangeGuard(scope: UninstallScope, folders: ScopeInstallPaths, links?: LinkReport): ChangeGuard {
-  if (scope === 'local') return legacyLocalChangeGuard(folders, 'Legacy local install not fully removed');
-  return links === undefined ? changeUserOwned : devflowFolderGuard(folders.claudeDir, links);
+  const folderGuard = links === undefined ? changeUserOwned : devflowFolderGuard(folders.claudeDir, links);
+  if (scope === 'user') return folderGuard;
+  const localGuard = legacyLocalChangeGuard(folders, 'Legacy local install not fully removed', links);
+  return async (target, onError) => await localGuard(target, onError) && await folderGuard(target);
 }
 
 /**
@@ -333,7 +341,10 @@ function scopeChangeGuard(scope: UninstallScope, folders: ScopeInstallPaths, lin
  * arithmetic needs, and there is none for a deleted plugin.
  */
 export async function resolveInstalledPlugins(devflowDir: string): Promise<PluginDefinition[]> {
-  const manifest = await readManifest(devflowDir).catch(() => null);
+  return installedPluginsOf(await readManifest(devflowDir, { heal: false }).catch(() => null));
+}
+
+function installedPluginsOf(manifest: ManifestData | null): PluginDefinition[] {
   const names = new Set(manifest?.plugins ?? []);
   if (names.size === 0) return DEVFLOW_PLUGINS;
   const resolved = DEVFLOW_PLUGINS.filter(plugin => names.has(plugin.name));
@@ -426,31 +437,6 @@ export function computeAssetsToRemove(
   return { skills, agents, commands, rules };
 }
 
-/**
- * Format a dry-run plan showing what would be removed.
- * Pure function — no I/O, fully testable.
- */
-export function formatDryRunPlan(
-  assets: { skills: string[]; agents: string[]; commands: string[]; rules?: string[] },
-): string {
-  const skills = [...new Set(assets.skills)];
-  const agents = [...new Set(assets.agents)];
-  const commands = [...new Set(assets.commands)];
-  const rules = [...new Set(assets.rules ?? [])];
-  const hasAssets = skills.length > 0 || agents.length > 0 || commands.length > 0 || rules.length > 0;
-
-  if (!hasAssets) {
-    return 'Nothing to remove.';
-  }
-
-  const lines: string[] = [];
-  if (skills.length > 0) lines.push(`Skills (${skills.length}): ${skills.join(', ')}`);
-  if (agents.length > 0) lines.push(`Agents (${agents.length}): ${agents.join(', ')}`);
-  if (commands.length > 0) lines.push(`Commands (${commands.length}): ${commands.join(', ')}`);
-  if (rules.length > 0) lines.push(`Rules (${rules.length}): ${rules.join(', ')}`);
-
-  return lines.join('\n');
-}
 
 /**
  * Determine whether the security deny list should prompt for removal in an
@@ -967,10 +953,11 @@ async function isRealDirectory(devflowDir: string, child: string): Promise<boole
   }
 }
 
-/** Whether `child` of `devflowDir` is a regular file (a link is not followed). */
-async function isRegularFile(devflowDir: string, child: string): Promise<boolean> {
+/** Whether `child` of `devflowDir` is a regular file. Follow links only for the user-scope hint. */
+async function isRegularFile(devflowDir: string, child: string, followLink = false): Promise<boolean> {
   try {
-    return (await fs.lstat(path.join(devflowDir, child))).isFile();
+    const file = path.join(devflowDir, child);
+    return (followLink ? await fs.stat(file) : await fs.lstat(file)).isFile();
   } catch {
     return false;
   }
@@ -1118,14 +1105,16 @@ const RELAY_PID_FILE = 'proxy.pid';
  * Without the record, a new install could not update or stop a relay that still runs.
  * The record goes only when its process is gone or the port shows that this process is not the relay.
  */
-async function findRecordedRelay(devflowDir: string): Promise<{ pid: number; confirmed: boolean } | undefined> {
+async function findRecordedRelay(devflowDir: string, mayRead: ChangeGuard): Promise<{ pid: number; confirmed: boolean } | undefined> {
   const pidPath = path.join(devflowDir, RELAY_PID_FILE);
+  if (!await mayRead(pidPath)) return undefined;
   const pid = await readPidFile(pidPath);
   if (pid === null) return undefined;
   try { process.kill(pid, 0); } catch { return undefined; }
 
   // Without a port in proxy.json, nothing here can prove or disprove the relay.
-  const state = await proxyJsonExists(devflowDir) ? await readProxyState(devflowDir, true) : undefined;
+  const state = await mayRead(path.join(devflowDir, 'proxy.json')) && await proxyJsonExists(devflowDir)
+    ? await readProxyState(devflowDir, true) : undefined;
   if (!state?.ok) return { pid, confirmed: false };
   const { port } = state.value;
   if ((await proveOwnedRelay(pidPath, port)).ok) return { pid, confirmed: true };
@@ -1136,8 +1125,8 @@ async function findRecordedRelay(devflowDir: string): Promise<{ pid: number; con
 }
 
 /** Uninstall never stops the relay. Say what still runs, and return true if the PID record stays. */
-async function reportRecordedRelay(devflowDir: string): Promise<boolean> {
-  const relay = await findRecordedRelay(devflowDir);
+async function reportRecordedRelay(devflowDir: string, mayRead: ChangeGuard = changeUserOwned): Promise<boolean> {
+  const relay = await findRecordedRelay(devflowDir, mayRead);
   if (relay === undefined) return false;
   const { pid, confirmed } = relay;
   const pidPath = path.join(devflowDir, RELAY_PID_FILE);
@@ -1151,7 +1140,7 @@ async function reportRecordedRelay(devflowDir: string): Promise<boolean> {
 
 /**
  * Remove the manifest and the files and directories in {@link installArtifactPaths}.
- * The scripts/ directory is already removed by removeAllDevFlow.
+ * The full phase removes the scripts directory before these artifacts.
  *
  * Used for:
  *   - Local scope (always — never removes project data under .devflow/)
@@ -1190,7 +1179,8 @@ export async function removeDevFlowInstallArtifacts(
   }
 
   // Read the port from proxy.json before the sweep removes that file.
-  const keepRelayRecord = await reportRecordedRelay(devflowDir);
+  if (!await mayChange(devflowDir)) return;
+  const keepRelayRecord = await reportRecordedRelay(devflowDir, mayChange);
 
   // All install artifacts removed non-fatally. Resolved against
   // disk first, so a per-run staging basename is a real path by the time the
@@ -1219,69 +1209,149 @@ export async function removeDevFlowInstallArtifacts(
   }
 }
 
-/**
- * Check if Devflow is installed at the given claudeDir by detecting any
- * owned namespace: commands/devflow/, agents/devflow/, or any skill dir
- * whose name starts with the devflow: namespace prefix.
- *
- * Keying off commands/devflow/ alone misses installs where the user selected
- * a commandless plugin set — agents and skills may still be present.
- */
-export async function isDevFlowInstalled(claudeDir: string): Promise<boolean> {
-  // Check commands namespace
-  try {
-    await fs.access(path.join(claudeDir, 'commands', 'devflow'));
-    return true;
-  } catch { /* not present */ }
+type PlannedScope = ScopeInstallPaths & { readonly scope: UninstallScope };
+type SelectivePlan = { readonly links: LinkReport; readonly retained: PluginDefinition[] };
+type PreparedScope = { readonly assets: UninstallPlan; readonly selective: SelectivePlan | null; readonly deferred: boolean; readonly archive?: ArchiveUninstallPlan };
 
-  // Check agents namespace
-  try {
-    await fs.access(path.join(claudeDir, 'agents', 'devflow'));
-    return true;
-  } catch { /* not present */ }
-
-  // Check for any installed skill under the devflow: namespace
-  try {
-    const entries = await fs.readdir(path.join(claudeDir, 'skills'));
-    if (entries.some(e => skillNameOfFolder(e) !== null)) return true;
-  } catch { /* skills dir absent or unreadable */ }
-
-  return false;
+/** A deferred uninstall leaves the live writer's files alone. */
+function deferredGuard({ claudeDir, devflowDir }: ScopeInstallPaths): (target: string) => boolean {
+  const { agentsDir } = getInstallTarget(claudeDir);
+  const writerPaths = new Set([
+    'manifest.json', 'agent-models.json', 'proxy.json', 'proxy-routing.json', RELAY_PID_FILE, RELAY_UPGRADE_FILE,
+    '.proxy-spawn.lock', PROVIDER_STATE_FILE, RELAY_HOLD_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_NOTICE_CLAIM_DIR, 'logs', 'scripts',
+  ].map(name => path.join(devflowDir, name)).concat(hudCacheDir(devflowDir)));
+  return target => {
+    const rel = path.relative(devflowDir, target);
+    return !writerPaths.has(target) && !rel.startsWith(MANIFEST_LOCK_NAME) && !rel.startsWith(ROUTING_CANDIDATE_PREFIX) &&
+      target !== agentsDir && !isContainedIn(agentsDir, target);
+  };
 }
 
-/** Why a bare legacy skill folder stays: its `SKILL.md` is a file that no release of devflow installed. */
-const KEPT_NOT_MADE = 'devflow did not make this folder';
-/** Why a bare legacy skill folder stays: there is no regular `SKILL.md`, the folder or file is a link, or a read failed. */
-const KEPT_UNDECIDED = 'devflow could not tell if it made this folder';
-
-/** The bare legacy skill folders in the skills folder, split by who made them. */
-interface BareLegacySkillPlan {
-  /** Folders whose `SKILL.md` is a copy that a release of devflow installed: a full uninstall removes them. */
-  readonly remove: readonly string[];
-  /** Folders that stay, each with the reason the output gives. */
-  readonly keep: ReadonlyArray<{ readonly folder: string; readonly reason: string }>;
-}
-
-/**
- * Sort the bare legacy skill folders that exist in `skillsDir` into those a full uninstall removes
- * and those it keeps. The skills folder is shared with Claude Code and other tools, so a bare name
- * (`python`, `plan`) does not prove that devflow made the folder. It is removed only when the check
- * `devflow init` uses finds a `SKILL.md` that a release installed (`judgeBareLegacySkill`). The dry
- * run and the removal both take this one list. A `devflow:` name is in the namespace of devflow, and
- * the prefixed pass removes it. Reads one file per folder at most. Never throws.
- */
-async function planBareLegacySkills(skillsDir: string): Promise<BareLegacySkillPlan> {
-  const remove: string[] = [];
-  const keep: Array<{ folder: string; reason: string }> = [];
-  for (const name of new Set(LEGACY_SKILL_NAMES)) {
-    if (name.startsWith(SKILL_NAMESPACE)) continue;
-    const folder = path.join(skillsDir, name);
-    const verdict = await judgeBareLegacySkill(folder, name);
-    if (verdict === 'devflow') remove.push(folder);
-    else if (verdict === 'other') keep.push({ folder, reason: KEPT_NOT_MADE });
-    else if (verdict === 'unknown') keep.push({ folder, reason: KEPT_UNDECIDED });
+async function checkUninstallBackup(backupDevflowDir: string, roots: readonly string[], gitRoot?: string | null): Promise<boolean> {
+  const target = path.join(backupDevflowDir, BACKUP_ROOT_NAME);
+  const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
+  const inside = (a: string, b: string) => {
+    const rel = path.relative(a, b);
+    return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+  };
+  try {
+    let backup: string | undefined;
+    for (let dir = target, n = target.split(path.sep).length; n > 0; n--, dir = path.dirname(dir)) {
+      const real = await fs.realpath(dir).catch(error => { if (!missing(error)) throw error; });
+      if (real !== undefined) { backup = path.join(real, path.relative(dir, target)); break; }
+    }
+    if (backup === undefined) {
+      p.log.error(`Could not locate the backup folder ${escapeName(target)}. Nothing was changed.`);
+      return false;
+    }
+    const project = gitRoot ? path.join(await fs.realpath(gitRoot), '.devflow') : null;
+    const data = gitRoot && project && (inside(project, backup) || inside(backup, project))
+      ? await resolveProjectDataPlan({ gitRoot, homeDir: getHomeDirectory(), machineDevflowDir: backupDevflowDir }) : null;
+    const folders = data?.kind === 'plan' ? data.plan.remove.filter(e => e.isDir).map(e => path.join(data.plan.dir, e.name)) : [];
+    for (const root of [...roots, ...folders]) {
+      const stat = await fs.lstat(root).catch(error => {
+        if (!missing(error) && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
+      });
+      if (!stat?.isDirectory()) continue;
+      const real = await fs.realpath(root);
+      if (inside(real, backup) || inside(backup, real)) {
+        p.log.error(`Backup folder ${escapeName(target)} overlaps a folder uninstall can remove: ${escapeName(root)}. Nothing was changed.`);
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    p.log.error(`Could not check the backup folder ${escapeName(target)}. Nothing was changed.`);
+    return false;
   }
-  return { remove, keep };
+}
+
+async function prepareScopes(
+  scopes: readonly PlannedScope[], preview: boolean,
+  selectedPlugins?: PluginDefinition[], workflowFolders?: readonly WorkflowFolder[], projectRoot?: string | null,
+): Promise<ReadonlyMap<UninstallScope, PreparedScope> | null> {
+  const packageRoot = getPackageRoot();
+  const pkg = await loadPackagedHashes(packageRoot);
+  if (!pkg.ok) {
+    p.log.error(`Could not read the package at ${escapeName(pkg.path)} (${pkg.code}). Reinstall Devflow and retry. Nothing was removed.`);
+    return null;
+  }
+  const inputs = [];
+  const removed = new Set(selectedPlugins?.map(plugin => plugin.name));
+  for (const paths of scopes) {
+    const links = selectedPlugins === undefined ? undefined : newLinkReport();
+    const mayRead = scopeChangeGuard(paths.scope, paths, links);
+    let fault: string | undefined;
+    const manifestPath = path.join(paths.devflowDir, 'manifest.json');
+    const manifest = await mayRead(manifestPath, code => { fault = code; })
+      ? await readManifest(paths.devflowDir, { heal: false, onReadError: code => { fault = code; } }) : null;
+    if (fault !== undefined) {
+      p.log.error(`Could not read ${escapeName(manifestPath)} (${fault}). Nothing was removed.`);
+      return null;
+    }
+    inputs.push({ ...paths, mayRead, manifest, links });
+  }
+  const plans = new Map<UninstallScope, PreparedScope>();
+  const backupDevflowDir = scopes.find(({ scope }) => scope === 'user')?.devflowDir ?? getDevFlowDirectory();
+  const removalFolders: string[] = [];
+  let copiedBytes = 0;
+  const chargeCopy = (size: number) => (copiedBytes += size) <= MAX_INSTALL_COPY_BYTES;
+  for (const { links, ...paths } of inputs) {
+    let selective: SelectivePlan | null = null;
+    let include: ((relative: string) => boolean) | undefined;
+    if (links !== undefined && selectedPlugins !== undefined) {
+      const installed = installedPluginsOf(paths.manifest);
+      selective = { links, retained: installed.filter(plugin => !removed.has(plugin.name)) };
+      const { commands, agents, rules, skills } = computeAssetsToRemove(selectedPlugins, installed,
+        workflowFolders === undefined ? WORKFLOW_FOLDER_NAMES : workflowFolderNames(workflowFolders));
+      const selected = new Set([
+        ...commands.map(name => `commands/devflow/${mdFileName(name.replace(/^\//, ''))}`),
+        ...agents.map(name => `agents/devflow/${mdFileName(name)}`),
+        ...rules.map(name => `rules/devflow/${mdFileName(name)}`),
+        ...skills.map(name => `skills/${skillFolderName(name)}`),
+      ]);
+      if (paths.scope === 'user' && removed.has('devflow-ambient')) selected.add('rules/devflow/commands.md');
+      include = relative => selected.has(relative);
+    }
+    const fullUserPreview = preview && paths.scope === 'user' && selective === null;
+    const admission = fullUserPreview ? inspectProxyUpdateAdmission(paths.devflowDir) : 'free';
+    if (admission !== 'free' && admission !== 'busy') {
+      const archive = admission === 'unverified' ? await inspectArchiveUninstall(paths.devflowDir) : undefined;
+      p.log.error(archive?.kind === 'failed' ? archive.message : proxyUpdateLockMessage(admission));
+      return null;
+    }
+    const archive = fullUserPreview ? await beginArchiveUninstall(paths.devflowDir, undefined, 'preview') : { kind: 'none' } as const;
+    if (archive.kind === 'failed') return null;
+    const deferred = fullUserPreview && (admission === 'busy' || peekDoctorMarker(paths.devflowDir) !== 'free');
+    const prepared = await planUninstall({ ...paths, packageRoot, hashes: pkg.hashes, preview, include, workflowFolders, chargeCopy,
+      previewFilter: deferred ? deferredGuard(paths) : undefined,
+      backupDevflowDir: paths.scope === 'local' ? getDevFlowDirectory() : paths.devflowDir,
+    }, (line, level = 'info') => p.log[level](line));
+    if (!prepared.ok) {
+      p.log.error(`${escapeName(prepared.reason)}. Nothing was removed.`);
+      return null;
+    }
+    removalFolders.push(...prepared.plan.removalFolders);
+    if (selective === null && await paths.mayRead(paths.devflowDir)) {
+      const entries = ['scripts', ...(paths.scope === 'user' ? [ARCHIVE_DIR] : []),
+        ...(await resolveInstallArtifactPaths(paths.devflowDir)).filter(entry => entry.isDir).map(entry => entry.relPath)];
+      for (const entry of entries) {
+        const target = path.join(paths.devflowDir, entry);
+        if (isContainedIn(paths.devflowDir, entry) && await paths.mayRead(target)) removalFolders.push(target);
+      }
+    }
+    plans.set(paths.scope, { assets: prepared.plan, selective, deferred, archive: archive.kind === 'ready' ? archive.plan : undefined });
+  }
+  return await checkUninstallBackup(backupDevflowDir, removalFolders, projectRoot) ? plans : null;
+}
+
+async function resolveScopes(scopes: readonly UninstallScope[], gitRoot: string | null): Promise<PlannedScope[]> {
+  const result: PlannedScope[] = [];
+  for (const scope of scopes) {
+    const paths = await scopeInstallPaths(scope, gitRoot);
+    if (paths !== null) result.push({ scope, ...paths });
+  }
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1289,87 +1359,47 @@ async function planBareLegacySkills(skillsDir: string): Promise<BareLegacySkillP
 // independent testability.  Each covers one logical stage of the uninstall.
 // ---------------------------------------------------------------------------
 
-/**
- * Enumerate paths that would be removed by a full uninstall for the given
- * scope directories, intersected with what actually exists on disk.
- *
- * Extracted from the dry-run loop body so the enumeration logic is
- * independently testable (tests must exercise the production
- * path, not only the pure helper functions).
- *
- * Coverage matches removeAllDevFlow exactly:
- *   1. Whole Claude directories (commands/devflow, agents/devflow, rules/devflow)
- *      and the scripts directory inside devflowDir.
- *   2. ALL skill removal candidates (existence-filtered):
- *      - Prefixed (devflow:name): live registry ∪ LEGACY_SKILL_NAMES.
- *      - Bare (name or devflow-name legacy): LEGACY_SKILL_NAMES ONLY, and only a
- *        folder that devflow made (planBareLegacySkills). ~/.claude/skills/ is
- *        shared; bare dirs for live-registry skill names are by construction
- *        foreign to Devflow. A bare folder that stays is listed as `(kept: <reason>)`.
- *   3. manifest.json (removed separately in removeDevFlowInstallArtifacts).
- *   4. Every artifact path from installArtifactPaths(devflowDir) — the single
- *      source of truth shared with the real removal loop.
- *
- * @param claudeDir  - Target Claude Code directory (e.g. ~/.claude)
- * @param devflowDir - Devflow data directory (e.g. ~/.devflow)
- */
+/** List the non-asset parts of a full uninstall. */
 export async function enumerateDryRunExtras(
   claudeDir: string,
   devflowDir: string,
-  folderWorkflows: ReadonlySet<string> = WORKFLOW_FOLDER_NAMES,
-  includeArchive = true,
+  scope: UninstallScope = 'user',
+  prepared?: PreparedScope,
+  asksForStores = false,
 ): Promise<string[]> {
+  const planned = prepared ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], true))?.get(scope);
+  if (planned === undefined) return [];
+  const { assets, deferred } = planned;
+  const { mayRead } = assets;
+  const scripts = path.join(devflowDir, 'scripts');
+  const showScripts = await mayRead(scripts);
+  const archive = !deferred && planned.archive !== undefined
+    ? await previewArchiveUninstall(planned.archive, asksForStores) : { lines: [], keepsScripts: false };
   const extras: string[] = [];
-  const archive = includeArchive ? await previewArchiveUninstall(devflowDir) : { lines: [], keepsScripts: false };
-
-  // 1. Whole directories removed by removeAllDevFlow
-  for (const dir of [
-    path.join(claudeDir, 'commands', 'devflow'),
-    path.join(claudeDir, 'agents', 'devflow'),
-    path.join(claudeDir, 'rules', 'devflow'),
-    path.join(devflowDir, 'scripts'),
-  ]) {
+  if (prepared === undefined) {
+    if (!await assets.saveCopies(deferred ? mayRead : undefined)) return [];
+    await assets.remove(mayRead);
+    extras.push(...assets.lines());
+  }
+  if (showScripts) {
     try {
-      await fs.access(dir);
-      extras.push(archive.keepsScripts && dir === path.join(devflowDir, 'scripts')
-        ? `${dir} (kept: archive cleanup cannot complete)` : dir);
+      await fs.lstat(scripts);
+      extras.push(archive.keepsScripts ? `${escapeName(scripts)} (kept: archive cleanup cannot complete)` : escapeName(scripts));
     } catch { /* absent */ }
   }
 
-  // 2. Skills: enumerate ALL removal candidates that exist on disk.
-  // Mirrors removeAllDevFlow's split-pass approach:
-  //   Prefixed: live registry ∪ LEGACY_SKILL_NAMES ∪ FEATURE_OWNED_SKILLS
-  //   Bare: LEGACY_SKILL_NAMES only, and only a folder that devflow made — shared
-  //         skills/ dir; live-registry bare dirs are by construction foreign to Devflow.
-  // FEATURE_OWNED_SKILLS (compliance) is included so full uninstall removes
-  // devflow:compliance even though it left the plugin registry (step 1.5).
-  // The workflow skill folders (D-WORKFLOW-FOLDER-INSTALL) join through getAllSkillNames.
-  const prefixedSkillNames = new Set([...getAllSkillNames(folderWorkflows), ...LEGACY_SKILL_NAMES, ...FEATURE_OWNED_SKILLS]);
-  const skillsDir = path.join(claudeDir, 'skills');
-  for (const skillName of prefixedSkillNames) {
-    const prefixedPath = path.join(skillsDir, skillFolderName(skillName));
-    try { await fs.access(prefixedPath); extras.push(prefixedPath); } catch { /* absent */ }
-  }
-  const bareSkills = await planBareLegacySkills(skillsDir);
-  extras.push(...bareSkills.remove);
-  for (const { folder, reason } of bareSkills.keep) extras.push(`${escapeName(folder)} (kept: ${reason})`);
-
-  // 3. manifest.json — removed separately by removeDevFlowInstallArtifacts
-  //    (NOT in installArtifactPaths). List it here so the preview is complete.
-  const manifestPath = path.join(devflowDir, 'manifest.json');
-  try { await fs.access(manifestPath); extras.push(manifestPath); } catch { /* absent */ }
-
-  // 4. All install artifacts — derived from the single source of truth shared
-  //    with the real removal loop (removeDevFlowInstallArtifacts).
-  //    Guard with fs.access so files that never existed don't pollute the preview.
-  //    (F7: previously pushed unconditionally, inflating the dry-run list with
-  //    paths that were never on disk.)
-  for (const artifact of await resolveInstallArtifactPaths(devflowDir)) {
-    const fullPath = path.join(devflowDir, artifact.relPath);
+  // The real pass removes a link itself, even when its target is absent.
+  const artifacts = await mayRead(devflowDir) ? await resolveInstallArtifactPaths(devflowDir) : [];
+  for (const { relPath } of [{ relPath: 'manifest.json' }, ...artifacts]) {
+    if (relPath === PROXY_UPDATE_LOCK_NAME || relPath === DOCTOR_MARKER_NAME) continue;
+    if (relPath.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) &&
+      (scope !== 'user' || deferred || !isRemovableMovedProxyLock(devflowDir, relPath))) continue;
+    const fullPath = path.join(devflowDir, relPath);
+    if (!await mayRead(fullPath)) continue;
     try {
-      await fs.access(fullPath);
-      const kept = artifact.relPath === RELAY_PID_FILE && await findRecordedRelay(devflowDir) !== undefined;
-      extras.push(kept ? `${fullPath} (kept: its process still runs)` : fullPath);
+      await fs.lstat(fullPath);
+      const kept = relPath === RELAY_PID_FILE && await findRecordedRelay(devflowDir, mayRead) !== undefined;
+      extras.push(kept ? `${escapeName(fullPath)} (kept: its process still runs)` : escapeName(fullPath));
     } catch { /* absent — omit from dry-run preview */ }
   }
 
@@ -1377,50 +1407,93 @@ export async function enumerateDryRunExtras(
   return extras;
 }
 
-/**
- * DRY-RUN PHASE: display what would be removed without making any changes.
- *
- * Selective: uses the pure registry-diff plan from formatDryRunPlan.
- * Full: enumerates what is actually on disk for each detected scope so the
- *       output reflects legacy/orphaned assets that the registry cannot see.
- *
- * @param opts.scopesToUninstall - Scopes detected in the setup phase.
- * @param opts.isSelectiveUninstall - true when --plugin was given.
- * @param opts.selectedPlugins - The plugin subset for selective mode.
- * @param opts.installedPlugins - What the manifest records as installed. The
- *   dry-run and the real removal MUST receive the same list, or the preview
- *   describes an outcome the removal does not produce.
- */
+/** Whether a full uninstall in a terminal offers to delete the whole devflow folder. */
+async function asksForFullWipe(devflowDir: string): Promise<boolean> {
+  const userContent = await enumerateUserDevFlowContent(devflowDir);
+  return resolveDevflowDirCleanup({ isTTY: true, userContent, devflowDir, homeDir: os.homedir() }) === 'prompt';
+}
+
+/** The `.claudeignore` that the cleanup phase asks about, or null. The preview reads the same answer. */
+async function findClaudeignore(gitRoot: string | null, cwd: string): Promise<string | null> {
+  const file = path.join(gitRoot ?? cwd, '.claudeignore');
+  return fs.access(file).then(() => file, () => null);
+}
+
+/** The deny list that the cleanup phase asks about, or null. The preview reads the same answer. */
+async function findDenyList(): Promise<{
+  readonly userSettingsPath: string;
+  readonly userJson: string | null;
+  readonly user: boolean;
+  readonly managedExists: boolean;
+  readonly label: string;
+} | null> {
+  const userSettingsPath = getInstallTarget().settingsPath;
+  const userSettings = await readRegularFileBytes(userSettingsPath, MAX_PREFLIGHT_FILE_BYTES);
+  const userJson = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
+  const { user } = detectDenyState(userJson, false, null);
+  const managedSettings = await readManagedSettings();
+  if (!managedSettings.ok && managedSettings.error.kind !== 'unsupported') {
+    p.log.warn(`Could not check managed settings. Kept ${managedSettings.error.path}.`);
+  }
+  const present = managedSettings.ok && managedSettings.value.kind === 'present' ? managedSettings.value : null;
+  const managedExists = present !== null;
+  const managed = hasDevflowDenyEntries(present?.settings.permissions?.deny ?? []);
+  const places = [...(user ? ['user settings'] : []), ...(managed ? ['managed settings'] : [])];
+  return places.length === 0 ? null : { userSettingsPath, userJson, user, managedExists, label: places.join(' + ') };
+}
+
+/** The shell profiles with the safe-delete function. The preview reads the same answer. */
+async function findSafeDeleteProfiles(): Promise<string[]> {
+  const candidates = allProfilePaths();
+  const holdsBlock = await Promise.all(candidates.map(isAlreadyInstalled));
+  return candidates.filter((_, index) => holdsBlock[index]);
+}
+
+/** List on-disk assets through the same plan as the removal. */
 export async function runDryRunPhase(opts: {
   scopesToUninstall: ReadonlyArray<UninstallScope>;
   isSelectiveUninstall: boolean;
   selectedPlugins: PluginDefinition[];
-  installedPlugins: PluginDefinition[];
-}): Promise<void> {
-  const { scopesToUninstall, isSelectiveUninstall, selectedPlugins, installedPlugins } = opts;
+  keepDocs?: boolean;
+}): Promise<boolean> {
+  const { scopesToUninstall, isSelectiveUninstall, selectedPlugins } = opts;
+  p.log.info(`Scope(s): ${scopesToUninstall.join(', ')} (dry-run shows all detected scopes)`);
 
-  p.log.info(`Scope(s): ${[...scopesToUninstall].join(', ')} (dry-run shows all detected scopes)`);
-
-  if (isSelectiveUninstall) {
-    // Selective: computed against the INSTALLED list, the same argument the real
-    // removal is given below — a preview computed from a different list is a
-    // preview of a different uninstall.
-    const assets = computeAssetsToRemove(selectedPlugins, installedPlugins);
-    const plan = formatDryRunPlan(assets);
-    for (const line of plan.split('\n')) {
-      p.log.info(line);
+  const extras: string[] = [];
+  const gitRoot = await getGitRoot();
+  const scopes = await resolveScopes(scopesToUninstall, gitRoot);
+  const plans = await prepareScopes(scopes, true, isSelectiveUninstall ? selectedPlugins : undefined, undefined,
+    !isSelectiveUninstall && !opts.keepDocs ? gitRoot : null);
+  if (plans === null) return false;
+  for (const paths of scopes) {
+    const { scope, claudeDir, devflowDir } = paths;
+    const prepared = plans.get(scope);
+    if (prepared === undefined) return false;
+    const { assets, selective } = prepared;
+    if (!await assets.saveCopies(prepared.deferred ? assets.mayRead : undefined)) return false;
+    if (!await assets.remove(assets.mayRead)) {
+      for (const line of assets.lines().filter(line => line.includes(' (failed:'))) p.log.error(line);
+      return false;
     }
-  } else {
-    // Full uninstall: the real path does rm -rf on entire directories plus a
-    // skills sweep. Enumerate what is actually on disk for each detected scope
-    // rather than computing from the registry (which misses legacy/orphaned assets).
-    const extras: string[] = [];
-    const gitRoot = scopesToUninstall.includes('local') ? await getGitRoot() : null;
-    for (const scope of [...scopesToUninstall]) {
-      const paths = await scopeInstallPaths(scope, gitRoot);
-      if (paths === null) continue;
-      extras.push(...await enumerateDryRunExtras(paths.claudeDir, paths.devflowDir, WORKFLOW_FOLDER_NAMES, scope === 'user'));
+    extras.push(...assets.lines());
+    if (selective === null) {
+      const asks = scope === 'user' && !opts.keepDocs;
+      extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, prepared, asks));
+      if (asks && !prepared.deferred && await asksForFullWipe(devflowDir)) {
+        extras.push(`Everything in ${escapeName(devflowDir)}/, with no copies (if confirmed)`);
+      }
     }
+    else logLinkReport(selective.links);
+    if (prepared.deferred) {
+      extras.push('The routing check or update must finish before Devflow can remove the other files.');
+    } else if (selective === null || selectedPlugins.some(plugin => plugin.name === 'devflow-ambient')) {
+      const ok = await removeScopeSettings(scope, paths, false, {
+        mode: selective === null ? 'full' : 'ambient', mayChange: assets.mayRead, preview: extras,
+      });
+      if (!ok) return false;
+    }
+  }
+  if (!isSelectiveUninstall && !plans.get('user')?.deferred) {
     // Project data under <gitRoot>/.devflow — the same plan the real cleanup phase
     // resolves, so the preview lists exactly what a confirmed removal deletes.
     const projectRoot = await getGitRoot(process.cwd());
@@ -1430,8 +1503,9 @@ export async function runDryRunPhase(opts: {
       machineDevflowDir: getDevFlowDirectory(),
     });
     if (projectData.kind === 'plan') {
+      const outcome = opts.keepDocs ? 'kept: --keep-docs' : 'if confirmed';
       for (const entry of projectData.plan.remove) {
-        extras.push(`${path.join(projectData.plan.dir, entryLabel(entry))} (if confirmed)`);
+        extras.push(`${path.join(projectData.plan.dir, entryLabel(entry))} (${outcome})`);
       }
       for (const entry of projectData.plan.keepPaused) {
         extras.push(`${path.join(projectData.plan.dir, entryLabel(entry))} (kept: ${KEEP_PAUSED_REASON_ONE})`);
@@ -1440,12 +1514,19 @@ export async function runDryRunPhase(opts: {
       const skipped = formatProjectDataSkip(projectData.reason, projectRoot);
       if (skipped !== null) extras.push(skipped);
     }
-    extras.push('hooks removed from settings.json');
-
-    for (const line of extras) {
-      p.log.info(`  ${line}`);
+    const claudeignore = await findClaudeignore(projectRoot, process.cwd());
+    if (claudeignore !== null) extras.push(`${escapeName(claudeignore)} (if confirmed)`);
+    // The deny list and the shell profiles belong to the machine (D-LEGACY-LOCAL-CLEANUP).
+    if (scopesToUninstall.includes('user')) {
+      const denyList = opts.keepDocs ? null : await findDenyList();
+      if (denyList !== null) extras.push(`Security deny list in ${denyList.label} (if confirmed)`);
+      for (const profile of await findSafeDeleteProfiles()) {
+        extras.push(`Safe-delete function in ${escapeName(profile)} (if confirmed)`);
+      }
     }
   }
+  for (const line of extras) p.log.info(`  ${line}`);
+  return true;
 }
 
 /**
@@ -1510,7 +1591,7 @@ export async function refreshRetainedCommandsAndAgents(opts: {
   }
 
   // readManifest returns null for a missing file and for one it can not parse or validate.
-  const manifest = await readManifest(devflowDir).catch(() => null);
+  const manifest = await readManifest(devflowDir, { heal: false }).catch(() => null);
   if (manifest === null) {
     p.log.warn(`${retired} There is no readable manifest, so Devflow did not rewrite the remaining files. ${remedy}`);
     return;
@@ -1583,104 +1664,45 @@ async function rerenderCharterAfterRemoval(
   await installRenderedCharter({ scriptsDir, plugins: retained, warn, mayChange, mode: 'uninstall' });
 }
 
-/**
- * SELECTIVE PHASE (per scope): revert agent model overrides, remove the
- * selected plugins' assets, and clean up the ambient hook if the ambient
- * plugin is being removed.
- *
- * @param opts.claudeDir   - Target Claude Code directory for this scope.
- * @param opts.devflowDir  - Devflow data directory for this scope.
- * @param opts.selectedPlugins - Plugin subset to remove.
- * @param opts.verbose     - Whether to emit verbose log lines.
- *
- * Nothing is read, written or removed through a link at or below a Devflow install folder. A
- * Devflow folder that is a link, or not a folder, is left as it was; the phase prints one line for
- * each and returns them, with the file links it replaced, in the {@link LinkReport}.
- */
+/** Apply the selected assets, then update the install record and what stays. */
 export async function runSelectivePhaseForScope(opts: {
   claudeDir: string;
   devflowDir: string;
   selectedPlugins: PluginDefinition[];
   verbose: boolean;
-  /** What the manifest records as installed — the retained set is computed from it. */
-  installedPlugins?: PluginDefinition[];
-  /**
-   * The scope these directories belong to (default `user`). A `local` scope never
-   * purges the legacy commands rule under the user's Claude directory
-   * (D-LEGACY-LOCAL-CLEANUP).
-   */
   scope?: UninstallScope;
-}): Promise<LinkReport> {
+  workflowFolders?: readonly WorkflowFolder[];
+  prepared?: PreparedScope;
+}): Promise<LinkReport | null> {
   const { claudeDir, devflowDir, selectedPlugins, verbose } = opts;
   const scope = opts.scope ?? 'user';
-  const installedPlugins = opts.installedPlugins ?? DEVFLOW_PLUGINS;
-  const links = newLinkReport();
-  // D-CLI-NO-SYMLINK: a legacy local install's removals and rewrites pass this first. In the user
-  // scope the guard refuses a linked Devflow folder and records it in `links`.
-  const mayChange = scopeChangeGuard(scope, { claudeDir, devflowDir }, links);
-
-  // Revert GPT agent frontmatter BEFORE removing agent files — strips GPT model
-  // lines from installed agent frontmatter while the files are still present.
-  // Non-fatal: tolerate missing agents dir or revert errors.
-  {
-    const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
-    try {
-      await fs.access(agentsInstallDir);
-      if (await mayChange(agentsInstallDir)) {
-        await revertExternalAgents({
-          installDir: agentsInstallDir,
-          devflowDir,
-          onWarning: (msg) => { if (verbose) p.log.warn(msg); },
-        });
-      }
-    } catch { /* agents dir absent or revert failed — non-fatal */ }
-  }
-
-  // In the user scope the removal builds its own guard over the same report, which also checks each
-  // orphan it sweeps; a legacy local install keeps the guard above.
-  const sweeps = await removeSelectedPlugins(
-    claudeDir,
-    selectedPlugins,
-    verbose,
-    installedPlugins,
-    scope === 'local' ? mayChange : undefined,
-    links,
-  );
-
-  // A retired agent file means the install is from an older release, and the commands of the
-  // plugins that stay installed still spawn the name that was just removed. Write their
-  // current commands and agents so the install stays whole. Runs before the language stamp
-  // below, which then restamps the command this wrote.
-  if (sweeps.agents.removed.length > 0) {
-    const removed = new Set(selectedPlugins.map(sp => sp.name));
-    await refreshRetainedCommandsAndAgents({
-      claudeDir,
-      devflowDir,
-      retained: installedPlugins.filter(plugin => !removed.has(plugin.name)),
-      retiredAgents: sweeps.agents.removed,
-      scope,
-      verbose,
-      mayChange,
-      links,
+  const prepared = opts.prepared ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], false,
+    selectedPlugins, opts.workflowFolders))?.get(scope);
+  if (prepared?.selective == null || (opts.prepared === undefined && !await prepared.assets.saveCopies())) return null;
+  const { assets, selective: { links, retained } } = prepared;
+  const mayChange = assets.mayRead;
+  if (selectedPlugins.some(sp => sp.name === 'devflow-ambient') &&
+    !await removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'ambient', mayChange })) return null;
+  const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
+  // Revert only the surviving agents, before the removal.
+  if (await mayChange(agentsInstallDir) && await mayChange(path.join(devflowDir, 'agent-models.json')) &&
+      await fs.access(agentsInstallDir).then(() => true, () => false)) {
+    await revertExternalAgents({ installDir: agentsInstallDir, devflowDir, linkPolicy: 'skip',
+      includeAgent: name => !assets.removesAgent(name),
+      onWarning: msg => { if (verbose) p.log.warn(msg); },
     });
   }
+  const removed = await assets.remove(mayChange);
 
-  // D-LANGUAGE-FOCUS-STAMP: re-stamp the installed /code-review from the selection that REMAINS.
-  // A language plugin owns a skill and no command, so removing it deletes the skill while its
-  // name would stay on the stamped line, and /code-review would spawn a focus whose skill is gone.
-  // The remaining selection is the retained set the removal above used (installedPlugins minus the
-  // selected plugins, D-RETAIN-FROM-MANIFEST), so the stamp and the skills on disk cannot disagree.
-  // Narrowly scoped: only the stamped line of a command that is still installed is rewritten, and
-  // nothing else converges here. A damaged copy is a warning, never a failure.
-  {
-    const removed = new Set(selectedPlugins.map(sp => sp.name));
-    await restampInstalledCommands({
-      claudeDir,
-      effectivePlugins: installedPlugins.filter(plugin => !removed.has(plugin.name)),
-      warn: (msg) => p.log.warn(msg),
-      mayChange,
-    });
+  // Commands of older releases can still call an agent that we just removed.
+  const retiredAgents = assets.retiredAgentsRemoved();
+  if (retiredAgents.length > 0) {
+    await refreshRetainedCommandsAndAgents({ claudeDir, devflowDir, retained, retiredAgents, scope, verbose, mayChange, links });
   }
+  if (!removed) return null;
+
+  // Restamp after the refresh so review calls only the language skills that stay.
+  await restampInstalledCommands({ claudeDir, effectivePlugins: retained, warn: msg => p.log.warn(msg), mayChange });
 
   // D-CHARTER-INSTALL-RENDER: the charter stops routing to the removed workflows. It reads the manifest
   // record, so it runs before the record is dropped below.
@@ -1703,63 +1725,86 @@ export async function runSelectivePhaseForScope(opts: {
     }
   }
 
-  // Clean up ambient hook if ambient plugin is being removed
-  if (selectedPlugins.some(sp => sp.name === 'devflow-ambient')) {
-    const settingsPath = path.join(claudeDir, 'settings.json');
-    try {
-      const settings = await fs.readFile(settingsPath, 'utf-8');
-      const updated = await removeAmbientHook(settings, { purgeLegacyRule: scope === 'user' });
-      if (updated !== settings && await mayChange(settingsPath)) {
-        await writeSettingsFileAtomic(settingsPath, updated);
-        if (verbose) {
-          p.log.success('Ambient mode hooks removed from settings.json');
-        }
-      }
-    } catch { /* settings.json may not exist */ }
-  }
-
   logLinkReport(links);
   return links;
+}
+
+type SettingsRemoval = 'full' | 'hooks' | 'ambient';
+
+async function stripScopeSettings(original: string, mode: SettingsRemoval, managedPort?: number): Promise<string> {
+  let content = await removeAmbientHook(original, { purgeLegacyRule: false });
+  if (mode === 'ambient') return content;
+  content = removeMemoryHooks(content);
+  content = removeCaptureHooks(content);
+  content = removeDreamHook(content);
+  content = removeHudStatusLine(content);
+  content = removeContextHook(content);
+  content = stripFlags(content);
+  content = stripDevflowTeammateModeFromJson(content);
+  if (mode === 'full') {
+    const settings = JSON.parse(content) as Settings;
+    if (applyProxyTeardownToSettings(settings, managedPort)) return JSON.stringify(settings, null, 2) + '\n';
+  }
+  return content;
+}
+
+function settingsRemovalLines(original: string, content: string, scope: UninstallScope): string[] {
+  type Snapshot = Settings & { statusLine?: { command?: unknown } };
+  const { hooks: before, statusLine: oldStatus, ...oldRest }: Snapshot = JSON.parse(original);
+  const { hooks: after, statusLine: newStatus, ...newRest }: Snapshot = JSON.parse(content);
+  const prefix = `settings.json (${scope}): `;
+  const lines: string[] = [];
+  const label = (command: string) => /\/scripts\/(?:hooks\/)?(run-hook [a-z0-9-]+|[a-z0-9-]+\.sh)$/i
+    .exec(normalizeScriptCommand(command))?.[1] ?? 'Devflow script';
+  const commands = (matchers: HookMatcher[] | undefined) => Array.isArray(matchers)
+    ? matchers.flatMap(hooksOf).map(hook => hook?.command).filter(command => typeof command === 'string') : [];
+  for (const [event, matchers] of Object.entries(before ?? {})) {
+    const kept = new Set(commands(after?.[event]));
+    for (const command of commands(matchers)) {
+      if (!kept.has(command)) lines.push(`${prefix}${escapeName(event)} hook: ${label(command)}`);
+    }
+  }
+  if (typeof oldStatus?.command === 'string' && newStatus === undefined) {
+    lines.push(`${prefix}status line: ${label(oldStatus.command)}`);
+  }
+  if (JSON.stringify(oldRest) !== JSON.stringify(newRest)) lines.push(`${prefix}other Devflow settings`);
+  return lines;
 }
 
 async function removeScopeSettings(
   scope: UninstallScope,
   paths: ScopeInstallPaths,
   verbose: boolean,
-  proxy?: { managedPort: number | undefined; stillHeld?: () => boolean },
-  mayChange: ChangeGuard = scope === 'local'
-    ? legacyLocalChangeGuard(paths, 'settings.json not edited')
-    : changeUserOwned,
+  {
+    mode = 'hooks', preview, stillHeld,
+    mayChange = scope === 'local' ? legacyLocalChangeGuard(paths, 'settings.json not edited') : changeUserOwned,
+  }: { mode?: SettingsRemoval; preview?: string[]; stillHeld?: () => boolean; mayChange?: ChangeGuard } = {},
 ): Promise<boolean> {
   const { settingsPath } = getInstallTarget(paths.claudeDir);
-  let original: string;
-  try {
-    original = await fs.readFile(settingsPath, 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+  let checkFailed = false;
+  const onError = () => { checkFailed = true; p.log.warn(`Could not check settings.json (${scope}).`); };
+  if (!await mayChange(settingsPath, onError)) return !checkFailed;
+  const read = await readRegularFileBytes(settingsPath, MAX_PREFLIGHT_FILE_BYTES);
+  if (!read.ok) {
+    if (read.code === 'ENOENT') return true;
     p.log.warn(`Could not read settings.json (${scope}).`);
     return false;
   }
+  const original = read.bytes.toString('utf8');
   try {
-    let content = await removeAmbientHook(original, { purgeLegacyRule: scope === 'user' });
-    content = removeMemoryHooks(content);
-    content = removeCaptureHooks(content);
-    content = removeDreamHook(content);
-    content = removeHudStatusLine(content);
-    content = removeContextHook(content);
-    content = stripFlags(content);
-    content = stripDevflowTeammateModeFromJson(content);
-    if (proxy !== undefined) {
-      const settings = JSON.parse(content) as Settings;
-      // Hooks are ours. Strip env only if the saved port matches the settings.
-      if (applyProxyTeardownToSettings(settings, proxy.managedPort)) {
-        content = JSON.stringify(settings, null, 2) + '\n';
-      }
-    }
-    if (content !== original && await mayChange(settingsPath)) {
-      if (proxy?.stillHeld?.() === false) return false;
+    const { devflowDir } = paths;
+    const state = mode === 'full' && await mayChange(path.join(devflowDir, 'proxy.json')) && await proxyJsonExists(devflowDir)
+      ? await readProxyState(devflowDir) : undefined;
+    const content = await stripScopeSettings(original, mode, state?.ok ? state.value.port : undefined);
+    if (content === original) return true;
+    if (preview !== undefined) {
+      for (const line of settingsRemovalLines(original, content, scope)) preview.push(line);
+    } else {
+      if (!await mayChange(settingsPath, onError)) return !checkFailed;
+      if (stillHeld?.() === false) return false;
       await writeTargetSettings(settingsPath, content);
-      if (verbose) p.log.success(`Devflow hooks removed from settings.json (${scope})`);
+      if (verbose) p.log.success(mode === 'ambient' ? 'Ambient mode hooks removed from settings.json'
+        : `Devflow hooks removed from settings.json (${scope})`);
     }
     return true;
   } catch {
@@ -1768,7 +1813,7 @@ async function removeScopeSettings(
   }
 }
 
-type FullUninstallOutcome = 'complete' | 'deferred' | 'failed';
+type FullUninstallOutcome = 'complete' | 'deferred' | 'failed' | 'incomplete';
 
 /**
  * FULL PHASE (per scope): revert agent model overrides, remove all Devflow
@@ -1782,7 +1827,7 @@ type FullUninstallOutcome = 'complete' | 'deferred' | 'failed';
  * @param opts.scope            - 'user' or a legacy 'local' install.
  * @param opts.claudeDir        - Target Claude Code directory for this scope.
  * @param opts.devflowDir       - Devflow data directory for this scope.
- * @param opts.devflowScriptsDir - scripts/ sub-directory removed by removeAllDevFlow.
+ * @param opts.devflowScriptsDir - scripts/ sub-directory of this scope.
  * @param opts.verbose          - Whether to emit verbose log lines.
  * @param opts.keepDocs         - When true, suppresses the full-dir prompt (artifacts-only).
  * @param opts.isTTY            - Whether the session is interactive. Injected rather than
@@ -1799,61 +1844,66 @@ export async function runFullPhaseForScope(opts: {
   keepDocs: boolean;
   isTTY: boolean;
   confirm?: ConfirmPrompt;
+  wipeEntryCap?: number;
+  assets?: UninstallPlan;
+  localAssets?: UninstallPlan;
 }): Promise<FullUninstallOutcome> {
   const { scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs, isTTY } = opts;
+  const assets = opts.assets ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], false))?.get(scope)?.assets;
+  if (assets === undefined) return 'failed';
   const confirm: ConfirmPrompt = opts.confirm ?? p.confirm;
   const purgeProjects = scope === 'user' && isTTY && !keepDocs
     ? await chooseArchivePurge(devflowDir, confirm)
     : new Set<string>();
-  // D-CLI-NO-SYMLINK: a legacy local install's removals and rewrites pass this first.
-  const mayChange = scopeChangeGuard(scope, { claudeDir, devflowDir });
+  // A legacy local install must not read or change files through links.
+  const mayChange = assets.mayRead;
 
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
-  const writerPaths = new Set([
-    'manifest.json', 'agent-models.json', 'proxy.json', 'proxy-routing.json', RELAY_PID_FILE, RELAY_UPGRADE_FILE,
-    '.proxy-spawn.lock', PROVIDER_STATE_FILE, RELAY_HOLD_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_NOTICE_CLAIM_DIR, 'logs',
-  ].map(name => path.join(devflowDir, name)).concat(devflowScriptsDir, hudCacheDir(devflowDir)));
+  const allowedWhileDeferred = deferredGuard(opts);
 
-  const paths = { claudeDir, devflowDir };
-  const removeSettings = async (handle?: ProxyUpdateLock): Promise<boolean> => {
-    const state = await proxyJsonExists(devflowDir) ? await readProxyState(devflowDir) : undefined;
-    return removeScopeSettings(scope, paths, verbose, {
-      managedPort: state?.ok ? state.value.port : undefined,
-      stillHeld: handle?.stillHeld,
-    }, mayChange);
-  };
+  const removeSettings = (handle?: ProxyUpdateLock): Promise<boolean> =>
+    removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'full', stillHeld: handle?.stillHeld, mayChange });
 
   /** @D-PROVIDER-CLEANUP-OWNER A deferred uninstall must not touch the live writer's inputs or outputs. */
-  const remove = async (handle?: ProxyUpdateLock, defer = false, wipe = false): Promise<void> => {
-    const guard: ChangeGuard = async target => {
-      if (!(await mayChange(target))) return false;
-      if (handle !== undefined && !handle.stillHeld()) return false;
-      const relPath = path.relative(devflowDir, target);
-      return !defer || !(writerPaths.has(target) || relPath.startsWith(MANIFEST_LOCK_NAME) ||
-        relPath.startsWith(ROUTING_CANDIDATE_PREFIX) || target === agentsInstallDir ||
-        isContainedIn(agentsInstallDir, path.relative(agentsInstallDir, target)));
-    };
-    // Revert only real agent folders. A link is removed as a link, without rewriting its target.
-    try {
-      await fs.access(agentsInstallDir);
-      if (await guard(agentsInstallDir) && !(await isUnrealFolder(agentsInstallDir))) {
-        const reapply = { installDir: agentsInstallDir, devflowDir, onWarning: (msg: string) => { if (verbose) p.log.warn(msg); } };
+  const assetGuard = (handle?: ProxyUpdateLock, defer = false): ChangeGuard => async (target, onError) => {
+    if (!(await mayChange(target, onError))) return false;
+    if (handle !== undefined && !handle.stillHeld()) return false;
+    return !defer || allowedWhileDeferred(target);
+  };
+  const remove = async (handle?: ProxyUpdateLock, defer = false, wipe = false): Promise<boolean> => {
+    const guard = assetGuard(handle, defer);
+    // Revert only surviving agents in real folders.
+    if (!defer && await guard(agentsInstallDir) && !(await isUnrealFolder(agentsInstallDir))) {
+      const mappingPath = path.join(devflowDir, 'agent-models.json');
+      if (await guard(mappingPath) && await fs.access(agentsInstallDir).then(() => true, () => false)) {
+        const reapply = { installDir: agentsInstallDir, devflowDir, linkPolicy: 'skip' as const,
+          includeAgent: (name: string) => !assets.removesAgent(name),
+          onWarning: (msg: string) => { if (verbose) p.log.warn(msg); },
+        };
         const result = handle === undefined ? await revertExternalAgents(reapply) :
           await reapplyAgentMappingLocked(handle, { ...reapply, proxyEnabled: false });
         if (result.failed.length > 0 && !verbose) p.log.warn('Cannot reapply the saved agent mapping.');
       }
-    } catch { /* absent or unreadable agents folder */ }
-    await removeAllDevFlow(claudeDir, devflowScriptsDir, verbose, guard);
+    }
+    if (!await assets.remove(guard, wipe)) return false;
+    if (await guard(devflowScriptsDir)) {
+      try {
+        await fs.rm(devflowScriptsDir, { recursive: true, force: true });
+        if (verbose) p.log.success('Removed Devflow scripts');
+      } catch { p.log.warn(`Could not remove ${escapeName(devflowScriptsDir)}.`); }
+    }
     if (wipe && handle !== undefined) {
-      await wipeDevflowChildren(handle);
+      await wipeDevflowChildren(handle, opts.localAssets?.backupRun());
     } else {
       await removeDevFlowInstallArtifacts(devflowDir, verbose, guard, defer ? undefined : handle);
     }
+    return true;
   };
 
   const deferRemoval = async (
     handle?: ProxyUpdateLock, state: 'busy' | 'unknown' = 'busy', archiveChecked = false,
   ): Promise<FullUninstallOutcome> => {
+    if (!archiveChecked && (await opts.localAssets?.saveCopies() === false || !await assets.saveCopies(assetGuard(handle, true)))) return 'failed';
     if (!archiveChecked && (await beginArchiveUninstall(devflowDir, handle?.stillHeld)).kind === 'failed') return 'failed';
     await remove(handle, true);
     p.log.warn(state === 'unknown' ? DOCTOR_UNKNOWN_MESSAGE :
@@ -1870,7 +1920,8 @@ export async function runFullPhaseForScope(opts: {
   };
 
   const applyRemoval = async (handle: ProxyUpdateLock, wipe: boolean): Promise<FullUninstallOutcome> => {
-    // D-UNINSTALL-COPY: before the first change. A confirmed wipe keeps nothing, so it makes no copy.
+    // The wipe covers only the user scope, never edits from a separate local install.
+    if (await opts.localAssets?.saveCopies() === false || (!wipe && !await assets.saveCopies(assetGuard(handle)))) return 'failed';
     let copyDir: string | null = null;
     if (!wipe) {
       try {
@@ -1890,18 +1941,24 @@ export async function runFullPhaseForScope(opts: {
     if (archive.kind === 'ready' && !await removeArchiveInstall(archive, handle.stillHeld)) return 'failed';
     const cleanup = cleanupProviderState(handle, devflowDir, 'uninstall');
     if (cleanup !== 'done') return deferRemoval(handle, cleanup, true);
-    await remove(handle, false, wipe);
+    const removed = await remove(handle, false, wipe);
     if (!handle.stillHeld()) return deferRemoval(undefined, 'busy', true);
+    if (!removed) return 'incomplete';
     if (copyDir !== null) p.log.info(`Your choices are saved in ${copyDir}. To come back to them, run \`devflow init\`.`);
     return 'complete';
   };
 
   if (scope === 'local') {
+    if (opts.localAssets === undefined && !await assets.saveCopies()) return 'failed';
     if (!await removeSettings()) return 'failed';
-    await remove();
+    if (!await remove()) return 'incomplete';
     p.log.info('Local project data (memory, curation, features, docs) preserved');
     return 'complete';
   }
+
+  const wipeInventory = () => assets.wipeInventory(
+    userContentPaths(devflowDir).map(({ relPath }) => path.join(devflowDir, relPath)), opts.wipeEntryCap,
+  );
 
   // An install may have assets but no state directory. Use the same lock even then.
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
@@ -1912,7 +1969,7 @@ export async function runFullPhaseForScope(opts: {
     const userContent = await enumerateUserDevFlowContent(devflowDir);
     if (resolveDevflowDirCleanup({ isTTY, userContent, devflowDir, homeDir: os.homedir(), keepDocs }) === 'prompt') {
       const { dev, ino } = await fs.lstat(devflowDir);
-      return { status: 'confirm' as const, userContent, dev, ino };
+      return { status: 'confirm' as const, userContent, dev, ino, inventory: await wipeInventory() };
     }
     const status = await applyRemoval(handle, false);
     if (status === 'complete' && !isTTY && userContent.length > 0) {
@@ -1920,34 +1977,50 @@ export async function runFullPhaseForScope(opts: {
     }
     return { status };
   });
-  if (!plan.ok) return lockFailure(plan.error);
+  if (!plan.ok) {
+    const status = await lockFailure(plan.error);
+    if (created && status === 'failed') await removeEmptyDevflowRoot(devflowDir);
+    return status;
+  }
   if (plan.value.status !== 'confirm') {
-    if (created && plan.value.status === 'complete') await removeEmptyDevflowRoot(devflowDir);
+    if (created && plan.value.status !== 'deferred') await removeEmptyDevflowRoot(devflowDir);
     return plan.value.status;
   }
 
-  const { userContent, dev, ino } = plan.value;
+  const { userContent, dev, ino, inventory } = plan.value;
   p.log.info(`User-authored content in ${devflowDir}:`);
   for (const item of userContent) p.log.info(`  ${item}`);
+  if (assets.wipePaths.length > 0) {
+    p.log.info('A yes also deletes these, with no copy:');
+    for (const file of assets.wipePaths) p.log.info(`  ${escapeName(file)}`);
+  }
   const answer = await confirm({
-    message: `Remove entire ${devflowDir}? (includes the items listed above, plus logs and install metadata)`,
+    message: `Remove entire ${devflowDir}? This deletes everything in this folder, even items not listed above.`,
     initialValue: false,
   });
 
   const applied = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
-    const current = await fs.lstat(devflowDir);
-    const contents = await enumerateUserDevFlowContent(devflowDir);
-    const wipe = answer === true && current.dev === dev && current.ino === ino &&
-      contents.length === userContent.length && contents.every((entry, index) => entry === userContent[index]);
+    let wipe = false;
+    if (answer === true) {
+      const current = await fs.lstat(devflowDir).catch(() => null);
+      const contents = await enumerateUserDevFlowContent(devflowDir);
+      const latest = await wipeInventory();
+      wipe = inventory !== null && latest === inventory && current?.dev === dev && current.ino === ino &&
+        contents.length === userContent.length && contents.every((entry, index) => entry === userContent[index]);
+      if (!wipe) {
+        const reason = inventory === null || latest === null ? 'could not check every file' : 'files changed while the question waited';
+        p.log.info(`${escapeName(devflowDir)} stays: ${reason}`);
+      }
+    }
     const status = await applyRemoval(handle, wipe);
-    if (status === 'complete' && !wipe) {
+    if (status === 'complete' && answer !== true) {
       const reason = p.isCancel(answer) ? 'full removal cancelled; ' : '';
       p.log.info(`${devflowDir} preserved (${reason}removing scripts and install artifacts only)`);
     }
     return { status, wipe };
   });
   if (!applied.ok) return lockFailure(applied.error);
-  if (applied.value.status === 'complete' && applied.value.wipe &&
+  if (applied.value.status === 'complete' && applied.value.wipe && !opts.localAssets?.backupRun() &&
     !await archiveLstat(path.join(devflowDir, ARCHIVE_DIR)).catch(() => true) &&
     !await archiveLstat(path.join(devflowDir, RELAY_PID_FILE)).catch(() => true) && await removeEmptyDevflowRoot(devflowDir)) {
     p.log.success(`${devflowDir} removed`);
@@ -2060,11 +2133,8 @@ async function chooseArchivePurge(devflowDir: string, confirm: ConfirmPrompt): P
   return new Set(answer === true ? withStores.map(({ key }) => key) : []);
 }
 
-async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: string[]; keepsScripts: boolean }> {
-  const inspection = await inspectArchiveUninstall(devflowDir);
-  if (inspection.kind === 'none') return { lines: [], keepsScripts: false };
-  if (inspection.kind === 'failed') return { lines: [`Archive cleanup cannot start: ${inspection.message}`], keepsScripts: true };
-  const { plan } = inspection;
+/** With `asksForStores`, uninstall offers to delete the first store of each project, as in `chooseArchivePurge`. */
+async function previewArchiveUninstall(plan: ArchiveUninstallPlan, asksForStores: boolean): Promise<{ lines: string[]; keepsScripts: boolean }> {
   const lines: string[] = [];
   let keepsScripts = false;
   let storesStay = false;
@@ -2086,7 +2156,8 @@ async function previewArchiveUninstall(devflowDir: string): Promise<{ lines: str
     if ((await archiveLstat(code).catch(() => undefined))?.isFile()) lines.push(`${archivePathText(code)} (remove after archive cleanup)`);
     const stores = retainedArchiveStores({ key, root });
     storesStay ||= stores.length > 0;
-    lines.push(...stores.map(archiveStoreStays));
+    lines.push(...stores.map((store, index) =>
+      asksForStores && index === 0 ? `${formatArchiveStore(store)} (if confirmed)` : archiveStoreStays(store)));
   }
   const consentStays = plan.keepsConsent || storesStay || projectGone || keepsScripts;
   const removal = keepsScripts ? 'kept: archive cleanup cannot complete' : 'remove after archive cleanup';
@@ -2105,7 +2176,7 @@ interface ArchiveUninstallReady {
 }
 
 async function beginArchiveUninstall(
-  devflowDir: string, stillHeld?: () => boolean,
+  devflowDir: string, stillHeld?: () => boolean, mode: 'apply' | 'preview' = 'apply',
 ): Promise<ArchiveUninstallReady | { kind: 'none' } | { kind: 'failed' }> {
   const inspected = await inspectArchiveUninstall(devflowDir);
   const fail = (message: string) => { p.log.error(message); return { kind: 'failed' } as const; };
@@ -2116,8 +2187,13 @@ async function beginArchiveUninstall(
   if (ctx === undefined) return fail('Archive scripts are not available.');
   const { plan } = inspected;
   // A setup creates its marker before it reads consent. Record off before the scan.
-  const change = ctx.consent.machineOff(devflowDir);
-  if (!change.ok) return fail(`Could not save archive consent (${change.error}).`);
+  if (mode === 'apply') {
+    const change = ctx.consent.machineOff(devflowDir);
+    if (!change.ok) return fail(`Could not save archive consent (${change.error}).`);
+  } else {
+    const blocker = ctx.consent.consentLockBlocker(devflowDir);
+    if (blocker !== undefined) return fail(`Could not lock archive consent (${blocker}). Run uninstall again.`);
+  }
   const markers = ctx.setup.listArchiveSetupMarkers(devflowDir);
   if (!markers.ok) return fail(`Could not check archive setup (${markers.error}). Run uninstall again.`);
   if (markers.value.live.length > 0) return fail('An archive setup is running. Run uninstall again after it ends.');
@@ -2250,7 +2326,7 @@ async function removeArchiveFiles(
 }
 
 /** @D-PROVIDER-CLEANUP-OWNER Keep the lock's parent until all recursive removals finish. */
-async function wipeDevflowChildren(handle: ProxyUpdateLock): Promise<void> {
+async function wipeDevflowChildren(handle: ProxyUpdateLock, localRun?: string | null): Promise<void> {
   const keepRelayRecord = await reportRecordedRelay(handle.devflowDir);
   try {
     for (const name of await fs.readdir(handle.devflowDir)) {
@@ -2259,7 +2335,15 @@ async function wipeDevflowChildren(handle: ProxyUpdateLock): Promise<void> {
       if (name === RELAY_PID_FILE && keepRelayRecord) continue;
       if (name.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) && !canRemoveMovedProxyLock(handle, name)) continue;
       try {
-        await fs.rm(path.join(handle.devflowDir, name), { recursive: true, force: true });
+        const target = path.join(handle.devflowDir, name);
+        if (name.toLowerCase() === BACKUP_ROOT_NAME && localRun) {
+          // This run did not exist when the user chose to wipe the old backups.
+          if (path.dirname(localRun) !== target || !await isRealDirectory(handle.devflowDir, name)) continue;
+          for (const run of await fs.readdir(target)) {
+            if (!handle.stillHeld()) return;
+            if (run !== path.basename(localRun)) await fs.rm(path.join(target, run), { recursive: true, force: true });
+          }
+        } else await fs.rm(target, { recursive: true, force: true });
       } catch { p.log.warn('Could not remove an item from the Devflow folder.'); }
     }
   } catch { p.log.warn('Could not list the Devflow folder for removal.'); }
@@ -2361,7 +2445,7 @@ async function runProjectDataStep(
  * @param opts.scopesToUninstall - Scopes processed by the scope loop. Steps 4 and 5
  *                                 edit machine-wide files under HOME, so they run
  *                                 only when this includes `user` — a legacy
- *                                 local-only uninstall never touches HOME
+ *                                 local-only cleanup skips machine settings
  *                                 (D-LEGACY-LOCAL-CLEANUP).
  * @param opts.keepDocs          - When true, the project-data and security prompts are suppressed.
  * @param opts.verbose           - Whether to emit verbose log lines.
@@ -2403,17 +2487,8 @@ export async function runCleanupPhase(opts: {
   }
 
   // 2. .claudeignore
-  const claudeignorePath = gitRoot
-    ? path.join(gitRoot, '.claudeignore')
-    : path.join(cwd, '.claudeignore');
-
-  let claudeignoreExists = false;
-  try {
-    await fs.access(claudeignorePath);
-    claudeignoreExists = true;
-  } catch { /* doesn't exist */ }
-
-  if (claudeignoreExists) {
+  const claudeignore = await findClaudeignore(gitRoot, cwd);
+  if (claudeignore !== null) {
     if (isTTY) {
       const removeClaudeignore = await confirm({
         message: '.claudeignore found. Remove it? (may contain custom rules)',
@@ -2421,7 +2496,7 @@ export async function runCleanupPhase(opts: {
       });
 
       if (!p.isCancel(removeClaudeignore) && removeClaudeignore) {
-        await fs.rm(claudeignorePath, { force: true });
+        await fs.rm(claudeignore, { force: true });
         p.log.success('.claudeignore removed');
       } else {
         p.log.info('.claudeignore preserved');
@@ -2444,37 +2519,10 @@ export async function runCleanupPhase(opts: {
   if (!scopesToUninstall.includes('user')) return;
 
   // 4. Security deny list
-
-  // Detect what's installed
-  let userSettingsJsonForSecurity: string | null = null;
-  const userSettingsPathForSecurity = path.join(getClaudeDirectory(), 'settings.json');
-  try { userSettingsJsonForSecurity = await fs.readFile(userSettingsPathForSecurity, 'utf-8'); } catch { /* absent */ }
-
-  let managedExistsForSecurity = false;
-  let managedContentForSecurity: string | null = null;
-  try {
-    const managedPath = getManagedSettingsPath();
-    managedContentForSecurity = await fs.readFile(managedPath, 'utf-8');
-    managedExistsForSecurity = true;
-  } catch { /* absent or unsupported platform */ }
-
-  const detectedSecurity = detectDenyState(
-    userSettingsJsonForSecurity,
-    managedExistsForSecurity,
-    managedContentForSecurity,
-  );
-
-  const anySecurityPresent = detectedSecurity.user || detectedSecurity.managed;
-  if (anySecurityPresent) {
-    const bothLocations = detectedSecurity.user && detectedSecurity.managed;
-    const locationLabel = bothLocations ? 'user settings + managed settings'
-      : detectedSecurity.user ? 'user settings' : 'managed settings';
-
-    const securityDecision = resolveSecurityRemovalDecision({
-      anySecurityPresent,
-      keepDocs,
-      isTTY: isTTY,
-    });
+  const denyList = keepDocs ? null : await findDenyList();
+  if (denyList !== null) {
+    const locationLabel = denyList.label;
+    const securityDecision = resolveSecurityRemovalDecision({ anySecurityPresent: true, keepDocs, isTTY });
 
     let shouldRemoveSecurity = false;
 
@@ -2492,23 +2540,20 @@ export async function runCleanupPhase(opts: {
     } else if (securityDecision === 'preserve') {
       p.log.info(`Security deny list preserved (${locationLabel}, non-interactive mode)`);
     }
-    // securityDecision === 'skip' when keepDocs is set — no message, no action
 
     if (shouldRemoveSecurity) {
-      if (detectedSecurity.user && userSettingsJsonForSecurity !== null) {
-        await removeConfirmedUserDenyList(userSettingsPathForSecurity, userSettingsJsonForSecurity);
+      if (denyList.user && denyList.userJson !== null) {
+        await removeConfirmedUserDenyList(denyList.userSettingsPath, denyList.userJson);
       }
       // Strip from managed settings (ENOENT-tolerant via removeManagedSettings)
-      if (managedExistsForSecurity) {
+      if (denyList.managedExists) {
         await removeManagedSettings(getPackageRoot(), verbose);
       }
     }
   }
 
   // 5. Safe-delete shell function
-  const candidates = allProfilePaths();
-  const holdsBlock = await Promise.all(candidates.map(isAlreadyInstalled));
-  const installedPaths = candidates.filter((_, index) => holdsBlock[index]);
+  const installedPaths = await findSafeDeleteProfiles();
   if (installedPaths.length > 0) {
     const files = installedPaths.join(' and ');
     if (isTTY) {
@@ -2539,10 +2584,10 @@ async function removeConfirmedUserDenyList(settingsPath: string, preview: string
   const { devflowDir } = getInstallationPaths();
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
   const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
-    const current = await fs.readFile(settingsPath, 'utf-8');
+    const current = await readRegularFileBytes(settingsPath, MAX_PREFLIGHT_FILE_BYTES);
     const marker = peekDoctorMarker(devflowDir);
     if (marker === 'unknown') return 'unknown';
-    if (current !== preview || marker !== 'free') return 'refused';
+    if (!current.ok || current.bytes.toString('utf8') !== preview || marker !== 'free') return 'refused';
     const { json, removed } = stripUserDenyList(preview, DEVFLOW_HISTORICAL_DENY);
     if (!handle.stillHeld()) return 'refused';
     await writeSettingsFileAtomic(settingsPath, json);
@@ -2617,18 +2662,24 @@ export const uninstallCommand = new Command('uninstall')
       }
     } else {
       const { claudeDir } = getInstallTarget();
-      if (await isDevFlowInstalled(claudeDir) || (!isSelectiveUninstall && await proxyJsonExists(getDevFlowDirectory()))) {
+      const devflowDir = getDevFlowDirectory();
+      if (await isDevFlowInstalled(claudeDir, devflowDir) || (!isSelectiveUninstall && await proxyJsonExists(devflowDir))) {
         scopesToUninstall.push('user');
       }
 
       const legacyPaths = gitRoot === null ? null : await legacyLocalInstallPaths(gitRoot);
-      if (legacyPaths !== null && await isDevFlowInstalled(legacyPaths.claudeDir)) {
+      if (legacyPaths !== null && await isDevFlowInstalled(legacyPaths.claudeDir, legacyPaths.devflowDir, scopeChangeGuard('local', legacyPaths))) {
         scopesToUninstall.push('local');
       }
 
       if (scopesToUninstall.length === 0) {
         p.log.error('No Devflow installation found');
         p.log.info(`Checked user scope (${claudeDir}/) and legacy local scope (git-root/.claude/)`);
+        const printFinish = (scope: UninstallScope) =>
+          p.log.info(`Part of an earlier install is still here. To finish, run: npx devflow-kit uninstall --scope ${scope}`);
+        if (await isRegularFile(getDevFlowDirectory(), 'manifest.json', true)) printFinish('user');
+        if (legacyPaths !== null && await scopeChangeGuard('local', legacyPaths)(path.join(legacyPaths.devflowDir, 'manifest.json')) &&
+            await isRegularFile(legacyPaths.devflowDir, 'manifest.json')) printFinish('local');
         process.exit(1);
       }
 
@@ -2664,19 +2715,8 @@ export const uninstallCommand = new Command('uninstall')
 
     // === DRY RUN: show plan and exit ===
     if (dryRun) {
-      // One resolution, handed to the dry-run and (below) to the real removal,
-      // so the preview and the outcome are computed from the same list.
-      let dryRunInstalled: PluginDefinition[] = DEVFLOW_PLUGINS;
-      const dryRunPaths = await scopeInstallPaths(scopesToUninstall[0], gitRoot);
-      if (dryRunPaths !== null) {
-        dryRunInstalled = await resolveInstalledPlugins(dryRunPaths.devflowDir);
-      }
-      await runDryRunPhase({
-        scopesToUninstall,
-        isSelectiveUninstall,
-        selectedPlugins,
-        installedPlugins: dryRunInstalled,
-      });
+      const ok = await runDryRunPhase({ scopesToUninstall, isSelectiveUninstall, selectedPlugins, keepDocs: options.keepDocs });
+      if (!ok) process.exitCode = 1;
       p.outro(color.dim('No changes made (dry run)'));
       return;
     }
@@ -2686,13 +2726,26 @@ export const uninstallCommand = new Command('uninstall')
     // failure: the exit status stays 0, as it does for a legacy install whose links were skipped.
     const refusedFolders = new Set<string>();
     let incomplete = false;
-    for (const scope of scopesToUninstall) {
-      const paths = await scopeInstallPaths(scope, gitRoot);
-      if (paths === null) {
-        p.log.warn(`Cannot uninstall ${scope} scope: no repo-local install here`);
-        continue;
+    const both = scopesToUninstall.includes('local') && scopesToUninstall.includes('user');
+    const scopes = await resolveScopes(both && !isSelectiveUninstall ? ['user', 'local'] : scopesToUninstall, gitRoot);
+    const plans = await prepareScopes(scopes, false, isSelectiveUninstall ? selectedPlugins : undefined, undefined,
+      !isSelectiveUninstall && !options.keepDocs && process.stdin.isTTY ? gitRoot : null);
+    if (plans === null) {
+      process.exitCode = 1;
+      return;
+    }
+    if (isSelectiveUninstall) {
+      for (const { assets } of plans.values()) {
+        if (!await assets.saveCopies()) {
+          process.exitCode = 1;
+          return;
+        }
       }
-      const { claudeDir, devflowDir } = paths;
+    }
+    const localAssets = both ? plans.get('local')?.assets : undefined;
+    for (const { scope, claudeDir, devflowDir } of scopes) {
+      const prepared = plans.get(scope);
+      if (prepared === undefined) continue;
       const devflowScriptsDir = path.join(devflowDir, 'scripts');
 
       if (scope === 'user') {
@@ -2708,17 +2761,24 @@ export const uninstallCommand = new Command('uninstall')
           devflowDir,
           selectedPlugins,
           verbose,
-          installedPlugins: await resolveInstalledPlugins(devflowDir),
-          scope,
+          scope, prepared,
         });
+        if (links === null) {
+          incomplete = true;
+          break;
+        }
         for (const folder of links.refusedFolders) {
           scopeRefused.add(folder);
           refusedFolders.add(folder);
         }
       } else {
-        const outcome = await runFullPhaseForScope({ scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs: !!options.keepDocs, isTTY: !!process.stdin.isTTY });
+        const outcome = await runFullPhaseForScope({
+          scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs: !!options.keepDocs, isTTY: !!process.stdin.isTTY,
+          assets: prepared.assets, localAssets,
+        });
         if (outcome !== 'complete') {
           incomplete = true;
+          if (outcome === 'failed') break;
           continue;
         }
       }
@@ -2742,288 +2802,3 @@ export const uninstallCommand = new Command('uninstall')
 
     p.outro(formatUninstallOutro(refusedFolders.size));
   });
-
-/**
- * Remove all Devflow assets (full uninstall).
- *
- * Each removal passes `mayChange` first, which skips one a symbolic link would
- * redirect in a legacy local install (D-CLI-NO-SYMLINK, legacyLocalChangeGuard).
- */
-export async function removeAllDevFlow(
-  claudeDir: string,
-  devflowScriptsDir: string,
-  verbose: boolean,
-  mayChange: ChangeGuard = changeUserOwned,
-  folderWorkflows: ReadonlySet<string> = WORKFLOW_FOLDER_NAMES,
-): Promise<void> {
-  const devflowDirectories = [
-    { path: path.join(claudeDir, 'commands', 'devflow'), name: 'commands' },
-    { path: path.join(claudeDir, 'agents', 'devflow'), name: 'agents' },
-    { path: path.join(claudeDir, 'rules', 'devflow'), name: 'rules' },
-    { path: devflowScriptsDir, name: 'scripts' }
-  ];
-
-  for (const dir of devflowDirectories) {
-    if (!(await mayChange(dir.path))) continue;
-    try {
-      await fs.rm(dir.path, { recursive: true, force: true });
-      if (verbose) {
-        p.log.success(`Removed Devflow ${dir.name}`);
-      }
-    } catch (error) {
-      p.log.warn(`Could not remove ${dir.name}: ${error}`);
-    }
-  }
-
-  // Remove Devflow skill directories.
-  // ~/.claude/skills/ is shared with other tools; the two passes use different
-  // name sets to avoid deleting foreign dirs:
-  //
-  //   Prefixed pass (devflow:name): live registry ∪ LEGACY_SKILL_NAMES ∪ FEATURE_OWNED_SKILLS.
-  //     skillFolderName() is idempotent for already-prefixed legacy entries.
-  //     FEATURE_OWNED_SKILLS (compliance) is included so full uninstall removes
-  //     devflow:compliance even though it left the plugin registry (step 1.5).
-  //   Bare pass (name or devflow-name legacy): LEGACY_SKILL_NAMES ONLY, and only a folder
-  //     whose SKILL.md is a copy that a release of devflow installed (planBareLegacySkills).
-  //     Any other bare folder stays and is named. A bare dir whose name matches a
-  //     live-registry skill is by construction foreign to Devflow (the devflow: namespace
-  //     shipped in dcecda3, 2026-03-30). A bare 'compliance/' dir is also foreign (not in LEGACY_SKILL_NAMES).
-  //   The workflow skill folders (D-WORKFLOW-FOLDER-INSTALL) are in getAllSkillNames, so the folder is removed.
-  const prefixedSkillNames = new Set([...getAllSkillNames(folderWorkflows), ...LEGACY_SKILL_NAMES, ...FEATURE_OWNED_SKILLS]);
-  const skillsDir = path.join(claudeDir, 'skills');
-
-  let skillsRemoved = 0;
-  for (const skillName of prefixedSkillNames) {
-    // Remove prefixed variant (devflow:name) — current naming
-    const prefixedPath = path.join(skillsDir, skillFolderName(skillName));
-    try {
-      await fs.stat(prefixedPath);
-      if (!(await mayChange(prefixedPath))) continue;
-      await fs.rm(prefixedPath, { recursive: true, force: true });
-      skillsRemoved++;
-    } catch { /* Skill doesn't exist */ }
-  }
-  // Bare variant: frozen legacy list only, never the live registry, and only a folder that devflow made.
-  const bareSkills = await planBareLegacySkills(skillsDir);
-  for (const barePath of bareSkills.remove) {
-    try {
-      if (!(await mayChange(barePath))) continue;
-      await fs.rm(barePath, { recursive: true, force: true });
-      skillsRemoved++;
-    } catch (error) {
-      p.log.warn(`Could not remove ${escapeName(barePath)}: ${error}`);
-    }
-  }
-  for (const { folder, reason } of bareSkills.keep) {
-    p.log.info(`Kept ${escapeName(folder)}: ${reason}`);
-  }
-
-  if (skillsRemoved > 0 && verbose) {
-    p.log.success(`Removed ${skillsRemoved} Devflow skill directories`);
-  }
-
-  // Also remove old nested skills structure if it exists
-  const nestedSkillsDir = path.join(claudeDir, 'skills', 'devflow');
-  try {
-    await fs.stat(nestedSkillsDir);
-    if (await mayChange(nestedSkillsDir)) {
-      await fs.rm(nestedSkillsDir, { recursive: true, force: true });
-    }
-  } catch {
-    // Old structure doesn't exist
-  }
-
-  // Registry-diff sweep: catch any devflow:* skill dirs whose names left the
-  // registry (retired, renamed, or deleted). The loop above walks the static
-  // registry + LEGACY list; this sweep walks the actual directory, so orphaned
-  // dirs from older versions are also cleaned up. (F9)
-  await sweepDevflowNamespaces(claudeDir, verbose, mayChange, undefined, folderWorkflows);
-}
-
-/** What {@link sweepDevflowNamespaces} did in each namespace. */
-export interface NamespaceSweeps {
-  agents: SweepResult;
-  commands: SweepResult;
-  skills: SweepResult;
-}
-
-/**
- * Registry-diff sweep of all Devflow-owned namespaces in `claudeDir`:
- *   - agents/devflow/   — entries absent from getAllAgentNames()
- *   - commands/devflow/ — entries absent from getAllCommandNames()
- *   - skills/           — devflow:* entries absent from getAllSkillNames()
- *
- * Called by removeSelectedPlugins after per-plugin removals so that retired
- * asset names (agents/commands renamed or deleted from the registry) are
- * cleaned up promptly rather than accumulating on disk.
- *
- * knownNames spans ALL plugins for each asset type so assets belonging to
- * plugins NOT being uninstalled are never swept.
- *
- * Removals are announced only under `verbose`, but removal FAILURES always warn:
- * a swept-but-not-actually-removed agent or command keeps loading in Claude Code,
- * and the user has no other signal that it is still there.
- *
- * A folder `mayChange` refuses is not swept at all (D-CLI-NO-SYMLINK,
- * legacyLocalChangeGuard). The agents and commands folders are swept only when each is a real folder
- * or absent, whatever `mayChange` says, because the sweep reads and removes inside whatever the
- * folder names; a folder that is a link or not a folder is recorded in `links` and left as it was.
- *
- * With no `mayChange`, the sweep uses the Devflow folder guard, which also refuses each orphan that
- * is a link (a linked `skills/devflow:*` folder): the orphan stays and is recorded in `links`. With a
- * `mayChange` given, an orphan that is itself a link is only unlinked: `fs.rm` never follows the
- * link it is given.
- *
- * Returns what each sweep removed and failed to remove, so a caller can tell that
- * a retired agent was removed (see {@link refreshRetainedCommandsAndAgents}).
- */
-export async function sweepDevflowNamespaces(
-  claudeDir: string,
-  verbose: boolean,
-  mayChange?: ChangeGuard,
-  links: Pick<LinkReport, 'refusedFolders'> = { refusedFolders: [] },
-  folderWorkflows: ReadonlySet<string> = WORKFLOW_FOLDER_NAMES,
-): Promise<NamespaceSweeps> {
-  const agentsDir = path.join(claudeDir, 'agents', 'devflow');
-  const commandsDir = path.join(claudeDir, 'commands', 'devflow');
-  const skillsDir = path.join(claudeDir, 'skills');
-  const noSweep: SweepResult = { scanned: 0, removed: [], failed: [] };
-  const guard = mayChange ?? devflowFolderGuard(claudeDir, links);
-  const mayRemove = mayChange === undefined ? guard : undefined;
-  const sweep = async (...args: Parameters<typeof sweepOrphanedAssets>): Promise<SweepResult> =>
-    (await guard(args[0])) ? sweepOrphanedAssets(args[0], args[1], args[2], mayRemove) : noSweep;
-  const sweepDevflowFolder = async (...args: Parameters<typeof sweepOrphanedAssets>): Promise<SweepResult> =>
-    (await guard(args[0])) && !(await refuseUnrealFolder(links, args[0]))
-      ? sweepOrphanedAssets(args[0], args[1], args[2], mayRemove)
-      : noSweep;
-
-  const agentsSweep = await sweepDevflowFolder(
-    agentsDir,
-    new Set(getAllAgentNames()),
-    mdEntryName,
-  );
-  const commandsSweep = await sweepDevflowFolder(
-    commandsDir,
-    new Set(getAllCommandNames(folderWorkflows)),
-    mdEntryName,
-  );
-  // FEATURE_OWNED_SKILLS (compliance) unioned into knownNames so a selective
-  // uninstall of another plugin does not sweep devflow:compliance — nothing
-  // converges after selective uninstall (only installViaFileCopy + convergeComplianceArtifacts
-  // on full/partial init re-materialize it). D-FO-1 applies.
-  // D-WORKFLOW-FOLDER-INSTALL: a workflow skill folder is a known skill, so a selective uninstall of
-  // another plugin keeps it, and a stale command file of a folder workflow is an orphan here.
-  const skillsSweep = await sweep(
-    skillsDir,
-    new Set([...getAllSkillNames(folderWorkflows), ...FEATURE_OWNED_SKILLS]),
-    (entry) => skillNameOfFolder(entry),
-  );
-
-  const byKind = [
-    { kind: 'agent', sweep: agentsSweep },
-    { kind: 'command', sweep: commandsSweep },
-    { kind: 'skill', sweep: skillsSweep },
-  ] as const;
-
-  for (const { kind, sweep } of byKind) {
-    if (verbose) {
-      for (const name of sweep.removed) p.log.success(`Swept orphaned ${kind} ${name}`);
-    }
-    for (const failure of sweep.failed) {
-      const reason = failure.error instanceof Error ? failure.error.message : String(failure.error);
-      p.log.warn(`Could not remove orphaned ${kind} "${failure.name}" (${reason}) — remove it manually`);
-    }
-  }
-
-  return { agents: agentsSweep, commands: commandsSweep, skills: skillsSweep };
-}
-
-/**
- * Remove only specific plugin assets (selective uninstall).
- * For commands and agents: remove files belonging to selected plugins, then
- * sweep the install directory for any orphaned assets whose names left the
- * registry (retired agents/commands survive indefinitely without the sweep).
- * For skills: only remove skills that are NOT used by any remaining plugin.
- * Each removal passes the guard first. A legacy local install passes `mayChange`
- * (D-CLI-NO-SYMLINK, legacyLocalChangeGuard). With none given, the removal uses the
- * Devflow folder guard: nothing is removed in or from a Devflow folder that is a link or
- * not a folder, and each such folder is recorded in `links` and left as it was.
- *
- * Returns what the closing registry-diff sweep removed.
- */
-export async function removeSelectedPlugins(
-  claudeDir: string,
-  plugins: typeof DEVFLOW_PLUGINS,
-  verbose: boolean,
-  installedPlugins: PluginDefinition[] = DEVFLOW_PLUGINS,
-  mayChange?: ChangeGuard,
-  links: Pick<LinkReport, 'refusedFolders'> = { refusedFolders: [] },
-  folderWorkflows: ReadonlySet<string> = WORKFLOW_FOLDER_NAMES,
-): Promise<NamespaceSweeps> {
-  const { skills, agents, commands, rules } = computeAssetsToRemove(plugins, installedPlugins, folderWorkflows);
-  const guard = mayChange ?? devflowFolderGuard(claudeDir, links);
-
-  const commandsDir = path.join(claudeDir, 'commands', 'devflow');
-  for (const cmd of commands) {
-    const cmdPath = path.join(commandsDir, mdFileName(cmd.replace(/^\//, '')));
-    if (!(await guard(cmdPath))) continue;
-    try {
-      await fs.rm(cmdPath, { force: true });
-      if (verbose) {
-        p.log.success(`Removed command ${cmd}`);
-      }
-    } catch {
-      // Command file might not exist
-    }
-  }
-
-  const agentsDir = path.join(claudeDir, 'agents', 'devflow');
-  for (const agent of agents) {
-    const agentPath = path.join(agentsDir, mdFileName(agent));
-    if (!(await guard(agentPath))) continue;
-    try {
-      await fs.rm(agentPath, { force: true });
-      if (verbose) {
-        p.log.success(`Removed agent ${agent}`);
-      }
-    } catch {
-      // Agent file might not exist
-    }
-  }
-
-  const skillsDir = path.join(claudeDir, 'skills');
-  for (const skill of skills) {
-    // Remove only the prefixed variant (devflow:name) — current naming.
-    // Bare dirs (~/.claude/skills/{name}) and legacy devflow-* dirs are owned
-    // exclusively by the frozen LEGACY_SKILL_NAMES pass in removeAllDevFlow and
-    // in init.ts; live-registry skills never had bare installs (the devflow:
-    // namespace shipped in dcecda3, 2026-03-30), so a bare dir for a current
-    // registry name is by construction foreign.
-    const skillPath = path.join(skillsDir, skillFolderName(skill));
-    if (!(await guard(skillPath))) continue;
-    try {
-      await fs.rm(skillPath, { recursive: true, force: true });
-    } catch { /* Skill might not exist */ }
-    if (verbose) {
-      p.log.success(`Removed skill ${skill}`);
-    }
-  }
-
-  const rulesDir = path.join(claudeDir, 'rules', 'devflow');
-  for (const rule of rules) {
-    const rulePath = path.join(rulesDir, mdFileName(rule));
-    if (!(await guard(rulePath))) continue;
-    try {
-      await fs.rm(rulePath, { force: true });
-      if (verbose) {
-        p.log.success(`Removed rule ${rule}`);
-      }
-    } catch { /* Rule file might not exist */ }
-  }
-
-  // Registry-diff sweep: agents, commands, AND skills — named step (A6).
-  // Removes any orphaned files whose names left the registry (retired, renamed,
-  // or deleted from all plugins). Spans ALL plugins so assets belonging to
-  // non-selected plugins are never swept.
-  return sweepDevflowNamespaces(claudeDir, verbose, mayChange, links, folderWorkflows);
-}
