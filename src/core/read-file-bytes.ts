@@ -27,11 +27,13 @@ export async function readFileBytes(
 export async function readRegularFileBytes(
   filePath: string,
   maxBytes: number,
+  options?: { readonly noFollow?: boolean },
 ): Promise<{ readonly ok: true; readonly bytes: Buffer } | { readonly ok: false; readonly code: string }> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) return { ok: false, code: 'EINVAL' };
   try {
     // A pipe substituted after the path check must not block the open.
-    const file = await fs.open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK || 0));
+    const noFollow = options?.noFollow ? (constants.O_NOFOLLOW || 0) : 0;
+    const file = await fs.open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK || 0) | noFollow);
     try {
       const opened = await file.stat();
       if (!opened.isFile()) return { ok: false, code: 'EINVAL' };

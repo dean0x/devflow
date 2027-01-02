@@ -1,17 +1,18 @@
 import { randomBytes } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { constants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { rewriteAgentFrontmatter } from '../../core/agent-frontmatter.js';
 import { loadShippedAgentDefaults, readAgentMapping, resolveEffective } from '../../core/agent-models.js';
 import { agentSourceDirs } from '../../core/assets.js';
 import { machineSwitches } from '../../core/curation-variants.js';
+import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { ManifestData } from '../../core/manifest.js';
 import { WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.js';
 import { createPathSet } from '../../core/path-set.js';
 import { skillFolderName, skillNameOfFolder } from '../../core/plugins.js';
 import { readRegularFileBytes } from '../../core/read-file-bytes.js';
 import { RETIRED_SHIPPED, retiredPathSet } from '../../core/retired-shipped-names.js';
-import { createBackupSession, DEFAULT_ENTRY_CAP, escapeName, MAX_INSTALL_COPY_BYTES, MAX_INSTALL_FILE_BYTES, type PrepassTarget } from './install-backup.js';
+import { createBackupSession, DEFAULT_ENTRY_CAP, escapeName, MAX_INSTALL_COPY_BYTES, MAX_INSTALL_FILE_BYTES, MAX_WALK_DEPTH, type PrepassTarget } from './install-backup.js';
 import { getInstallTarget } from './install-targets.js';
 import { LEGACY_SKILL_NAMES } from './legacy.js';
 import { judgeBareLegacySkill } from './legacy-sweep.js';
@@ -43,6 +44,8 @@ export type UninstallPlan = {
   readonly copy: (guard?: UninstallGuard) => Promise<boolean>;
   readonly remove: (guard: UninstallGuard, wipe?: boolean) => Promise<void>;
   readonly lines: () => readonly string[];
+  readonly wipePaths: readonly string[];
+  readonly wipeInventory: (userPaths: readonly string[], entryCap?: number) => Promise<string | null>;
   readonly removesAgent: (name: string) => boolean;
   readonly retiredAgentsRemoved: () => readonly string[];
 };
@@ -178,9 +181,9 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const expected = await savedAgentHashes(opts);
   const checked = new Map<string, { digest: string; copy: boolean }>();
   const agents = new Set<string>();
-  async function read(file: string) {
+  async function read(file: string, noFollow = false) {
     if (!await mayRead(file) || !await session.canReadListed(file)) return null;
-    const result = await readRegularFileBytes(file, MAX_INSTALL_FILE_BYTES);
+    const result = await readRegularFileBytes(file, MAX_INSTALL_FILE_BYTES, { noFollow });
     return result.ok ? result.bytes : null;
   }
   for (const entry of session.snapshot().records ?? []) {
@@ -193,6 +196,53 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     }
     const digest = hashBytes(bytes);
     checked.set(entry.path, { digest, copy: !opts.hashes.has(digest) && !await expected(entry.path, digest) });
+  }
+
+  const changed = new Set([...checked].filter(([, entry]) => entry.copy).map(([file]) => file));
+  const wipePaths = [...changed, ...whole].sort();
+
+  async function wipeInventory(userPaths: readonly string[], entryCap = DEFAULT_ENTRY_CAP): Promise<string | null> {
+    const cap = Math.min(entryCap, DEFAULT_ENTRY_CAP);
+    if (!Number.isSafeInteger(cap) || cap < 1 || wipePaths.length > cap) return null;
+    const entries: string[] = [];
+    async function visit(file: string, depth: number, optional = false): Promise<boolean> {
+      const stat = await fs.lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) =>
+        optional && error.code === 'ENOENT' ? null : undefined);
+      if (stat === null) return true;
+      if (stat === undefined || depth > MAX_WALK_DEPTH || entries.length >= cap) return false;
+      let detail = '';
+      if (stat.isSymbolicLink()) detail = await fs.readlink(file);
+      else if (changed.has(file)) {
+        if (!stat.isFile()) return false;
+        const bytes = await read(file, true);
+        if (bytes === null) return false;
+        detail = hashBytes(bytes);
+      } else if (stat.isFile()) await fs.access(file, constants.R_OK);
+      entries.push(JSON.stringify([file, String(stat.mode), String(stat.size), String(stat.mtimeNs), detail]));
+      if (!stat.isDirectory()) return true;
+      const dir = await fs.opendir(file);
+      try {
+        for (let i = 0; i <= cap; i++) {
+          const child = await dir.read();
+          if (child === null) return true;
+          if (!await visit(path.join(file, child.name), depth + 1)) return false;
+        }
+        return false;
+      } finally {
+        await dir.close();
+      }
+    }
+    try {
+      for (const file of wipePaths) {
+        const parents = path.relative(claudeDir, file).split(path.sep).slice(0, -1);
+        const chain = [claudeDir, ...parents.map((_, i) => path.join(claudeDir, ...parents.slice(0, i + 1)))];
+        if (await firstSymbolicLink(chain) || !await visit(file, 0)) return null;
+      }
+      for (const file of userPaths) if (!await visit(file, 0, true)) return null;
+      return JSON.stringify(entries.sort());
+    } catch {
+      return null;
+    }
   }
 
   const savedCopies = new Set<string>();
@@ -271,7 +321,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   }
 
   return { ok: true, plan: {
-    mayRead, copy: copies, remove, lines,
+    mayRead, copy: copies, remove, lines, wipePaths, wipeInventory,
     removesAgent: name => agents.has(path.join(agentsDir, `${name}.md`)),
     retiredAgentsRemoved: () => session.snapshot().retiredRemoved
       .filter(file => path.dirname(file) === agentsDir).map(file => path.basename(file, '.md')),

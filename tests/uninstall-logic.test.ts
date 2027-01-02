@@ -2948,9 +2948,12 @@ describe('uninstall and the install backups', () => {
   }
 
   /** Run the full phase for the user scope with stdout captured; `confirm` sees the output so far. */
-  async function run(opts: { isTTY: boolean; keepDocs?: boolean; answer?: boolean }): Promise<{
+  async function run(opts: {
+    isTTY: boolean; keepDocs?: boolean; answer?: boolean; whileWaiting?: () => Promise<void>; wipeEntryCap?: number;
+  }): Promise<{
     out: string;
     asked: Array<{ message: string; printed: string; backupsOnDisk: boolean }>;
+    outcome: Awaited<ReturnType<typeof runFullPhaseForScope>>;
   }> {
     const written: string[] = [];
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
@@ -2959,7 +2962,7 @@ describe('uninstall and the install backups', () => {
     });
     const { asked, confirm } = observedConfirm(opts.answer ?? false, () => written.join(''));
     try {
-      await runFullPhaseForScope({
+      const outcome = await runFullPhaseForScope({
         scope: 'user',
         claudeDir,
         devflowDir,
@@ -2967,12 +2970,17 @@ describe('uninstall and the install backups', () => {
         verbose: true,
         keepDocs: opts.keepDocs ?? false,
         isTTY: opts.isTTY,
-        confirm,
+        wipeEntryCap: opts.wipeEntryCap,
+        confirm: async question => {
+          const answer = await confirm(question);
+          await opts.whileWaiting?.();
+          return answer;
+        },
       });
+      return { out: written.join(''), asked, outcome };
     } finally {
       spy.mockRestore();
     }
-    return { out: written.join(''), asked };
   }
 
 
@@ -3079,14 +3087,98 @@ describe('uninstall and the install backups', () => {
     });
   });
 
-  it('a confirmed wipe removes the whole devflow folder, backup root included', async () => {
+  async function seedWipe() {
+    const legacy = path.join(claudeDir, 'skills', 'devflow');
+    const shadow = path.join(devflowDir, 'rules', 'typescript.md');
+    await fs.mkdir(legacy, { recursive: true });
+    await fs.mkdir(path.dirname(shadow), { recursive: true });
+    await fs.writeFile(path.join(legacy, 'SKILL.md'), 'old skill');
+    await fs.writeFile(shadow, 'my rule shadow');
     await seedBackups();
+    return {
+      legacy, shadow, changed: path.join(claudeDir, ...INSTALLED[0]),
+      newLegacy: path.join(legacy, 'new.md'), newBackup: path.join(path.dirname(backupFile), 'new.md'),
+    };
+  }
 
-    const { asked, out } = await run({ isTTY: true, answer: true });
+  async function expectSaved(source: string, bytes: string): Promise<void> {
+    const relative = path.sep + path.relative(claudeDir, source);
+    const saved = (await fs.readdir(backupRoot, { recursive: true })).find(file => file.endsWith(relative));
+    expect(saved).toBeDefined();
+    await expect(fs.readFile(path.join(backupRoot, saved ?? ''), 'utf8')).resolves.toBe(bytes);
+  }
+
+  it.each([
+    ['an edit to a changed file', 'changed'], ['a new file in an old skill', 'newLegacy'],
+    ['an edit to a shadow', 'shadow'], ['a new file in the backup folder', 'newBackup'],
+  ] as const)('keeps the files after %s during the wipe question', async (_change, key) => {
+    const files = await seedWipe();
+    const file = files[key];
+    const bytes = key === 'changed' ? '# later edit!!\n' : 'later edit';
+    const time = new Date('2027-01-01T00:00:00Z');
+    if (key === 'changed') await fs.utimes(file, time, time);
+    const { outcome, asked, out } = await run({ isTTY: true, answer: true, whileWaiting: async () => {
+      await fs.writeFile(file, bytes);
+      if (key === 'changed') await fs.utimes(file, time, time);
+    } });
 
     expect(asked).toHaveLength(1);
-    expect(await exists(devflowDir)).toBe(false);
-    expect(out).toContain(`${devflowDir} removed`);
+    expect(outcome).toBe('complete');
+    await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+    expect(out).toContain('files changed while the question waited');
+    expect(await exists(path.join(devflowDir, 'manifest.json'))).toBe(false);
+    if (key === 'newLegacy') await expectSaved(file, bytes);
+    else await expect(fs.readFile(file, 'utf8')).resolves.toBe(bytes);
+    if (key === 'changed') expect(out).toContain(`${file} (kept: it changed during uninstall)`);
+    else await expectSaved(files.changed, '# devflow file\n');
+  });
+
+  it.each([true, false])('names the changed file and old folder before the wipe answer %s', async answer => {
+    const { changed, legacy } = await seedWipe();
+    const { asked, out, outcome } = await run({ isTTY: true, answer });
+
+    expect(asked).toHaveLength(1);
+    expect(asked[0].printed).toContain('A yes also deletes these, with no copy:');
+    expect(asked[0].printed).toContain(changed);
+    expect(asked[0].printed).toContain(legacy);
+    expect(outcome).toBe('complete');
+    expect(await exists(changed)).toBe(false);
+    expect(await exists(legacy)).toBe(false);
+    if (answer) {
+      expect(await exists(devflowDir)).toBe(false);
+      expect(out).toContain(`${devflowDir} removed`);
+    } else {
+      await expectSaved(changed, '# devflow file\n');
+      await expectSaved(path.join(legacy, 'SKILL.md'), 'old skill');
+    }
+  });
+
+  it('keeps the backup folder when the wipe inventory exceeds its entry limit', async () => {
+    await seedBackups();
+    const { outcome, asked, out } = await run({ isTTY: true, answer: true, wipeEntryCap: 2 });
+
+    expect(asked).toHaveLength(1);
+    expect(outcome).toBe('complete');
+    await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+    expect(out).toContain('could not check every file');
+    expect(await exists(path.join(devflowDir, 'manifest.json'))).toBe(false);
+  });
+
+  it('keeps a file that cannot be read during the wipe check', async () => {
+    await seedBackups();
+    const access = fs.access.bind(fs);
+    const spy = vi.spyOn(fs, 'access').mockImplementation(async (file, mode) => {
+      if (file === backupFile && mode !== undefined) throw Object.assign(new Error('cannot read backup'), { code: 'EACCES' });
+      return access(file, mode);
+    });
+    try {
+      const { outcome, out } = await run({ isTTY: true, answer: true });
+      expect(outcome).toBe('complete');
+      await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+      expect(out).toContain('could not check every file');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('shows the full-wipe prompt when the backups are the only user content, and a decline keeps them', async () => {

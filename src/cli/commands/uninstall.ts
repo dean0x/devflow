@@ -1725,6 +1725,7 @@ export async function runFullPhaseForScope(opts: {
   keepDocs: boolean;
   isTTY: boolean;
   confirm?: ConfirmPrompt;
+  wipeEntryCap?: number;
   assets?: UninstallPlan;
   beforeUserWrites?: (wipe: boolean) => Promise<boolean>;
 }): Promise<FullUninstallOutcome> {
@@ -1841,6 +1842,10 @@ export async function runFullPhaseForScope(opts: {
     return 'complete';
   }
 
+  const wipeInventory = () => assets.wipeInventory(
+    userContentPaths(devflowDir).map(({ relPath }) => path.join(devflowDir, relPath)), opts.wipeEntryCap,
+  );
+
   // An install may have assets but no state directory. Use the same lock even then.
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
   const plan = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
@@ -1850,7 +1855,7 @@ export async function runFullPhaseForScope(opts: {
     const userContent = await enumerateUserDevFlowContent(devflowDir);
     if (resolveDevflowDirCleanup({ isTTY, userContent, devflowDir, homeDir: os.homedir(), keepDocs }) === 'prompt') {
       const { dev, ino } = await fs.lstat(devflowDir);
-      return { status: 'confirm' as const, userContent, dev, ino };
+      return { status: 'confirm' as const, userContent, dev, ino, inventory: await wipeInventory() };
     }
     const status = await applyRemoval(handle, false);
     if (status === 'complete' && !isTTY && userContent.length > 0) {
@@ -1868,21 +1873,33 @@ export async function runFullPhaseForScope(opts: {
     return plan.value.status;
   }
 
-  const { userContent, dev, ino } = plan.value;
+  const { userContent, dev, ino, inventory } = plan.value;
   p.log.info(`User-authored content in ${devflowDir}:`);
   for (const item of userContent) p.log.info(`  ${item}`);
+  if (assets.wipePaths.length > 0) {
+    p.log.info('A yes also deletes these, with no copy:');
+    for (const file of assets.wipePaths) p.log.info(`  ${escapeName(file)}`);
+  }
   const answer = await confirm({
     message: `Remove entire ${devflowDir}? (includes the items listed above, plus logs and install metadata)`,
     initialValue: false,
   });
 
   const applied = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
-    const current = await fs.lstat(devflowDir);
-    const contents = await enumerateUserDevFlowContent(devflowDir);
-    const wipe = answer === true && current.dev === dev && current.ino === ino &&
-      contents.length === userContent.length && contents.every((entry, index) => entry === userContent[index]);
+    let wipe = false;
+    if (answer === true) {
+      const current = await fs.lstat(devflowDir).catch(() => null);
+      const contents = await enumerateUserDevFlowContent(devflowDir);
+      const latest = await wipeInventory();
+      wipe = inventory !== null && latest === inventory && current?.dev === dev && current.ino === ino &&
+        contents.length === userContent.length && contents.every((entry, index) => entry === userContent[index]);
+      if (!wipe) {
+        const reason = inventory === null || latest === null ? 'could not check every file' : 'files changed while the question waited';
+        p.log.info(`${escapeName(devflowDir)} stays: ${reason}`);
+      }
+    }
     const status = await applyRemoval(handle, wipe);
-    if (status === 'complete' && !wipe) {
+    if (status === 'complete' && answer !== true) {
       const reason = p.isCancel(answer) ? 'full removal cancelled; ' : '';
       p.log.info(`${devflowDir} preserved (${reason}removing scripts and install artifacts only)`);
     }
