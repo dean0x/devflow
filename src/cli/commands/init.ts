@@ -1113,6 +1113,19 @@ async function discoverRepoRoots(claudeDir: string, homeDir: string): Promise<st
   return withoutHomeRoots(await discoverProjectGitRoots(claudeDir), homeDir);
 }
 
+export async function hasJqOnWindows(
+  searchPath: string,
+  isFile: (file: string) => Promise<boolean> = file => fs.stat(file).then(stat => stat.isFile(), () => false),
+): Promise<boolean> {
+  const windows = path.win32;
+  for (const entry of searchPath.split(windows.delimiter)) {
+    const dir = entry.replace(/^"([^"]*)"$/, '$1');
+    if (!windows.isAbsolute(dir) || windows.parse(dir).root.length < 2) continue;
+    if (await isFile(windows.join(dir, 'jq.exe')) || await isFile(windows.join(dir, 'jq'))) return true;
+  }
+  return false;
+}
+
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -2710,12 +2723,19 @@ export const initCommand = new Command('init')
     // or when an agent still waits for its saved model: the refresh checks the sign-in, which init does not.
     await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir, p.log.warn, undefined, undefined, undefined, (unapplied?.apply.length ?? 0) > 0);
 
-    // Check for jq (hooks degrade gracefully without it, but features are reduced)
-    try {
-      execSync(process.platform === 'win32' ? 'where jq' : 'command -v jq', { stdio: 'ignore' });
-    } catch {
+    const windows = process.platform === 'win32';
+    let jqFound = false;
+    if (windows) {
+      jqFound = await hasJqOnWindows(process.env.PATH ?? '');
+    } else {
+      try {
+        execSync('command -v jq', { stdio: 'ignore' });
+        jqFound = true;
+      } catch { /* jq is optional. */ }
+    }
+    if (!jqFound) {
       p.log.warn('jq not found — some hook features will have reduced functionality');
-      p.log.info(`Install: ${color.cyan(process.platform === 'win32' ? 'winget install jqlang.jq' : 'brew install jq')}`);
+      p.log.info(`Install: ${color.cyan(windows ? 'winget install jqlang.jq' : 'brew install jq')}`);
     }
 
     // === Summary ===

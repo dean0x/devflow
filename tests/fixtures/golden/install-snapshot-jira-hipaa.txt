@@ -433,6 +433,7 @@ x .devflow/scripts/lib/archive-consent.cjs
 x .devflow/scripts/lib/archive-runtime.cjs
 x .devflow/scripts/lib/archive-setup.cjs
 x .devflow/scripts/lib/knowledge-format.cjs
+x .devflow/scripts/lib/program-path.cjs
 x .devflow/scripts/lib/project-config.cjs
 - .devflow/scripts/package.json
 x .devflow/scripts/plan-files.cjs

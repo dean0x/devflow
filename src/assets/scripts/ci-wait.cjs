@@ -1114,6 +1114,10 @@ function emit(outcome) {
 }
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { /* An older install can lack this helper. */ }
+  }
   main(process.argv).then(emit, () => {
     emit({ code: 0, stdout: 'CI INDETERMINATE pr=- head=- waited=0 reason=unparseable\n' });
   });

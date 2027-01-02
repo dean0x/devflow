@@ -1783,6 +1783,10 @@ function isCollectAnswer(line) {
 // ---------------------------------------------------------------------------
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { /* An older install can lack this helper. */ }
+  }
   let outcome;
   try {
     outcome = main(process.argv);

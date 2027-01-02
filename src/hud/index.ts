@@ -16,6 +16,9 @@ import type { GatherContext, HudPart, StdinData, UsageData } from './types.js';
 import { readProviderState } from '../core/provider-state-file.js';
 import { isProxyEnabled } from '../core/proxy-state.js';
 import { readRelayHold } from '../core/relay-hold-file.js';
+import { useSystemProgramPath } from '../core/windows-limits.js';
+
+useSystemProgramPath(process.platform, process.env);
 
 /** The limit of a whole draw. Only a session that never closes stdin gets here: each part has its own limit. */
 const OVERALL_TIMEOUT = 2000;
