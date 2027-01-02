@@ -19,6 +19,9 @@ Devflow now installs on Windows. Before, `devflow init` stopped there with an er
 - **`init` checks each selected skill shadow before it changes the install.** Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
 - **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries or the name is unknown.
 - **`init` names the folder if a selected skill shadow exceeds the copy limits.** It stops before it changes the install.
+- **Uninstall keeps your own files.** It names your files that it finds in Devflow folders. The preview shows what will stay or go.
+- **Uninstall saves and names changed Devflow files.** It also saves old Devflow skill folders and some files that `init` built. If a copy fails, uninstall stops before it changes the install. A confirmed full wipe deletes the listed files with no copy.
+- **A confirmed wipe works when your Claude folder is a link.** Your own files in the Claude directory still stay.
 - **`init` names the skill and file if it cannot read the compliance skill's shadow.** The rest of the install continues.
 
 ### Changed
