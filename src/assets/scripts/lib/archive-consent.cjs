@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const { isUtf8 } = require('node:buffer');
 const { isAbsolute, join, normalize } = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
+const { compareArchiveTerms } = require('./archive-runtime.cjs');
 
 const MAX_BYTES = 256 * 1024;
 const MAX_GRANT_BYTES = MAX_BYTES - 16 * 1024; // Keep room for an off: each project can add one byte.
@@ -108,6 +109,10 @@ function projectHasConsent(consent, key, now = new Date()) {
   return entry?.state === 'on' && Date.parse(entry.at) <= now.getTime();
 }
 
+function archiveConsentIsOn(consent) {
+  return consent.all || Object.values(consent.projects).some(({ state }) => state === 'on');
+}
+
 function listProjects(devflowDir) {
   const result = readConsent(devflowDir);
   if (!result.ok) return result;
@@ -179,8 +184,8 @@ function publish(devflowDir, consent, stillHeld, previous, maxBytes, includeRevi
   return null;
 }
 
-function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES, guard) {
-  // All mutations re-read under the lock. A guarded write cannot replace an invalid file.
+function change(devflowDir, transform, { createWith, version, replaceInvalid = false, maxBytes = MAX_BYTES, guard } = {}) {
+  // All mutations re-read under the lock. Only an explicit yes can replace an invalid file.
   try {
     const dir = join(devflowDir, 'archive');
     if (createWith !== undefined) {
@@ -197,11 +202,14 @@ function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES, guard) 
         if (!read.ok) return read;
         if (!guard(read.value)) return { ok: false, error: 'CONSENT_CHANGED' };
       }
-      if (!read.ok && createWith === undefined) return read;
+      if (!read.ok && !replaceInvalid) return read;
       const old = read.ok && read.value.kind === 'valid' ? read.value.consent : undefined;
       if (old === undefined && createWith === undefined) return unchanged;
       const base = old ?? { v: 1, all: false, bundle: createWith, projects: {} };
-      const result = transform(base);
+      const bundle = version ?? base.bundle;
+      const comparison = compareArchiveTerms(base.bundle, bundle);
+      if (comparison === 'lower' || comparison === 'unknown') return { ok: false, error: 'TERMS_CHANGED' };
+      const result = transform(base, bundle);
       if (!result.ok) return result;
       if (result.value === old) return unchanged;
       return publish(devflowDir, result.value, lock.value.stillHeld, read, maxBytes, includeRevision) ??
@@ -216,23 +224,25 @@ function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES, guard) 
 
 function machineYes(devflowDir, version, deps = defaults) {
   if (!bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
-  return change(devflowDir, version, base => {
+  return change(devflowDir, (base, bundle) => {
     const off = Object.entries(base.projects).filter(([, entry]) => entry.state === 'off');
-    if (base.all && base.bundle === version && off.length === 0) return { ok: true, value: base };
+    if (base.all && base.bundle === bundle && off.length === 0) return { ok: true, value: base };
     const revived = Object.fromEntries(off.map(([key]) => [key, newEntry('on', deps)]));
-    return { ok: true, value: { ...base, all: true, bundle: version, projects: { ...base.projects, ...revived } } };
-  }, MAX_GRANT_BYTES);
+    return { ok: true, value: { ...base, all: true, bundle, projects: { ...base.projects, ...revived } } };
+  }, { createWith: version, version, replaceInvalid: true, maxBytes: MAX_GRANT_BYTES });
 }
 
 function recommendedYes(devflowDir, version, expected) {
   if (!bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
-  return change(devflowDir, version, base => ({ ok: true, value: { ...base, all: true, bundle: version } }),
-    MAX_GRANT_BYTES, current => isDeepStrictEqual(current, expected) &&
-      (current.kind === 'missing' || Object.keys(current.consent.projects).length === 0));
+  return change(devflowDir, (base, bundle) => ({ ok: true, value: { ...base, all: true, bundle } }), {
+    createWith: version, version, maxBytes: MAX_GRANT_BYTES,
+    guard: current => isDeepStrictEqual(current, expected) &&
+      (current.kind === 'missing' || Object.keys(current.consent.projects).length === 0),
+  });
 }
 
 function machineOff(devflowDir, refreshRevision = false) {
-  return change(devflowDir, undefined, base => {
+  return change(devflowDir, base => {
     const on = Object.entries(base.projects).filter(([, entry]) => entry.state === 'on');
     if (!refreshRevision && !base.all && on.length === 0) return { ok: true, value: base };
     const stopped = Object.fromEntries(on.map(([key, entry]) => [key, { ...entry, state: 'off' }]));
@@ -242,16 +252,19 @@ function machineOff(devflowDir, refreshRevision = false) {
 
 function projectChange(devflowDir, key, state, version, deps, automatic = false) {
   if (!projectKey(key)) return { ok: false, error: 'INVALID_CHANGE' };
-  return change(devflowDir, version, base => {
+  const explicitYes = state === 'on' && !automatic;
+  return change(devflowDir, (base, bundle) => {
     const prior = Object.hasOwn(base.projects, key) ? base.projects[key] : undefined;
     if (automatic && (!base.all || prior !== undefined)) return { ok: true, value: base };
-    const bundle = version ?? base.bundle;
     if (prior?.state === state && bundle === base.bundle) return { ok: true, value: base };
     const entry = prior && (state === 'no' || prior.state === state)
       ? { ...prior, state }
       : newEntry(state, deps);
     return { ok: true, value: { ...base, bundle, projects: { ...base.projects, [key]: entry } } };
-  }, state === 'on' ? MAX_GRANT_BYTES : MAX_BYTES);
+  }, {
+    createWith: version, version: explicitYes ? version : undefined, replaceInvalid: explicitYes,
+    maxBytes: state === 'on' ? MAX_GRANT_BYTES : MAX_BYTES,
+  });
 }
 
 function projectYes(devflowDir, key, version, deps = defaults) {
@@ -274,14 +287,15 @@ function automaticYes(devflowDir, key, deps = defaults) {
 
 function setBundleVersion(devflowDir, version, expectedVersion) {
   if (!bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
-  return change(devflowDir, undefined, base => {
+  return change(devflowDir, (base, bundle) => {
+    if (!archiveConsentIsOn(base)) return { ok: true, value: base };
     if (expectedVersion !== undefined && base.bundle !== expectedVersion) return { ok: false, error: 'CONSENT_CHANGED' };
-    return { ok: true, value: base.bundle === version ? base : { ...base, bundle: version } };
-  });
+    return { ok: true, value: base.bundle === bundle ? base : { ...base, bundle } };
+  }, { version });
 }
 
 module.exports = {
-  consentPath, readConsent, readConsentSnapshot, acquireConsentLock, projectHasConsent, listProjects,
+  consentPath, readConsent, readConsentSnapshot, acquireConsentLock, archiveConsentIsOn, projectHasConsent, listProjects,
   machineYes, recommendedYes, machineOff, projectYes,
   projectOff, projectForbidden, automaticYes, setBundleVersion,
 };

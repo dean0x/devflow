@@ -29,7 +29,7 @@ export type ArchiveConsentSnapshotRead = Result<ArchiveConsentSnapshot, 'INVALID
 
 export type ArchiveConsentChange = Result<
   { readonly changed: boolean; readonly resetInvalid: boolean },
-  'INVALID_CONSENT' | 'INVALID_CHANGE' | 'WRITE_FAILED' | 'LOCK_BUSY' | 'CONSENT_CHANGED'
+  'INVALID_CONSENT' | 'INVALID_CHANGE' | 'WRITE_FAILED' | 'LOCK_BUSY' | 'CONSENT_CHANGED' | 'TERMS_CHANGED'
 >;
 
 /** The CLI uses the same consent reader and writer as the installed scripts. */
@@ -41,6 +41,7 @@ export interface ArchiveConsentModule {
     { stillHeld(): boolean; release(): void }, 'INVALID_CONSENT' | 'LOCK_BUSY' | 'WRITE_FAILED'
   >;
   listProjects(devflowDir: string): Result<readonly (readonly [string, ArchiveConsentEntry])[], 'INVALID_CONSENT'>;
+  archiveConsentIsOn(consent: ArchiveConsent): boolean;
   projectHasConsent(consent: ArchiveConsent, projectKey: string, now?: Date): boolean;
   machineYes(devflowDir: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   recommendedYes(devflowDir: string, version: string, expected: ArchiveConsentSnapshot): ArchiveConsentChange;
@@ -54,7 +55,7 @@ export interface ArchiveConsentModule {
 
 const SURFACE = {
   consentPath: 'function', readConsent: 'function', readConsentSnapshot: 'function', acquireConsentLock: 'function',
-  listProjects: 'function', projectHasConsent: 'function',
+  listProjects: 'function', archiveConsentIsOn: 'function', projectHasConsent: 'function',
   machineYes: 'function', recommendedYes: 'function', machineOff: 'function', projectYes: 'function', projectOff: 'function',
   projectForbidden: 'function', automaticYes: 'function', setBundleVersion: 'function',
 } as const satisfies Record<keyof ArchiveConsentModule, SurfaceKind>;

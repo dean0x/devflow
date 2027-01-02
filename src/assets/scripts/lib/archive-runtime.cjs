@@ -7,6 +7,25 @@ const IF_ABSENT = { throwIfNoEntry: false };
 const VERSION = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?![\s\S])/u;
 const NODE_VERSION = /^(\d+)\.(\d+)\.\d+(?![\s\S])/u;
 
+// For each new pin, check what it keeps, sends and costs. Use the next number if any of these change.
+const ARCHIVE_TERMS = new Map([
+  ['0.2.0', 1], ['0.2.2', 1], ['0.2.3', 1], ['0.2.5', 1],
+  ['0.4.0', 2], ['0.5.0', 2],
+]);
+
+function archiveTermsNumber(version) {
+  return ARCHIVE_TERMS.get(version);
+}
+
+function compareArchiveTerms(saved, candidate) {
+  if (saved === candidate) return 'same';
+  const savedTerms = archiveTermsNumber(saved);
+  const candidateTerms = archiveTermsNumber(candidate);
+  if (savedTerms === undefined || candidateTerms === undefined) return 'unknown';
+  if (savedTerms === candidateTerms) return 'same';
+  return candidateTerms > savedTerms ? 'higher' : 'lower';
+}
+
 function isArchiveVersion(value) {
   return typeof value === 'string' && value.length <= 128 && VERSION.test(value);
 }
@@ -55,4 +74,6 @@ function checkInstalledArchive(devflowDir, version) {
   return found.ok ? checkArchiveRuntime(found.value) : found;
 }
 
-module.exports = { isArchiveVersion, checkArchivePlatform, checkArchiveRuntime, inspectBundlePath, checkInstalledArchive };
+module.exports = {
+  archiveTermsNumber, compareArchiveTerms, isArchiveVersion, checkArchivePlatform, checkArchiveRuntime, inspectBundlePath, checkInstalledArchive,
+};

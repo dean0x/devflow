@@ -15,7 +15,11 @@ const IF_ABSENT = { throwIfNoEntry: false } as const;
 type PlatformError = 'UNSUPPORTED_PLATFORM' | 'UNSUPPORTED_NODE';
 type RuntimeError = PlatformError | 'MISSING_BIN';
 export interface ArchiveLinkError { readonly code: 'SYMBOLIC_LINK'; readonly path: string }
+export type ArchiveTermsComparison = 'same' | 'higher' | 'lower' | 'unknown';
+
 export interface ArchiveRuntimeModule {
+  archiveTermsNumber(version: string): number | undefined;
+  compareArchiveTerms(saved: string, packaged: string): ArchiveTermsComparison;
   isArchiveVersion(value: unknown): value is string;
   checkArchivePlatform(): Result<undefined, PlatformError>;
   checkArchiveRuntime(binPath: string | undefined, runtime?: { platform: string; nodeVersion: string }): Result<string, RuntimeError>;
@@ -24,6 +28,7 @@ export interface ArchiveRuntimeModule {
 }
 
 const RUNTIME_SURFACE = {
+  archiveTermsNumber: 'function', compareArchiveTerms: 'function',
   isArchiveVersion: 'function', checkArchivePlatform: 'function', checkArchiveRuntime: 'function',
   inspectBundlePath: 'function', checkInstalledArchive: 'function',
 } as const satisfies Record<keyof ArchiveRuntimeModule, SurfaceKind>;
