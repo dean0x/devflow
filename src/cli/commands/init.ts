@@ -70,7 +70,7 @@ import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { SKILL_REFS_SKILL_NAME } from '../../core/mds-variants.js';
 // Settings/HookMatcher types used by hook utilities — each in their own module
-import { addHudStatusLine, removeHudStatusLine } from './hud.js';
+import { addHudStatusLine, hasHudStatusLine, removeHudStatusLine } from './hud.js';
 import { loadConfig as loadHudConfig, saveConfig as saveHudConfig } from '../../hud/config.js';
 import { getUninstallCopyDir, readUninstallCopy } from '../../core/uninstall-copy.js';
 import { MAX_KNOWN_SETTINGS, readManifest, writeManifest, resolvePluginList, detectUpgrade, type ManifestData, type UpgradeInfo } from '../../core/manifest.js';
@@ -1342,11 +1342,18 @@ export const initCommand = new Command('init')
     // discards the manifest, config, AND settings snapshot under --reset so the seed collapses to
     // registry defaults — including viewMode 'default' (an externally-set /focus in settings.json
     // must not survive a factory reset).
-    const { seedManifest, seedConfig, seedSettings } = resolveResetGatedInputs(
-      !!options.reset, installSource.choices, earlyProjectConfig, earlySettingsJson ?? '',
-    );
     // The uninstall copy keeps choices, not ownership of settings keys.
     const ownedFlags = existingManifest?.features.flags ?? null;
+    const choices = installSource.choices;
+    const restoredFlags = savedChoices === null ? choices?.features.pendingRestoredFlags : {
+      ...savedChoices.features.pendingRestoredFlags, ...savedChoices.features.flags,
+    };
+    const choicesForSeed = choices === null || restoredFlags === undefined ? choices : {
+      ...choices, features: { ...choices.features, flags: { ...restoredFlags, ...ownedFlags } },
+    };
+    const { seedManifest, seedConfig, seedSettings } = resolveResetGatedInputs(
+      !!options.reset, choicesForSeed, earlyProjectConfig, earlySettingsJson ?? '',
+    );
     const priorSeed = resolveInitSeed(seedManifest, seedSettings, DEVFLOW_PLUGINS, ownedFlags);
     const hudOnly = installSource.hudOnly;
     const startSeed = {
@@ -2113,7 +2120,8 @@ export const initCommand = new Command('init')
       interactive: isTTY,
       homeDir,
       changes: safeDeleteChanges,
-      state: showDetails ? safeDeleteSetup.state : null,
+      states: finalSafeDeleteStates,
+      showCurrent: showDetails,
       partial: partialSafeDelete,
       available: safeDeleteSetup.available,
       profilePaths: safeDeleteSetup.paths,
@@ -2204,11 +2212,16 @@ export const initCommand = new Command('init')
       });
       archiveSucceeded = result?.status === 0;
       const latest = consentApi.ok ? consentApi.value.readConsent(devflowDir) : undefined;
-      if (latest?.ok && latest.value.kind === 'valid' && latest.value.consent.all) {
+      const consent = latest?.ok && latest.value.kind === 'valid' ? latest.value.consent : undefined;
+      if (latest?.ok !== true) {
+        archiveLines = formatInitArchiveOutcome('unchecked');
+      } else if (consent?.all === true) {
         let outcome: Parameters<typeof formatInitArchiveOutcome>[0] = 'on';
         if (result?.kind === 'ready') outcome = 'ready';
         else if (result?.kind === 'not-ready' && !result.turnedOff) outcome = gitRoot === null ? 'no-project' : 'not-ready';
         archiveLines = formatInitArchiveOutcome(outcome);
+      } else if (consent !== undefined && Object.values(consent.projects).some(({ state }) => state === 'on')) {
+        archiveLines = formatInitArchiveOutcome('projects-only');
       } else if (result?.kind !== 'not-ready' || !result.turnedOff) {
         archiveLines = formatInitArchiveOutcome('off');
       }
@@ -2319,7 +2332,7 @@ export const initCommand = new Command('init')
       }
 
       // A refused config or failed preflight must not leave a saved enabled flag behind.
-      if (canConfigureUserSettings && !proxyEnabled && prior.ok && prior.value.enabled) {
+      if ((canConfigureUserSettings || answers.routing.choice === false) && !proxyEnabled && prior.ok && prior.value.enabled) {
         if (!handle.stillHeld()) return null;
         const disableResult = await writeProxyState(devflowDir, buildProxyState({ ...prior.value, enabled: false, nodePath: null, cliPath: null }));
         if (!disableResult.ok) p.log.warn(`Could not persist proxy disabled state: ${disableResult.error}.`);
@@ -2335,6 +2348,7 @@ export const initCommand = new Command('init')
       let recordedFlags = ownedFlags ?? {};
       let reportedFlagKeys: readonly string[] = [];
       let settingsSucceeded = false;
+      let hudConfigured: boolean | null = null;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass.
       if (canConfigureUserSettings) try {
         let content = await fs.readFile(settingsPath, 'utf-8');
@@ -2409,8 +2423,13 @@ export const initCommand = new Command('init')
           if (verbose) {
             if (ambientEnabled) p.log.success('Ambient mode hook installed');
             p.log.info(`Working memory ${memoryEnabled ? 'enabled' : 'disabled'}`);
-            p.log.info(`HUD ${answers.hud ? 'enabled' : 'disabled'}`);
           }
+        }
+        hudConfigured = hasHudStatusLine(content);
+        if (answers.hud && !hudConfigured) {
+          p.log.info('Init kept your status line. To replace it: npx devflow-kit hud --enable');
+        } else if (verbose && content !== original) {
+          p.log.info(`HUD ${hudConfigured ? 'enabled' : 'disabled'}`);
         }
         recordedFlags = flagWrite.record;
         reportedFlagKeys = flagWrite.reportedKeys;
@@ -2420,6 +2439,9 @@ export const initCommand = new Command('init')
           `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
           'New flag choices were not recorded. Run devflow init again to retry.',
         );
+      }
+      if (!settingsSucceeded && answers.routing.choice === false && await proxyJsonExists(devflowDir)) {
+        p.log.warn('External model routing hooks and environment settings can stay in settings.json. Fix the file, then run `npx devflow-kit init --no-proxy`.');
       }
       if (!handle.stillHeld()) return null;
       // Write installation manifest for upgrade tracking (non-fatal — install already succeeded)
@@ -2437,8 +2459,8 @@ export const initCommand = new Command('init')
         if (!covered) return false;
         if (id === INIT_SETTINGS.archive.id) return archiveSucceeded && (!archiveNeedsYes || answers.archive.kind === 'enable');
         if (id === INIT_SETTINGS.proxy.id) return settingsSucceeded && proxyEnabled === answers.routing.enabled;
-        if (id === INIT_SETTINGS.hud.id || id === INIT_SETTINGS.attribution.id ||
-            id === INIT_SETTINGS.ambient.id || id === INIT_SETTINGS.memory.id) return settingsSucceeded;
+        if (id === INIT_SETTINGS.hud.id) return hudConfigured === answers.hud;
+        if (id === INIT_SETTINGS.attribution.id || id === INIT_SETTINGS.ambient.id || id === INIT_SETTINGS.memory.id) return settingsSucceeded;
         if (id === INIT_SETTINGS.rules.id) return rulesSucceeded;
         if (id === INIT_SETTINGS.security.id) return securitySucceeded;
         if (id === INIT_SETTINGS.safeDelete.id) return safeDeleteChanges.every(change => change.kind !== 'failed');
@@ -2479,6 +2501,8 @@ export const initCommand = new Command('init')
           // FlagsRecord written directly — key-presence encodes "known".
           // view-mode is encoded as flags['view-mode'] (the resolved final value).
           flags: recordedFlags,
+          ...(!settingsSucceeded && restoredFlags !== undefined && Object.keys(restoredFlags).length > 0
+            ? { pendingRestoredFlags: restoredFlags } : {}),
           security: denyFilesChecked ? securityMode : currentManifest?.features.security,
           // Keep the choice if settings blocked the run. A failed preflight still forces it off.
           proxy: proxyEnabled || proxyPending,
@@ -2563,6 +2587,7 @@ export const initCommand = new Command('init')
         installRecord,
         savedFeatures: manifestData.features,
         settingsSucceeded,
+        hudConfigured,
       };
     });
     const settlement = await settleManifestStep({
@@ -2589,7 +2614,7 @@ export const initCommand = new Command('init')
       logSummaryLines(archiveLines);
       return;
     }
-    const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures, settingsSucceeded } = settlement.value;
+    const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures, settingsSucceeded, hudConfigured } = settlement.value;
 
     if (verbose) {
       if (waitedForProxyUpdate) p.log.success('Installation complete');
@@ -2811,7 +2836,7 @@ export const initCommand = new Command('init')
         commands: installedCommands,
         languages: language.map(plugin => plugin.name),
         switches: [
-          ['status line', settingsSucceeded ? savedFeatures.hud : null],
+          ['status line', answers.hud && hudConfigured === false ? null : hudConfigured],
           ['feature knowledge', saved ? knowledgeLimit === null && savedFeatures.knowledge : null],
           ['rules', rulesSucceeded ? savedFeatures.rules : null],
           ['safe-delete', safeDeleteFailed || safeDeleteOffReported ? null : safeDeleteOn],

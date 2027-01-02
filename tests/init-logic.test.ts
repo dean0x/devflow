@@ -2599,7 +2599,7 @@ describe('projectRoots', () => {
 describe('formatSafeDeleteStatus', () => {
   const profilePath = '/home/u/.bashrc';
   const info = { command: 'trash', installHint: 'brew install trash-cli' };
-  const base = { interactive: false, homeDir: '/home/u', changes: [], state: null, available: true, profilePaths: [profilePath], info } as const;
+  const base = { interactive: false, homeDir: '/home/u', changes: [], states: [], available: true, profilePaths: [profilePath], info } as const;
   const target = { shell: 'bash', profilePath, terminal: true, claudeCode: true } as const;
   const changed = ' Now rm moves files to the trash.\nIt works in new terminals and new Claude Code sessions.\n' +
     'To undo: npx devflow-kit safe-delete --disable';
@@ -2624,7 +2624,7 @@ describe('formatSafeDeleteStatus', () => {
 
   it('reports the block this run installed, interactive or not', () => {
     for (const interactive of [false, true]) {
-      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'installed' }], state: 'missing' })), String(interactive)).toEqual([
+      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'installed' }], states: ['current'] })), String(interactive)).toEqual([
         { level: 'info', message: `Changed outside Claude Code: ~/.bashrc.${changed}` },
       ]);
     }
@@ -2632,7 +2632,7 @@ describe('formatSafeDeleteStatus', () => {
 
   it('reports the block this run upgraded, interactive or not', () => {
     for (const interactive of [false, true]) {
-      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'upgraded' }], state: 'outdated' })), String(interactive)).toEqual([
+      expect(visible(formatSafeDeleteStatus({ ...base, interactive, changes: [{ ...target, kind: 'upgraded' }], states: ['current'] })), String(interactive)).toEqual([
         { level: 'info', message: `Safe-delete upgraded in ~/.bashrc.${changed}` },
       ]);
     }
@@ -2644,23 +2644,35 @@ describe('formatSafeDeleteStatus', () => {
     const failed = { ...target, kind: 'failed', reason: 'EACCES: permission denied' } as const;
     const warning = { level: 'warn', message: 'Safe-delete: could not change ~/.bashrc: EACCES: permission denied' };
     const changes = [{ ...fish, kind: 'installed' }, { ...zsh, kind: 'installed' }, failed] as const;
-    expect(visible(formatSafeDeleteStatus({ ...base, changes, state: 'missing' }))).toEqual([
+    const partial = {
+      ...base, changes, profilePaths: [fish.profilePath, zsh.profilePath, profilePath],
+      states: ['current', 'current', 'missing'],
+    } as const;
+    expect(visible(formatSafeDeleteStatus(partial))).toEqual([
       warning,
-      { level: 'info', message: `Changed outside Claude Code: ~/rm.fish, /home/user/.zshrc.${changed}` },
+      { level: 'info', message: 'Changed outside Claude Code: ~/rm.fish, /home/user/.zshrc.\nTo undo: npx devflow-kit safe-delete --disable' },
     ]);
-    expect(visible(formatSafeDeleteStatus({ ...base, changes: [failed], state: 'missing' }))).toEqual([warning]);
+    expect(visible(formatSafeDeleteStatus({ ...base, changes: [failed], states: ['unreadable'] }))).toEqual([warning]);
+  });
+
+  it('names only the current file when another file cannot be read', () => {
+    const partial = { ...base, showCurrent: true, profilePaths: [profilePath, '/home/u/.zshrc'], states: ['current', 'unreadable'] } as const;
+    expect(visible(formatSafeDeleteStatus(partial))).toEqual([
+      { level: 'warn', message: 'Safe-delete: could not check ~/.zshrc.' },
+      { level: 'info', message: 'Safe-delete already configured in ~/.bashrc' },
+    ]);
   });
 
   it('a re-init over the current block says it is already configured, and nothing else', () => {
     for (const interactive of [false, true]) {
-      expect(visible(formatSafeDeleteStatus({ ...base, interactive, state: 'current' })), String(interactive)).toEqual([
+      expect(visible(formatSafeDeleteStatus({ ...base, interactive, showCurrent: true, states: ['current'] })), String(interactive)).toEqual([
         { level: 'info', message: 'Safe-delete already configured in ~/.bashrc' },
       ]);
     }
   });
 
   it('says nothing after the user declined the prompt, or when the shell has no profile init can write', () => {
-    expect(formatSafeDeleteStatus({ ...base, interactive: true, state: 'missing' })).toEqual([]);
+    expect(formatSafeDeleteStatus({ ...base, interactive: true, states: ['missing'] })).toEqual([]);
     expect(formatSafeDeleteStatus({ ...base, profilePaths: [] })).toEqual([]);
     expect(formatSafeDeleteStatus({ ...base, interactive: true, profilePaths: [] })).toEqual([]);
   });

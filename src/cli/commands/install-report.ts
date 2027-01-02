@@ -49,7 +49,9 @@ export function formatInitArchiveUnavailable(error: ArchiveBundleError, staysOn:
     : off.length <= 77 ? off : `${archiveOffLine}\n${reason}` }];
 }
 
-export function formatInitArchiveOutcome(outcome: 'ready' | 'not-ready' | 'no-project' | 'on' | 'off'): SummaryLine[] {
+export function formatInitArchiveOutcome(outcome: 'ready' | 'not-ready' | 'no-project' | 'on' | 'off' | 'projects-only' | 'unchecked'): SummaryLine[] {
+  if (outcome === 'unchecked') return [{ level: 'warn', message: `${ARCHIVE_NAME}: init could not check consent.` }];
+  if (outcome === 'projects-only') return [{ level: 'info', message: `${ARCHIVE_NAME}: on for some projects only.` }];
   if (outcome === 'off') {
     return [{ level: 'info', message: `${archiveOffLine}\nTo turn it on: ${INIT_SETTINGS.archive.command}` }];
   }
@@ -233,15 +235,15 @@ export function formatSafeDeletePath(file: string, homeDir: string): string {
  *
  * Pure function — returns lines, logs nothing.
  *
- * @param state - The blocks before this run, or null when no profile was checked
- *   (the trash command is missing, or no shell has a profile init writes).
+ * @param states - The final states, in profile path order; empty when no profile was checked.
  * @param changes - What this run did to each profile; empty when it left them alone.
  */
 export function formatSafeDeleteStatus(input: {
   readonly interactive: boolean;
   readonly homeDir: string;
   readonly changes: readonly (ProfileChange | ProfileRemoval)[];
-  readonly state: SafeDeleteState | null;
+  readonly states: readonly SafeDeleteState[];
+  readonly showCurrent?: boolean;
   readonly partial?: boolean;
   readonly available: boolean;
   readonly profilePaths: readonly string[];
@@ -274,16 +276,25 @@ export function formatSafeDeleteStatus(input: {
       ...(installed.length > 0 ? [`Changed outside Claude Code: ${installed.join(', ')}.`] : []),
       ...(upgraded.length > 0 ? [`Safe-delete upgraded in ${upgraded.join(', ')}.`] : []),
     ];
+    const failed = new Set(input.changes.filter(change => change.kind === 'failed').map(change => change.profilePath));
+    const current = profilePaths.filter((file, i) => input.states[i] === 'current' && !failed.has(file));
+    for (const [i, file] of profilePaths.entries()) {
+      if (input.states[i] === 'unreadable' && !failed.has(file)) {
+        outcomes.push({ level: 'warn', message: `Safe-delete: could not check ${displayPath(file)}.` });
+      }
+    }
     if (changed.length > 0) {
-      outcomes.push({ level: 'info', message: `${changed.join('\n')} Now rm moves files to the trash.\n` +
-        'It works in new terminals and new Claude Code sessions.\n' +
+      const coverage = current.length === profilePaths.length
+        ? ' Now rm moves files to the trash.\nIt works in new terminals and new Claude Code sessions.' : '';
+      outcomes.push({ level: 'info', message: `${changed.join('\n')}${coverage}\n` +
         `To undo: ${color.cyan('npx devflow-kit safe-delete --disable')}` });
+    } else if (current.length > 0 && (input.showCurrent || outcomes.length > 0)) {
+      outcomes.push({ level: 'info', message: `Safe-delete already configured in ${current.map(displayPath).join(' and ')}` });
     }
     if (input.partial) {
       outcomes.push({ level: 'info', message: `Safe-delete is in some shell files. To add it to the others, run: ${color.cyan(INIT_SETTINGS.safeDelete.command)}` });
     }
     if (outcomes.length > 0) return outcomes;
-    if (input.state === 'current') return [{ level: 'info', message: `Safe-delete already configured in ${profilePaths.map(displayPath).join(' and ')}` }];
   }
   if (input.available || info.installHint === null) return [];
   if (!input.interactive) {

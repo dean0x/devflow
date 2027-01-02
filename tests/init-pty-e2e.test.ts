@@ -677,6 +677,22 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
   }, TIMEOUT);
 
   it.each([
+    ['on for some projects only', JSON.stringify(ARCHIVE_PROJECT_ONLY)],
+    ['init could not check consent', '{ invalid consent'],
+  ])('reports archive %s if machine enable does not complete', async (outcome, body) => {
+    const sandbox = sandboxForTest();
+    stageArchive(sandbox);
+    const result = await runInitTerminal(sandbox, question => {
+      if (question === SETUP) saveConsent(sandbox, body);
+      return answers('Recommended')(question);
+    }, [], ARCHIVE_READY);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(readFileSync(consentPath(sandbox), 'utf8')).toBe(body);
+    expect.soft(result.output).not.toContain(`${ARCHIVE_NAME}: off.`);
+    expect(result.output).toContain(`${ARCHIVE_NAME}: ${outcome}.`);
+  }, TIMEOUT);
+
+  it.each([
     ['old-node', 'It needs Node.js 22.22 or later.'],
     ['missing', 'Its package is not installed.'],
   ] as const)('finishes setup without an archive question when unavailable: %s', async (lessons, reason) => {

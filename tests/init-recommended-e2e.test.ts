@@ -430,6 +430,59 @@ describe('init --recommended in a terminal', () => {
     expect(readManifest().features.flags).not.toHaveProperty('tui');
   }, TEST_MS);
 
+  it.each([false, true])('handles routing with unreadable user settings (requested: %s)', enabled => {
+    initInTerminal('--recommended');
+    const proxyPath = path.join(home, '.devflow', 'proxy.json');
+    const proxy = JSON.stringify({ enabled: true, port: 49123 });
+    writeFileSync(proxyPath, proxy);
+
+    const result = runNode(['-r', faultPreload, CLI, 'init', '--recommended', enabled ? '--proxy' : '--no-proxy'], repo, 'read-user');
+
+    expect(result.status, result.out).toBe(0);
+    expect(readManifest().features.proxy).toBe(enabled);
+    expect(readManifest().features.proxyPending).toBe(enabled ? true : undefined);
+    const saved = readFileSync(proxyPath, 'utf-8');
+    if (enabled) expect(saved).toBe(proxy);
+    else {
+      expect.soft(JSON.parse(saved)).toMatchObject({ enabled: false });
+      expect(result.out).toContain('External model routing hooks and environment settings can stay in settings.json. Fix the file, then run `npx devflow-kit init --no-proxy`.');
+    }
+  }, TEST_MS);
+
+  it.each([
+    ['a read failure', 'read', '{}', 'focus', true],
+    ['a write failure', 'write', '{}', 'focus', true],
+    ['a different hand value', 'read', '{"viewMode":"verbose"}', 'verbose', false],
+  ] as const)('keeps the uninstall flag choice separate from ownership after %s', (_label, fault, repair, expected, owned) => {
+    const copyDir = path.join(home, '.devflow', 'uninstall-copy');
+    mkdirSync(copyDir, { recursive: true });
+    const manifest = makeManifest();
+    writeFileSync(path.join(copyDir, 'manifest.json'), JSON.stringify({ ...manifest, features: { ...manifest.features, flags: { 'view-mode': 'focus' } } }));
+    writeFileSync(userSettingsPath(), '{}');
+    const preload = fault === 'write' ? refuseRename(userSettingsPath()) : faultPreload;
+
+    const failed = runNode(['-r', preload, CLI, 'init', '--recommended'], repo, fault === 'read' ? 'read-user' : undefined);
+    expect(failed.status, failed.out).toBe(0);
+    expect(readManifest().features.flags).not.toHaveProperty('view-mode');
+
+    writeFileSync(userSettingsPath(), repair);
+    initInTerminal('--recommended');
+    expect(JSON.parse(readFileSync(userSettingsPath(), 'utf-8'))).toMatchObject({ viewMode: expected });
+    expect(readManifest().features.flags['view-mode']).toBe(owned ? 'focus' : 'default');
+    expect(readManifest().features).not.toHaveProperty('pendingRestoredFlags');
+  }, TEST_MS);
+
+  it('reports a custom status line instead of listing the Devflow status line as on', () => {
+    const statusLine = { type: 'command', command: 'my-status-line' };
+    writeFileSync(userSettingsPath(), JSON.stringify({ statusLine }));
+
+    const out = initInTerminal('--recommended', '--verbose');
+
+    expect(JSON.parse(readFileSync(userSettingsPath(), 'utf-8'))).toMatchObject({ statusLine });
+    expect.soft(out).not.toMatch(/On: [^\n]*status line|HUD enabled/);
+    expect(out).toContain('Init kept your status line. To replace it: npx devflow-kit hud --enable');
+  }, TEST_MS);
+
   it('reapplies saved flags after repair without claiming new flags during the skip', () => {
     initInTerminal('--recommended');
     const manifest = readManifest();

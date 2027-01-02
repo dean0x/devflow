@@ -100,6 +100,8 @@ export interface ManifestData {
      * Old string[] manifests are auto-migrated via migrateLegacyFlagsToRecord on read.
      */
     flags: FlagsRecord;
+    /** Flag choices from an uninstall copy that init has not yet applied. */
+    pendingRestoredFlags?: FlagsRecord;
     /**
      * Security deny list location. 'user' = ~/.claude/settings.json,
      * 'managed' = system-level managed settings, 'none' = not installed.
@@ -356,6 +358,9 @@ export async function readManifest(
 
     // D39: sanitize all values; block prototype pollution keys.
     const sanitizedFlags = sanitizeFlagsRecord(parsedFlags);
+    const pending = features.pendingRestoredFlags;
+    const pendingRestoredFlags = pending !== null && typeof pending === 'object' && !Array.isArray(pending)
+      ? sanitizeFlagsRecord(pending as FlagsRecord) : {};
 
     // needsHeal when any legacy artifact is present on disk. The curation pair is a
     // defect unless BOTH current keys are present and equal to the resolved value
@@ -393,6 +398,7 @@ export async function readManifest(
         curation,
         rules: typeof features.rules === 'boolean' ? features.rules : true,
         flags: sanitizedFlags,
+        ...(Object.keys(pendingRestoredFlags).length > 0 ? { pendingRestoredFlags } : {}),
         // knownFlags and viewMode are NOT carried into the result.
         // - knownFlags: its semantic (which flags are "known") is encoded in
         //   FlagsRecord key-presence (present key = known, absent = new/adopt-on-seed).
