@@ -159,6 +159,16 @@ describe('init --recommended in a terminal', () => {
     expect(readManifest().features).toMatchObject({ hud: saved.features.hud, ambient: saved.features.ambient });
   }, TEST_MS);
 
+  it('keeps working memory off as requested after a settings write fails', () => {
+    initInTerminal('--recommended', '--memory');
+    expect(readManifest().features.memory).toBe(true);
+    const settings = readFileSync(userSettingsPath(), 'utf-8');
+    const result = runNode(['-r', refuseRename(userSettingsPath()), CLI, 'init', '--no-memory']);
+    expect(result.out).toContain('Settings write refused');
+    expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
+    expect(readManifest().features.memory).toBe(false);
+  }, TEST_MS);
+
   it('exits 1 and keeps the file if it cannot remove the deny list from user settings', () => {
     initWithNoTerminal('--security', 'user');
     const settings = readFileSync(userSettingsPath(), 'utf-8');

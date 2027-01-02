@@ -2634,8 +2634,9 @@ export const initCommand = new Command('init')
       });
       // If a write failed, the old hooks and status line still apply. An unreadable
       // file takes the separate retry path and keeps the requested choices.
+      // The memory hooks read the manifest, so a choice to turn memory off always applies.
       const unchangedHooks = canConfigureUserSettings && !settingsSucceeded && liveManifest !== null
-        ? { ambient: liveManifest.features.ambient, memory: liveManifest.features.memory, hud: liveManifest.features.hud }
+        ? { ambient: liveManifest.features.ambient, memory: liveManifest.features.memory && memoryEnabled, hud: liveManifest.features.hud }
         : {};
       const manifestData = {
         version,
