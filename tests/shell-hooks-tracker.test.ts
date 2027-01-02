@@ -634,10 +634,11 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     }
   });
 
-  it('a truncated manifest takes nothing else down: Section 1 still emits (EC-09)', () => {
-    // Section 1 reads the manifest's curation switch; garbage there must not take
-    // the rest of the hook down with it.
+  it('a truncated manifest takes only curation down: Section 3 still emits (EC-09)', () => {
+    // Section 1 reads the manifest's curation switch, so garbage there turns it off.
+    // It must not take the rest of the hook down with it.
     seedTracker(homeDir, { rawManifest: '{' });
+    fs.writeFileSync(sentinelOf(homeDir), 'jira\n');
     fs.mkdirSync(path.join(tmpDir, '.devflow', 'curation'), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, '.devflow', 'curation', 'decisions.md'),
@@ -647,8 +648,8 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     const { stdout, exitCode } = run();
     expect(exitCode).toBe(0);
     const ctx = contextOf(stdout);
-    expect(ctx).toContain('PROJECT DECISIONS');
-    expect(ctx).not.toContain(BANNER);
+    expect(ctx).not.toContain('PROJECT DECISIONS');
+    expect(ctx).toContain(BANNER);
   });
 
   it('an unreadable sentinel (mode 000) is no provider: no directive, exit 0', () => {
