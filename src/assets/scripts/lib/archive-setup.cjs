@@ -4,6 +4,7 @@ const { isUtf8 } = require('node:buffer');
 const { spawnSync } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
+const { homedir } = require('node:os');
 const path = require('node:path');
 const consent = require('./archive-consent.cjs');
 const runtime = require('./archive-runtime.cjs');
@@ -111,14 +112,15 @@ const archiveEntryPath = dir => path.join(dir, 'scripts', 'archive.mjs');
 function checkArchiveCleanupLauncher(devflowDir, oneTime) {
   try {
     const entry = archiveEntryPath(devflowDir);
+    const expected = archiveEntryPath(path.join(fs.realpathSync.native(homedir()), '.devflow'));
     const before = fs.lstatSync(entry, IF_ABSENT);
-    if (!before?.isFile() || fs.realpathSync.native(entry) !== entry) return false;
+    if (!before?.isFile() || fs.realpathSync.native(entry) !== expected) return false;
     if (!oneTime) return true;
     const unchanged = stat => stat?.isFile() && sameFile(before, stat) &&
       before.size === stat.size && before.mtimeMs === stat.mtimeMs && before.ctimeMs === stat.ctimeMs;
     const read = settings.readBoundedRegularFile(entry, 16 * 1024, false, unchanged);
     return read.kind === 'ok' && read.bytes.includes(CLEANUP_CAPABILITY) &&
-      unchanged(fs.lstatSync(entry, IF_ABSENT)) && fs.realpathSync.native(entry) === entry;
+      unchanged(fs.lstatSync(entry, IF_ABSENT)) && fs.realpathSync.native(entry) === expected;
   } catch {
     return false;
   }
@@ -359,11 +361,11 @@ function scanArchiveSessions(project, store, olderTerms, limit, onManaged) {
   }
 }
 
-function activeArchiveStore(project, purge = false) {
+function activeArchiveStore(project, cleanup = false) {
   const gitStore = inspectArchiveStore(path.join(project.key, 'archive-store'), false);
   const olderStore = inspectArchiveStore(path.join(project.root, '.archive'), true);
-  // A confirmed purge of the managed store leaves the older stand-alone store in place.
-  if (purge && gitStore.kind === 'managed' && olderStore === STAND_ALONE) return gitStore;
+  // An older stand-alone store does not stop cleanup of the managed Git store.
+  if (cleanup && gitStore.kind === 'managed' && olderStore === STAND_ALONE) return gitStore;
   if (gitStore === STAND_ALONE || olderStore === STAND_ALONE) return STAND_ALONE;
   if (gitStore === STORE_UNAVAILABLE || olderStore === STORE_UNAVAILABLE) return STORE_UNAVAILABLE;
   if (gitStore.kind === 'managed') return gitStore;
@@ -395,14 +397,14 @@ function sameManagedStore(store, current) {
     sameFile(current.before, store.before) && sameFile(current.identity, store.identity);
 }
 
-function checkArchiveCleanupStore(project, purge) {
+function checkArchiveCleanupStore(project) {
   try {
-    const store = activeArchiveStore(project, purge);
+    const store = activeArchiveStore(project, true);
     if (store === STAND_ALONE) return 'stand-alone';
     if (store === STORE_UNAVAILABLE) return 'unavailable';
     if (store.kind === 'absent') return 'none';
     const format = readStoreFormat(store);
-    return sameManagedStore(store, activeArchiveStore(project, purge)) ? format : 'unavailable';
+    return sameManagedStore(store, activeArchiveStore(project, true)) ? format : 'unavailable';
   } catch {
     return 'unavailable';
   }
@@ -557,7 +559,7 @@ const PURGED = [
 function uninstallArchiveProject(devflowDir, project, purge = false, cleanupVersion) {
   // Compatibility must not prevent an off. Check ownership before package cleanup.
   let store;
-  try { store = activeArchiveStore(project, purge); }
+  try { store = activeArchiveStore(project, true); }
   catch { store = STORE_UNAVAILABLE; }
   if (store === STAND_ALONE) return { status: 0, stdout: '', stderr: '', code: undefined };
   if (store === STORE_UNAVAILABLE) return { status: 1, stdout: '', stderr: '', code: store.code };

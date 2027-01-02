@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -196,7 +196,7 @@ function writePackage(version: string): void {
 
 function run(args: string[], opts: {
   cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string;
-  runtime?: string; wizard?: string; archiveAnswer?: 'yes' | 'no';
+  home?: string; runtime?: string; wizard?: string; archiveAnswer?: 'yes' | 'no';
   recordAtResolution?: string; lateSession?: string; manifest?: string; consentLog?: string; consentAtInstall?: string;
   replaceStore?: 'prompt' | 'copy';
 } = {}) {
@@ -205,7 +205,7 @@ function run(args: string[], opts: {
   const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
   const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, ...terminal, ...consentTrace, requireBuiltCli(), ...args]), {
     cwd: opts.cwd ?? repo,
-    env: sandboxEnv(home, {
+    env: sandboxEnv(opts.home ?? home, {
       TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : (opts.manifest ?? join(modules, '@dean0x', 'archive', 'package.json')),
       TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
       TEST_ARCHIVE_RECORD: opts.recordAtResolution ?? '',
@@ -228,7 +228,7 @@ const archiveWith = (args: string[], opts: Parameters<typeof run>[1]) => run(['a
 const out = (result: ReturnType<typeof run>) => result.stdout + result.stderr;
 const calls = (): Call[] => existsSync(join(home, 'calls'))
   ? readFileSync(join(home, 'calls'), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line) as Call) : [];
-const stored = (): { all: boolean; projects: Record<string, { state: string }> } => JSON.parse(readFileSync(consentFile, 'utf8'));
+const stored = (): { all: boolean; bundle: string; projects: Record<string, { state: string }> } => JSON.parse(readFileSync(consentFile, 'utf8'));
 const ok = (result: ReturnType<typeof run>) => expect(result.status, out(result)).toBe(0);
 const yes = ['--enable', '--project'];
 const no = ['--disable', '--project'];
@@ -510,22 +510,51 @@ fs.renameSync = (from, to) => {
     expect(existsSync(hooks())).toBe(false);
   });
 
-  it.each([true, false])('turns the project off when the machine yes cannot be saved (committed refusal: %s)', refused => {
+  it.each([
+    { refused: true, other: false },
+    { refused: true, other: true },
+    { refused: false, other: true },
+  ])('turns the project off when the machine yes cannot be saved (committed refusal: $refused, other sessions: $other)', ({ refused, other }) => {
+    writePackage('0.2.3');
     ok(archive(...yes));
-    writeSessions(true);
+    writePackage(VERSION);
+    writeSessions(other);
     if (refused) commitArchiveRefusal();
     const consent = stored();
     const entry = { state: 'no', id: sessionId, at: '2026-01-01T00:00:00.000Z' };
     const limit = 240 * 1024;
-    for (let i = 0; JSON.stringify(consent).length <= limit; i++) consent.projects[`/repo-${i}/.git`] = entry;
-    writeFileSync(consentFile, `${JSON.stringify(consent)}\n`);
+    for (let i = 0; i < 4096 && JSON.stringify(consent).length <= limit; i++) consent.projects[`/repo-${i}/.git`] = entry;
+    const bytes = `${JSON.stringify(consent)}\n`;
+    expect(Buffer.byteLength(bytes)).toBeGreaterThan(limit);
+    expect(Buffer.byteLength(bytes)).toBeLessThan(256 * 1024);
+    writeFileSync(consentFile, bytes);
     const before = calls().length;
 
     const result = archive('--enable');
 
     expect(result.status).toBe(1);
-    expect(stored().all).toBe(false);
-    expect(stored().projects[key()]?.state).toBe('no');
+    expect(out(result)).toContain('Could not save archive consent (INVALID_CHANGE).');
+    const { all, bundle, projects } = stored();
+    expect({ all, bundle }).toEqual({ all: false, bundle: '0.2.3' });
+    expect(projects[key()]?.state).toBe('no');
+    expect(calls().slice(before)).toEqual([{ args: ['uninstall'], state: 'no', cwd: repo, file: consentFile }]);
+    expect(existsSync(hooks())).toBe(false);
+    if (other) expect(sessionBytes(sessionStem('other'))).toEqual(['Other session', '{}']);
+  });
+
+  it('turns the project off for other sessions when the new bundle cannot be copied', () => {
+    writePackage('0.2.3');
+    ok(archive(...yes));
+    writeSessions(true);
+    writePackage(VERSION);
+    mkdirSync(join(modules, '@dean0x', 'archive', 'dist', 'extra'));
+    const before = calls().length;
+
+    const result = archive('--enable');
+
+    expect(result.status).toBe(1);
+    expect(out(result)).toContain('ARCHIVE_COPY_FAILED');
+    expect(stored()).toMatchObject({ all: false, bundle: '0.2.3', projects: { [key()]: { state: 'no' } } });
     expect(calls().slice(before)).toEqual([{ args: ['uninstall'], state: 'no', cwd: repo, file: consentFile }]);
     expect(existsSync(hooks())).toBe(false);
     expect(sessionBytes(sessionStem('other'))).toEqual(['Other session', '{}']);
@@ -557,6 +586,34 @@ fs.renameSync = (from, to) => {
     expect(stored().projects[key()]?.state).toBe('no');
     expect(existsSync(hooks())).toBe(true);
     expect(calls()).toHaveLength(before);
+  });
+
+  it.each([
+    { command: 'project disable', args: ['archive', ...no], managed: true },
+    { command: 'full uninstall', args: ['uninstall', '--keep-docs', '--yes'], managed: true },
+    { command: 'project disable of a stand-alone store', args: ['archive', ...no], managed: false },
+  ])('keeps the older stand-alone store on $command', ({ args, managed }) => {
+    mkdirSync(join(home, '.claude'));
+    ok(args[0] === 'uninstall' ? run([...init, '--archive']) : archive(...yes));
+    if (!managed) rmSync(join(key(), 'archive-store'), { recursive: true });
+    const older = join(repo, '.archive');
+    mkdirSync(older);
+    writeFileSync(join(older, 'project.json'), JSON.stringify({ ...PROJECT_RECORD, project_id: 'stand-alone' }));
+    writeFileSync(join(older, 'data'), Buffer.from([0, 255, 10]));
+    const snapshot = () => readdirSync(older).sort().map(name => [name, readFileSync(join(older, name))]);
+    const before = snapshot();
+    const hookBytes = readFileSync(hooks());
+    const beforeCalls = calls().length;
+    const enable = archive(...yes);
+    expect(enable.status).toBe(1);
+    expect(out(enable)).toContain('stand-alone archive');
+
+    ok(run(args));
+
+    expect(snapshot()).toEqual(before);
+    expect(existsSync(hooks())).toBe(!managed);
+    if (!managed) expect(readFileSync(hooks())).toEqual(hookBytes);
+    expect(calls().slice(beforeCalls).map(call => call.args)).toEqual(managed ? [['uninstall']] : []);
   });
 
   it('opens a managed store with the new Archive even when a session entry is a link', () => {
@@ -1232,6 +1289,27 @@ esac
     expect(result.stdout).toBe('');
     expect(stored().projects[key()]?.state).toBe('no');
     expect(calls()).toEqual(before);
+  });
+
+  it.each([false, true])('cleans up through a link above HOME only (link below HOME: %s)', linkedScripts => {
+    ok(archive(...yes));
+    const alias = join(root, 'parent-link');
+    symlinkSync(root, alias);
+    const scripts = join(devflow, 'scripts');
+    if (linkedScripts) {
+      const moved = join(home, 'moved-scripts');
+      renameSync(scripts, moved);
+      symlinkSync(moved, scripts);
+    }
+    const before = calls().length;
+
+    const result = archiveWith(no, { home: join(alias, 'home') });
+
+    expect(stored().projects[key()]?.state).toBe('no');
+    expect(result.status, out(result)).toBe(linkedScripts ? 1 : 0);
+    if (linkedScripts) expect(out(result)).toContain('The installed archive launcher is not available.');
+    expect(existsSync(hooks())).toBe(linkedScripts);
+    expect(calls().slice(before).map(call => call.args)).toEqual(linkedScripts ? [] : [['uninstall']]);
   });
 
   it('saves off with manual steps when DevFlow cannot check the archive store', () => {

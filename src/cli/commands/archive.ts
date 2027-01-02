@@ -240,7 +240,7 @@ export async function enableArchive(ctx: ArchiveContext, options: {
   }
   const version = installArchiveBundle(ctx.dir, source.value);
   if (!version.ok) {
-    if (block && project.ok && policy.value === 'forbidden' && machineEnable) stopForOtherSessions(ctx, project.value, block);
+    if (block && project.ok && machineEnable) stopForOtherSessions(ctx, project.value, block);
     return notEnabled(archiveError(ctx, version.error));
   }
   if (options.showDisclosure && (!projectOnly || policy.value !== 'forbidden')) {
@@ -257,7 +257,10 @@ export async function enableArchive(ctx: ArchiveContext, options: {
         keepProjectOff: () => true,
       });
       if (!showChange(ctx, change)) {
-        if (block) stopForOtherSessions(ctx, project.value, block);
+        if (block?.kind === 'other-sessions') stopForOtherSessions(ctx, project.value, block);
+        else if (showChange(ctx, ctx.consent.projectForbidden(ctx.dir, key)) && saved?.projects[key]?.state === 'on') {
+          await cleanup(ctx, key, false, {}, async () => source);
+        }
         return notEnabled(1);
       }
       if (block) stopForOtherSessions(ctx, project.value, block, undefined, true);
@@ -576,7 +579,7 @@ async function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options
   const project = ctx.setup.resolveArchiveProject(root);
   if (!project.ok) return problem(ctx, `Archive cleanup stopped for ${echo(root)} (${project.error}).`);
   if (project.value.key !== key) return problem(ctx, `Archive cleanup refused a different project at ${echo(root)}.`);
-  const store = ctx.setup.checkArchiveCleanupStore(project.value, purge);
+  const store = ctx.setup.checkArchiveCleanupStore(project.value);
   const reportStores = (stores = retainedArchiveStores(project.value)) => {
     const storeStays = options.retainedStoreMessage ?? (purge || store === 'stand-alone'
       ? (retained: RetainedArchiveStore) => `The store stays: ${formatArchiveStore(retained)}.` : storeStaysAfterDisable);
@@ -612,7 +615,7 @@ async function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options
   if (!purgeTargetIsCurrent()) return cleanupChanged(ctx, NO_PURGE_TARGET);
   const choice = readChoice();
   if (options.stillHeld?.() === false || choice?.bundle !== saved || choice?.projects[key]?.state === 'on' ||
-    inspectArchiveProjectPath(key) !== 'ready' || ctx.setup.checkArchiveCleanupStore(project.value, purge) !== store) {
+    inspectArchiveProjectPath(key) !== 'ready' || ctx.setup.checkArchiveCleanupStore(project.value) !== store) {
     return cleanupChanged(ctx, `Archive cleanup stopped for ${echo(root)}. The project or archive consent changed. Run the command again.`);
   }
   if (!version.ok && options.confirmedPurgeTarget !== undefined) return failedToStart(version.reason);

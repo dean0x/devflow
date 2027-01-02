@@ -227,7 +227,7 @@ Devflow passes each other command to the archive, for example `devflow archive r
 
 **Version 4.0.0.** Version 4.0.0 removes working memory, curation and ambient mode. The old working memory command is `devflow memory`. For Unified long-term memory, run `devflow archive --enable`. Keep the old folder to keep its entries.
 
-**Way back.** `npx devflow-kit archive --disable` saves the off choice before it removes Devflow's project hooks. It keeps each store and prints its path and size. The hooks and store of a stand-alone Archive stay. Devflow lists an older `.archive/` store only if it has an archive project record.
+**Way back.** `npx devflow-kit archive --disable` saves the off choice before it removes Devflow's project hooks. It keeps each store and prints its path and size. If the project uses only a stand-alone Archive, its hooks and store stay. If a managed Git store and an older stand-alone store both exist, Devflow removes its own hooks and keeps both stores. Devflow lists an older `.archive/` store only if it has an archive project record.
 
 If the saved copy is damaged or cannot read the store format, Devflow uses the packaged copy if it fits. It does not change the saved version. Cleanup can change a store from format 1 to format 2. Devflow tells you before it calls Archive.
 

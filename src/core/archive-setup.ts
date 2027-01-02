@@ -63,7 +63,7 @@ export interface ArchiveSetupModule {
   setupArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveSetupResult;
   uninstallArchiveProject(devflowDir: string, project: ArchiveProject, purge?: boolean, cleanupVersion?: string): ArchiveRun;
   archivePurgeTarget(project: ArchiveProject, dir: string): ArchivePurgeTarget | undefined;
-  checkArchiveCleanupStore(project: ArchiveProject, purge: boolean): 'none' | 'legacy' | 'newer' | 'unavailable' | 'stand-alone';
+  checkArchiveCleanupStore(project: ArchiveProject): 'none' | 'legacy' | 'newer' | 'unavailable' | 'stand-alone';
   checkArchiveCleanupLauncher(devflowDir: string, oneTime: boolean): boolean;
   listArchiveSetupMarkers(devflowDir: string): Result<
     { readonly live: readonly string[]; readonly stale: readonly string[] }, 'SETUP_MARKERS_UNAVAILABLE'
