@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
+- **Uninstall keeps your own files.** It names your files that it finds in Devflow folders. If a check stops the preview, it shows why instead of a removal list.
+- **Uninstall saves and names changed Devflow files.** It also saves old Devflow skill folders and some files that `init` built. If a copy fails, uninstall stops before it changes the install. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list.
 
 ---
 

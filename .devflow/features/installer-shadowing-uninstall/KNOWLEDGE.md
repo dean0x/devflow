@@ -43,7 +43,7 @@ Uninstall is the inverse of the install pipeline plus a boundary around what is 
 ## Exports and Detection
 
 - `removeAllDevFlow`, `removeSelectedPlugins`, `refreshRetainedCommandsAndAgents`, `isDevFlowInstalled`, `enumerateUserDevFlowContent`, `removeDevFlowInstallArtifacts`, `installArtifactPaths`, `enumerateDryRunExtras`, `sweepDevflowNamespaces`, `resolveDevflowDirCleanup`, `resolveProjectDataCleanup`, `resolveProjectDataPlan`, `partitionProjectData`, the phase runners and `userContentPaths` are all exported for direct testing.
-- **`isDevFlowInstalled(claudeDir)`** detects via `commands/devflow/` (exists), OR `agents/devflow/` (exists), OR any `devflow:`-prefixed skill dir in `skills/`. Keying off `commands/devflow/` alone misses commandless-plugin installs where agents and skills are still present.
+- **`isDevFlowInstalled(claudeDir)`** checks the uninstall plan's current and retired names for commands, agents and skills. Empty folders, personal files and an install record alone do not count.
 
 ## Scope: One Install, Legacy Local Cleanup (`D-SCOPE-RETIRED`, `D-LEGACY-LOCAL-CLEANUP`)
 
@@ -85,7 +85,7 @@ Extracted from the `.action()` body for independent testability:
 
 ## Exact Ownership of Hooks and HUD (`D-EXACT-HOOK-OWNER`, `D-HUD-EXACT-OWNER`)
 
-Every stripper `removeScopeSettings` calls on `settings.json` (`removeAmbientHook`, `removeMemoryHooks`, `removeCaptureHooks`, `removeDreamHook`, `removeContextHook`, `applyProxyTeardownToSettings`) identifies devflow's hooks through `src/targets/claude-code/hooks.ts` — the command ENDS in `/scripts/hooks/run-hook <marker>` (or a named legacy ending) — and removes single hooks, so a user hook that mentions a marker word, and a devflow hook's siblings in its matcher group, survive uninstall. `isDevFlowStatusLine` (`src/cli/commands/hud.ts`) claims a statusLine only when its command ends in `/.devflow/scripts/hud.sh` or the legacy `/.devflow/scripts/statusline.sh`. init's settings pass (`addHudStatusLine` / `removeHudStatusLine`), `init --hud-only`, `hud --enable/--disable` and uninstall's `removeScopeSettings` all converge through it, so a foreign statusLine (for example `~/.claude/statusline.sh`, `/opt/devflow/...`) survives each (`tests/hud.test.ts`, TP-23).
+Every stripper `removeScopeSettings` calls on `settings.json` (`removeAmbientHook`, `removeMemoryHooks`, `removeCaptureHooks`, `removeDreamHook`, `removeContextHook`, `applyProxyTeardownToSettings`) identifies devflow's hooks through `src/targets/claude-code/hooks.ts` — the command ENDS in `/scripts/hooks/run-hook <marker>` (or a named legacy ending) — and removes single hooks, so a user hook that mentions a marker word, and a devflow hook's siblings in its matcher group, survive uninstall. `isDevFlowStatusLine` (`src/cli/commands/hud.ts`) claims a statusLine only when its command ends in `/.devflow/scripts/hud.sh` or the legacy `/.devflow/scripts/statusline.sh`. init's settings pass (`addHudStatusLine` / `removeHudStatusLine`), `init --hud-only`, `hud --enable/--disable` and uninstall's `removeScopeSettings` all converge through it, so a foreign statusLine (for example `~/.claude/statusline.sh`, `/opt/devflow/...`) survives each (`tests/hud.test.ts`, TP-23). Only older command forms use the suffix rules alone. A quoted Windows command needs exact arguments and an exact script path under this install or a single, absolute `.devflow` root.
 
 ## Managed Security Deny-List Removal (`security.ts`, `D-MANAGED-REMOVAL-REMEDY`)
 
