@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
-import { formatDefaultSwitchLines, unsavedManifestLines } from '../src/cli/commands/install-report.js';
+import { formatDefaultSwitchLines, otherInitSettingsUnchanged, unsavedManifestLines } from '../src/cli/commands/install-report.js';
 import { readManifest, type ManifestData } from '../src/core/manifest.js';
 import { makeManifest } from './helpers.js';
 
@@ -72,6 +72,45 @@ describe('formatDefaultSwitchLines', () => {
       security: 'managed', compliance: { enabled: true, frameworks: ['gdpr'] },
     });
     expect(formatDefaultSwitchLines({ ...REINIT, saved })).toEqual([]);
+  });
+});
+
+describe('otherInitSettingsUnchanged', () => {
+  const prior = { ...REINIT.saved, rules: true };
+  const input = {
+    ask: 'new', askedSetting: true, prior, saved: { ...prior, rules: false },
+    writesSucceeded: true, answeredSettings: new Set(['rules']), answeredFlags: false,
+    askedCommands: false, pluginsUnchanged: true, denyListChanged: false, safeDeleteChanged: false,
+  } as const;
+
+  it('allows a change to an answered setting', () => {
+    expect(otherInitSettingsUnchanged(input)).toBe(true);
+  });
+
+  it('rejects a change to a setting without an answer', () => {
+    expect(otherInitSettingsUnchanged({ ...input, saved: { ...input.saved, hud: !prior.hud } })).toBe(false);
+  });
+
+  it('rejects a failed write', () => {
+    expect(otherInitSettingsUnchanged({ ...input, writesSucceeded: false })).toBe(false);
+  });
+
+  it('allows a change to the flag record after the new flags question', () => {
+    const saved = { ...prior, flags: { ...prior.flags, 'tool-search': false } };
+    const flagsOnly = { ...input, saved, askedSetting: false, answeredFlags: true };
+    expect(otherInitSettingsUnchanged(flagsOnly)).toBe(true);
+    expect(otherInitSettingsUnchanged({ ...flagsOnly, askedSetting: true, answeredFlags: false })).toBe(false);
+  });
+
+  it('allows a change to the plugin selection only after the new commands question', () => {
+    const commandsOnly = { ...input, saved: prior, askedSetting: false, pluginsUnchanged: false, askedCommands: true };
+    expect(otherInitSettingsUnchanged(commandsOnly)).toBe(true);
+    expect(otherInitSettingsUnchanged({ ...commandsOnly, askedSetting: true, askedCommands: false })).toBe(false);
+  });
+
+  it('uses the setting ID for a manifest key with a different name', () => {
+    const saved = { ...prior, gateLevel: 'full' };
+    expect(otherInitSettingsUnchanged({ ...input, saved, answeredSettings: new Set(['gate-level']) })).toBe(true);
   });
 });
 

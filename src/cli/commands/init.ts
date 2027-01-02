@@ -2,7 +2,6 @@ import { Command, Option } from 'commander';
 import { existsSync, promises as fs } from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
-import { isDeepStrictEqual } from 'node:util';
 import { escapeName } from '../../targets/claude-code/install-backup.js';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
@@ -27,7 +26,7 @@ import { realGlobalTuningMoveIO, realProjectLedgerMoveIO } from './curation-move
 import { describeEchoedValue } from '../../core/echo-value.js';
 import { installViaFileCopy, installScripts, type InstallReport } from '../../targets/claude-code/installer.js';
 import { logSummaryLines, openBackupSession, runWithLateBackupReport } from './backup-session.js';
-import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatMissingLanguages, formatInitResult, formatInitReady, CUSTOMIZE_INIT, isPluginListUnchanged, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
+import { formatClaudeignoreNotice, formatDefaultSwitchLines, initFlowNoticeDue, formatFlagSettingsLine, formatKeptLegacySkills, formatLinksSummary, formatNewCommandLine, formatNewFlagLine, formatNewSettingLine, formatOverlaySummary, formatSafeDeleteStatus, formatSkillScopeSummary, formatTrackerAssetSummary, formatInitDenyList, formatInitSettingsSkip, formatInitArchiveOutcome, formatInitArchiveUnavailable, formatMissingLanguages, formatInitResult, formatInitReady, CUSTOMIZE_INIT, isPluginListUnchanged, otherInitSettingsUnchanged, sameInitFeatures, REJECTED_MANIFEST_WARNING, unsavedManifestLines, type ManifestSwitchSnapshot, type SummaryLine } from './install-report.js';
 import { mergeLinkReports, newLinkReport, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { sweepLegacySkillFolders } from '../../targets/claude-code/legacy-sweep.js';
 import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/claude-code/rules-folder.js';
@@ -1039,12 +1038,6 @@ async function installedInitCommands(claudeDir: string, commands: readonly strin
   return present.filter(command => command !== null);
 }
 
-function sameInitFeatures(prior: ManifestData['features'], saved: ManifestData['features']): boolean {
-  const defined = (features: ManifestData['features']) =>
-    Object.fromEntries(Object.entries(features).filter(([, value]) => value !== undefined));
-  return isDeepStrictEqual(defined(prior), defined(saved));
-}
-
 async function reportClaudeignoreIfPresent(root: string): Promise<void> {
   const file = await fs.stat(path.join(root, '.claudeignore')).catch(() => undefined);
   if (file?.isFile()) logSummaryLines(formatClaudeignoreNotice());
@@ -1464,16 +1457,33 @@ export const initCommand = new Command('init')
     const profile = resolveInitProfile(mode);
     const newItems = resolveNewInitItems(seedManifest, DEVFLOW_PLUGINS, { storedFeatures, unavailableSettings });
     const newSettingIds = new Set(newItems.settings.map(({ id }) => id));
-    const answeredSettings = new Set<string>();
-    let answeredQuestion = false;
-    const askSetting: AskInitSetting = (key, hasCliOverride = false, canRunHere = true) => {
-      const { id } = INIT_SETTINGS[key];
-      const available = canRunHere && !unavailableSettings.has(id);
-      const asks = shouldAsk({ ask, isNew: newSettingIds.has(id), hasCliOverride, canRunHere: available });
-      if (asks) answeredQuestion = true;
-      if (asks || (available && hasCliOverride)) answeredSettings.add(id);
-      return asks;
+    const savedMachineYes = priorArchive?.all === true && !archiveNeedsYes;
+    const overridesBySetting: Partial<Record<keyof typeof INIT_SETTINGS, unknown>> = {
+      archive: archiveOverride, hud: options.hud, knowledge: options.knowledge, rules: options.rules,
+      proxy: options.proxy, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel,
+      security: options.security, ambient: options.ambient, memory: options.memory,
+      curation: options.curation, behavior: options.behavior,
     };
+    const answeredSettings = new Set<string>();
+    const settingQuestions = new Set<string>();
+    for (const key of Object.keys(INIT_SETTINGS) as (keyof typeof INIT_SETTINGS)[]) {
+      const { id, question } = INIT_SETTINGS[key];
+      const hasCliOverride = overridesBySetting[key] !== undefined;
+      const available = !unavailableSettings.has(id);
+      const canRunHere = available && question && !(key === 'archive' && ask === 'new' && savedMachineYes);
+      const asks = shouldAsk({ ask, isNew: newSettingIds.has(id), hasCliOverride, canRunHere });
+      if (asks) settingQuestions.add(id);
+      if (asks || (available && hasCliOverride)) answeredSettings.add(id);
+    }
+    const askSetting = (key: Parameters<AskInitSetting>[0]) => settingQuestions.has(INIT_SETTINGS[key].id);
+    const newFlags = installSource.kind === 'new' ? [] : newItems.flags;
+    const askNewFlags = ask !== 'none' && newFlags.length > 0;
+    if (ask === 'new') {
+      // A renewed archive consent is a question, not a new setting.
+      const repeatedArchive = priorArchive?.all === true && askSetting('archive');
+      const count = settingQuestions.size + newFlags.length - Number(repeatedArchive);
+      if (count > 0) p.log.info(`${count} new ${count === 1 ? 'setting' : 'settings'} since your last install`);
+    }
     const featureSeed = profile === 'recommended' ? recommendation : startSeed.features;
     const offIfUnanswered = new Set(seedManifest === null ? [] : newItems.offIfUnanswered);
     const keepNewSwitchOff = (key: 'hud' | 'rules' | 'knowledge' | 'tdd') =>
@@ -1483,11 +1493,9 @@ export const initCommand = new Command('init')
       hud: keepNewSwitchOff('hud'), rules: keepNewSwitchOff('rules'),
       knowledge: keepNewSwitchOff('knowledge'), tdd: keepNewSwitchOff('tdd'),
     };
-    const savedMachineYes = priorArchive?.all === true && !archiveNeedsYes;
-    const archiveQuestion = (ask !== 'new' || !savedMachineYes) && askSetting('archive', archiveOverride !== undefined);
     if (savedMachineYes && archiveSource !== undefined && !options.reset) answeredSettings.add(INIT_SETTINGS.archive.id);
     const archive = await askArchiveQuestion({
-      source: archiveSource, current: priorArchive?.all, ask: archiveQuestion, isTTY,
+      source: archiveSource, current: priorArchive?.all, ask: askSetting('archive'), isTTY,
       reset: options.reset, recommended: options.recommended, recommendedAnswer,
       recommendation: archiveRecommendation, hasConsent: archiveWasOn, override: archiveOverride,
     });
@@ -1501,11 +1509,6 @@ export const initCommand = new Command('init')
 
     const routing = resolveRoutingOverride(options.proxy, p.log.warn, routingLimit);
     if (options.memory === true && memoryLimit !== null) p.log.warn(memoryLimit);
-    for (const key of ['ambient', 'memory', 'curation', 'behavior'] as const) {
-      if (options[key] !== undefined && !unavailableSettings.has(INIT_SETTINGS[key].id)) {
-        answeredSettings.add(INIT_SETTINGS[key].id);
-      }
-    }
     const { ambient: ambientEnabled, memory: memoryEnabled, curation: curationEnabled, behavior: behaviorEnabled } =
       applyCliToggles(seed, {
         ambient: options.ambient, memory: memoryLimit === null ? options.memory : false,
@@ -1522,10 +1525,9 @@ export const initCommand = new Command('init')
     // with it and writes it back to the manifest. Absent stays absent (the default list).
     const trackerServers = seed.tracker.servers;
     const requestedFlags = installSource.kind === 'rejected' ? resolveSeedFlags({}) : { ...startSeed.requestedFlags };
-    const newFlags = installSource.kind === 'new' ? [] : newItems.flags;
     const leaveFlagsUntouched = new Set<string>();
     let enableNewFlags: boolean | undefined;
-    if (ask !== 'none' && newFlags.length > 0) {
+    if (askNewFlags) {
       const answer = await askNewFlagsQuestion(newFlags);
       if (answer.kind === 'cancel') {
         p.cancel('Installation cancelled.');
@@ -1543,8 +1545,9 @@ export const initCommand = new Command('init')
       : seedInitFlags(seedSettings, requestedFlags, ownedFlags, leaveFlagsUntouched);
 
     const newCommands = seedManifest === null ? [] : newItems.commands;
+    const askNewCommands = ask === 'new' && newCommands.length > 0;
     let pluginSelection = plugins.value;
-    if (ask === 'new' && newCommands.length > 0) {
+    if (askNewCommands) {
       const answer = await askNewCommandsQuestion(newCommands);
       if (answer.kind === 'cancel') {
         p.cancel('Installation cancelled.');
@@ -1561,8 +1564,7 @@ export const initCommand = new Command('init')
       overrides: { routing, compliance: cliComplianceOverride, tracker: cliTrackerOverride, gateLevel: cliGateLevel },
     };
     const askDisplay = {
-      hud: askSetting('hud', options.hud !== undefined),
-      knowledge: askSetting('knowledge', options.knowledge !== undefined, knowledgeLimit === null),
+      hud: askSetting('hud'), knowledge: askSetting('knowledge'),
     };
 
     const display = await askDisplayQuestions(askDisplay, seed, displayOverrides, {
@@ -1575,7 +1577,7 @@ export const initCommand = new Command('init')
     }
 
     const rules = await askRulesQuestion(
-      askSetting('rules', options.rules !== undefined), seed.rules, options.rules,
+      askSetting('rules'), seed.rules, options.rules,
       hasStoredSwitch(savedSwitches, 'rules') ? seed.rules : undefined,
     );
     if (rules.kind === 'cancelled') {
@@ -1629,7 +1631,7 @@ export const initCommand = new Command('init')
     if (managedDenyDetected) disk = userDenyDetected ? 'both' : 'managed';
     const savedDeny = seedManifest?.features.security;
     let denyAnswer: SecurityMode | undefined;
-    if (askSetting('security', options.security !== undefined)) {
+    if (askSetting('security')) {
       const choice = await askDenyListQuestion(disk, savedDeny, managedFile !== null);
       if (choice.kind === 'cancel') {
         p.cancel('Installation cancelled.');
@@ -1690,8 +1692,15 @@ export const initCommand = new Command('init')
       const values = profile === 'recommended' ? 'Recommended settings' : 'default settings';
       p.log.info(`No terminal: Devflow asks nothing and uses the ${values}.`);
     }
-    const quiet = overSaved && !verbose;
-    const s = quiet ? { start(_message: string) {}, stop(_message?: string) {}, message(_message: string) {} } : p.spinner();
+    const s = showDetails ? p.spinner() : {
+      start(_message: string) {},
+      message(_message: string) {},
+      stop(message?: string, code?: number) {
+        if (!message) return;
+        if (code) p.log.error(message);
+        else p.log.info(message);
+      },
+    };
     s.start('Installing');
     if (upgrade?.isUpgrade) {
       s.message(`Upgrading from v${upgrade.previousVersion} to v${version}`);
@@ -1705,7 +1714,7 @@ export const initCommand = new Command('init')
     try {
       await fs.access(claudeDir);
     } catch {
-      s.stop('Installation failed');
+      s.stop('Installation failed', 1);
       p.log.error(`Claude Code not detected at ${claudeDir}`);
       p.log.info('Install from: https://claude.ai/download');
       process.exit(1);
@@ -1739,7 +1748,7 @@ export const initCommand = new Command('init')
     // be built, init changes nothing.
     const openedBackups = await openBackupSession({ claudeDir, devflowDir });
     if (!openedBackups.ok) {
-      s.stop('Installation failed');
+      s.stop('Installation failed', 1);
       p.log.error(openedBackups.message);
       process.exit(1);
     }
@@ -1830,7 +1839,7 @@ export const initCommand = new Command('init')
         backups,
       });
     } catch (error) {
-      s.stop('Installation failed');
+      s.stop('Installation failed', 1);
       p.log.error(`${error}`);
       p.log.info(INCOMPLETE_INSTALL_HELP);
       // A file the install moved aside before it failed is named now: nothing runs after the exit.
@@ -2659,7 +2668,6 @@ export const initCommand = new Command('init')
       saved: { ...savedFeatures, ambient: settingsSucceeded && savedFeatures.ambient },
     }));
 
-
     // CLAUDE.md import audit (D-CLAUDE-MD-IMPORT-AUDIT, D-AUDIT-STAMP): after the install, on
     // both paths, through claudeMdAuditStep. Global roots always; the project's roots when init
     // runs inside a git repository that is not HOME, at its toplevel. The stamp is written here,
@@ -2680,13 +2688,20 @@ export const initCommand = new Command('init')
     const safeDeleteFailed = safeDeleteChanges.some(change => change.kind === 'failed');
     const safeDeleteOn = finalSafeDeleteStates.some(state => state === 'current' || state === 'outdated');
     const requestedNewCommands = ask !== 'none' && newCommands.length > 0;
-    const settingsUnchanged = installSource.kind === 'saved' && existingManifest !== null &&
-      !askPlugins && !answeredQuestion && enableNewFlags === undefined && !requestedNewCommands &&
-      archiveOverride === undefined && (archiveSucceeded || answers.archive.kind === 'unavailable') &&
+    const askedSetting = settingQuestions.size > 0;
+    const answeredFlags = enableNewFlags !== undefined;
+    const safeDeleteChanged = safeDeleteChanges.some(change => change.kind === 'installed' || change.kind === 'removed');
+    const writesSucceeded = (archiveSucceeded || answers.archive.kind === 'unavailable') &&
       saved && installedSettings?.ok === true && settingsSucceeded && trackerLifecycle.converged && projectConfigSucceeded && gitignore !== 'failed' &&
-      securitySucceeded && denyFilesChecked && variantConverge.converged && !safeDeleteFailed &&
-      !denyListChanged && !safeDeleteChanges.some(change => change.kind === 'installed' || change.kind === 'removed') &&
-      pluginListUnchanged && sameInitFeatures(existingManifest.features, savedFeatures);
+      securitySucceeded && denyFilesChecked && variantConverge.converged && !safeDeleteFailed;
+    const priorFeatures = installSource.kind === 'saved' ? existingManifest?.features ?? null : null;
+    const settingsUnchanged = priorFeatures !== null && !askPlugins && !askedSetting && !answeredFlags && !requestedNewCommands &&
+      archiveOverride === undefined && writesSucceeded && !denyListChanged && !safeDeleteChanged &&
+      pluginListUnchanged && sameInitFeatures(priorFeatures, savedFeatures);
+    const otherSettingsUnchanged = otherInitSettingsUnchanged({
+      ask, askedSetting, prior: priorFeatures, saved: savedFeatures, writesSucceeded, answeredSettings, answeredFlags,
+      askedCommands: askNewCommands, pluginsUnchanged: pluginListUnchanged, denyListChanged, safeDeleteChanged,
+    });
 
     if (overSaved) {
       const current = escapeName(version);
@@ -2695,7 +2710,9 @@ export const initCommand = new Command('init')
       else if (installSource.kind === 'saved' && upgrade?.isUpgrade && upgrade.previousVersion !== null) {
         status = `Updated from ${escapeName(upgrade.previousVersion)} to ${current}`;
       } else if (installSource.kind === 'saved' && upgrade?.isSameVersion) status = `Installed again: ${current}`;
-      const next = settingsUnchanged ? 'Settings unchanged. To change:' : 'To change settings:';
+      let next = 'To change settings:';
+      if (settingsUnchanged) next = 'Settings unchanged. To change:';
+      else if (otherSettingsUnchanged) next = 'Other settings unchanged. To change:';
       p.log.success(`${status}\n${next} ${CUSTOMIZE_INIT}`);
     }
     const { language } = partitionSelectablePlugins(effectivePlugins);

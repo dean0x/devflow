@@ -152,6 +152,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions).toContain('Turn on safe-delete?');
     expect(result.output).toContain('Current setting: on');
+    expect(result.output).toContain('To change settings: npx devflow-kit init --customize');
+    expect(result.output).not.toContain('Other settings unchanged');
     expect(result.output).toContain(profile);
     expect(readFileSync(profile, 'utf8')).toBe(userBytes);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
@@ -183,13 +185,19 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const next = await runInitTerminal(sandbox, question => question === prompt ? ENTER : undefined);
     expect(next.status, next.output.slice(-3000)).toBe(0);
     expect(next.questions).toEqual([prompt]);
-    expect(next.output).not.toContain('Settings unchanged');
+    const notice = '1 new setting since your last install';
+    expect(next.output).toContain(notice);
+    expect(next.output.indexOf(notice)).toBeLessThan(next.output.indexOf(prompt));
+    expect(next.output).toContain('Other settings unchanged. To change: npx devflow-kit init --customize');
     expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toHaveProperty(id);
     const third = await runInitTerminal(sandbox, () => undefined);
     expect(third.status, third.output.slice(-3000)).toBe(0);
     expect(third.questions).toEqual([]);
     expect(third.output).toContain('Installed again:');
     expect(third.output).toContain('Settings unchanged. To change: npx devflow-kit init --customize');
+    expect(third.output).not.toContain('since your last install');
+    expect(third.output).not.toContain('Other settings unchanged');
+    expect(third.output).not.toContain('Installation complete');
     expect(third.output).not.toContain('Available commands');
     expect(third.output).not.toContain('Safe-delete already configured');
 
@@ -210,6 +218,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const override = await runInitTerminal(sandbox, () => undefined, flags);
     expect(override.status, override.output.slice(-3000)).toBe(0);
     expect(override.questions).toEqual([]);
+    expect(override.output).not.toContain('since your last install');
     expect(JSON.parse(readFileSync(path, 'utf8')).knownSettings).toHaveProperty(id);
   }, TIMEOUT + 5 * SUBPROCESS_TIMEOUT_MS);
 
@@ -252,6 +261,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(answer.status, answer.output.slice(-3000)).toBe(0);
     expect(answer.questions).toHaveLength(2);
     expect(answer.questions).toEqual(expect.arrayContaining([RULES, newFlags]));
+    expect(answer.output).toContain('2 new settings since your last install');
+    expect(answer.output).toContain('Other settings unchanged. To change: npx devflow-kit init --customize');
     const recorded = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(recorded.knownSettings).toHaveProperty('rules', INIT_SETTINGS.rules.since);
     expect(recorded.features.flags).toHaveProperty('tool-search', enable);

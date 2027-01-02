@@ -7,6 +7,7 @@
  * importing a renderer out of a 2,450-line sibling couples two commands through
  * a file neither of them owns; both import from here instead (design review M5).
  */
+import { isDeepStrictEqual } from 'node:util';
 import color from 'picocolors';
 
 import { overlayUnitLabel, type InstallReport, type OverlayFailureState } from '../../targets/claude-code/installer.js';
@@ -25,6 +26,7 @@ import type { SafeDeleteInfo } from '../../core/safe-delete.js';
 import type { ProfileChange, ProfileRemoval, SafeDeleteState } from '../../core/safe-delete-install.js';
 import { INIT_SETTINGS, MOVED_DEFAULT_SWITCHES } from './init-seed.js';
 import type { CaptureCleanupResult } from './capture.js';
+import type { InitAsk } from './prompt-io.js';
 
 /** One line of post-install summary output, with the severity it should be logged at. */
 export interface SummaryLine {
@@ -120,6 +122,39 @@ export function formatDefaultSwitchLines(input: {
 const shortPluginName = (name: string): string => name.replace('devflow-', '');
 
 export const CUSTOMIZE_INIT = 'npx devflow-kit init --customize';
+
+type InitFeatures = ManifestData['features'];
+
+export function sameInitFeatures(prior: InitFeatures, saved: InitFeatures, except?: ReadonlySet<string>): boolean {
+  const defined = (features: InitFeatures) =>
+    Object.fromEntries(Object.entries(features).filter(([key, value]) => value !== undefined && !except?.has(key)));
+  return isDeepStrictEqual(defined(prior), defined(saved));
+}
+
+export function otherInitSettingsUnchanged(input: {
+  readonly ask: InitAsk;
+  readonly askedSetting: boolean;
+  readonly prior: InitFeatures | null;
+  readonly saved: InitFeatures;
+  readonly writesSucceeded: boolean;
+  readonly answeredSettings: ReadonlySet<string>;
+  readonly answeredFlags: boolean;
+  readonly askedCommands: boolean;
+  readonly pluginsUnchanged: boolean;
+  readonly denyListChanged: boolean;
+  readonly safeDeleteChanged: boolean;
+}): boolean {
+  if (input.ask !== 'new' || !(input.askedSetting || input.answeredFlags || input.askedCommands) ||
+      input.prior === null || !input.writesSucceeded) return false;
+  if (!input.pluginsUnchanged && !input.askedCommands) return false;
+  if (input.denyListChanged && !input.answeredSettings.has(INIT_SETTINGS.security.id)) return false;
+  if (input.safeDeleteChanged && !input.answeredSettings.has(INIT_SETTINGS.safeDelete.id)) return false;
+
+  const except = new Set(Object.entries(INIT_SETTINGS)
+    .filter(([, { id }]) => input.answeredSettings.has(id)).map(([key]) => key));
+  if (input.answeredFlags) except.add('flags');
+  return sameInitFeatures(input.prior, input.saved, except);
+}
 
 export function formatMissingLanguages(installed: readonly PluginDefinition[], detected: readonly string[]): SummaryLine[] {
   const names = new Set(installed.map(plugin => plugin.name));

@@ -173,6 +173,18 @@ describe('D-INIT-DOWNGRADE-WARN', () => {
   }, SUBPROCESS_TIMEOUT_MS);
 });
 
+it('reports an install failure once over saved settings without verbose output', async () => {
+  const devflow = path.join(home, '.devflow');
+  await fs.mkdir(devflow);
+  await fs.writeFile(path.join(devflow, 'manifest.json'), JSON.stringify(makeManifest()));
+  await fs.rmdir(path.join(home, '.claude'));
+
+  const result = runInit(home);
+  expect(result.status, result.out).toBe(1);
+  expect(result.out).toContain('Claude Code not detected');
+  expect(result.out.match(/Installation failed/g) ?? []).toHaveLength(1);
+}, SUBPROCESS_TIMEOUT_MS);
+
 describe('D-INIT-REAL-OUTCOME: a re-init reports what the run did', () => {
   let repo: string;
   let bin: string;
