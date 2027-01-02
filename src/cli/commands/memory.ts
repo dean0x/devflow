@@ -337,7 +337,7 @@ export async function cleanQueueFiles(
 
 export const memoryCommand = new Command('memory')
   .description('Enable, disable, or clean up working memory (session context preservation)')
-  .option('--enable', 'Except on Windows, enable working memory in every project (a repository can opt out)')
+  .option('--enable', 'Enable working memory in every project (a repository can opt out; not available on Windows)')
   .option('--disable', 'Disable working memory in every project')
   .option('--status', 'Show current state')
   .option('--clear', 'Clean up queue files from projects')
@@ -346,13 +346,13 @@ export const memoryCommand = new Command('memory')
     if (!hasFlag) {
       p.intro(color.bgCyan(color.white(' Working Memory ')));
       p.note(
-        `${color.cyan('devflow memory --enable')}   Enable working memory (not on Windows; a repository can opt out)\n` +
+        `${color.cyan('devflow memory --enable')}   Enable working memory (every project; a repository can opt out; not on Windows)\n` +
         `${color.cyan('devflow memory --disable')}  Disable working memory (every project)\n` +
         `${color.cyan('devflow memory --status')}   Check current state\n` +
         `${color.cyan('devflow memory --clear')}    Clean up queue files`,
         'Usage',
       );
-      p.outro(color.dim('Memory hooks preserve session context on supported systems'));
+      p.outro(color.dim('Memory hooks provide automatic session context preservation'));
       return;
     }
 

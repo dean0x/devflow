@@ -10,17 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Curation saves nothing if Devflow cannot read its own settings.** Before, it saved prompts when `~/.devflow/manifest.json` was missing or damaged, also if you had switched curation off.
-- If init cannot install a script, it stops and names the file.
-- **The session archive works only with Claude Code sessions.** Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
-- **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save complete reports with extra text.** Before, one extra line above the title or an extra section after the end line could stop the save. The saved report starts at the title and stops at the end line. A note names what Devflow left out. For an extra section, a `.md.cut` file keeps the full reply.
-- **Compared with 3.39.1, on all systems:** Uninstall names and keeps your own files. It saves copies of changed Devflow files and old skill folders. Init with no install record saves copies of your files that use Devflow names. `skills unshadow` refuses a name it does not know. Init stops before it changes files if it cannot read a selected shadow.
+- **Init stops if it cannot install one of its scripts.** It names the file and ends with exit code 1. Before, it ended with "Ready!" and kept the old script.
+- **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
+- **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
+- **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report with an extra section after its end line.** The saved report ends at that line. A note names the extra section, and a `.md.cut` file keeps the full reply.
+- **Devflow sets up the session archive in a linked worktree only if its project lists it.** If you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
 - **On Windows, workflow commands can pass temporary files between steps.** Before, a run could lose its branch name, base branch, test plan or shipped issue list. Init sets a temporary folder that Git Bash and Claude Code can both use. The workflow command saves reports without copies from agent hooks.
 - **On Windows, init checks Git Bash before it writes files.** It stops if it cannot find Git Bash, the home paths differ, or the home path has an apostrophe. Init and the hooks accept the same forms of `CLAUDE_CONFIG_DIR`.
 - On Windows, Devflow keeps the UTF-8 byte-order mark when it updates settings. Init also keeps saved choices from a manifest with that mark. Init and `hud --disable` report an error if they cannot update settings.
 - On Windows, memory hooks leave working memory off. Init keeps and reports waiting prompts unless you pass `--no-memory`. It can save long curation prompts without loss of text.
 - On Windows, installed skills use their registered names. Init leaves files that are not UTF-8 unchanged.
 - On Windows, ambient mode works from a project subfolder. `devflow debug --status` shows the log folder that the hooks use.
-- On Windows, Devflow uses the system path to start `git` and `gh`. Init and uninstall report an update lock refusal before they change files.
+- On Windows, devflow starts Git and the GitHub program from the system path only.
+- On Windows, init and uninstall report an update lock refusal before they change files.
 - On Windows, uninstall completes when the archive folder has no consent file. The safe-delete `rm` function in PowerShell 7 now obeys its options.
 
 ### Changed

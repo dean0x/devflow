@@ -1,7 +1,7 @@
 /**
  * The parts of devflow that do not work on Windows, and the one line that says so.
  *
- * The Windows wizard omits these choices. An explicit request gets the same limit notice.
+ * D-WINDOWS-LIMITS: the Windows wizard omits these choices. An explicit request gets the same limit notice.
  * Routing needs a process check that is not available on Windows. The memory worker needs
  * a write rule for a staged path and does not accept Windows drive paths.
  * The knowledge helper needs file owner and mode checks. Agents can still read knowledge.

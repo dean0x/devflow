@@ -12,7 +12,7 @@ import { handleList } from './list.js';
 
 export const knowledgeCommand = new Command('knowledge')
   .description('Manage per-feature knowledge bases')
-  .option('--enable', 'Except on Windows, enable knowledge updates in every project (a repository can opt out)')
+  .option('--enable', 'Enable per-feature knowledge bases in every project (a repository can opt out; not available on Windows)')
   .option('--disable', 'Disable per-feature knowledge bases in every project')
   .option('--status', 'Show knowledge base feature status')
   .action(async (options: { enable?: boolean; disable?: boolean; status?: boolean }) => {
@@ -21,7 +21,7 @@ export const knowledgeCommand = new Command('knowledge')
 
 knowledgeCommand
   .command('list')
-  .description('List feature knowledge bases (on Windows, show the index path)')
+  .description('List all feature knowledge bases (on Windows, show the index path)')
   .action(async () => {
     await handleList();
   });
