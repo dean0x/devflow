@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Devflow now saves complete review, bug analysis and research reports with an introduction.** The saved file starts at the report start line.
+
 ---
 
 ## [3.40.0-beta.1] - 2027-01-02
