@@ -17,11 +17,8 @@ export interface TrustedPathDeps {
 }
 
 /**
- * True on a system where Node reports no owner and no permission bits for a file.
- *
- * D-WINDOWS-FILE-TRUST: on Windows, `stat` gives uid 0 and a mode made from the read-only flag, so
- * neither proves anything. The access list that a folder takes from the user profile protects the
- * files there. The link, type and identity checks stay on every system.
+ * Windows does not give Node a file owner or access rights it can check through `stat`.
+ * Files inherit access rights from their folder. The link, type and identity checks still apply.
  */
 export const HAS_NO_FILE_OWNER = process.platform === 'win32';
 

@@ -90,7 +90,7 @@ interface SafeDeleteOptions {
 
 export const safeDeleteCommand = new Command('safe-delete')
   .description('Enable or disable the safe-delete shell function (routes rm → trash)')
-  .option('--enable', 'Install safe-delete shell function')
+  .option('--enable', 'Install safe-delete (on Windows, only for your own PowerShell 7 terminal)')
   .option('--disable', 'Remove safe-delete shell function')
   .option('--status', 'Show current safe-delete state')
   .action(async (options: SafeDeleteOptions) => {
@@ -127,7 +127,9 @@ export const safeDeleteCommand = new Command('safe-delete')
 
       if (targets.length === 0) {
         p.log.warn('Cannot find a shell that safe-delete supports');
-        p.log.info(color.dim('Set $SHELL and retry, or add the safe-delete function manually'));
+        p.log.info(color.dim(platform === 'windows'
+          ? 'Install PowerShell 7 to use safe-delete in your own terminal.'
+          : 'Set $SHELL and retry, or add the safe-delete function manually'));
         return;
       }
 
@@ -166,7 +168,9 @@ export const safeDeleteCommand = new Command('safe-delete')
 
       if (changes.some(change => change.kind === 'failed')) process.exitCode = 1;
       if (changes.some(change => change.kind === 'installed' || change.kind === 'upgraded')) {
-        p.log.info(color.dim('Restart your shell, and start a new Claude Code session'));
+        p.log.info(color.dim(platform === 'windows'
+          ? 'Restart your PowerShell 7 terminal.'
+          : 'Restart your shell, and start a new Claude Code session'));
       }
       return;
     }

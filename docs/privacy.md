@@ -12,13 +12,15 @@
 | Saved choices | `~/.devflow/uninstall-copy/` | With a valid manifest, a full user uninstall saves it and any Claude Code settings file here. A confirmed wipe keeps no copy. Delete the folder if you do not need it. |
 | Hooks and status line | Entries in `~/.claude/settings.json`. A status line of your own stays. | `devflow hud --disable` for the status line |
 | Deny list | 170 entries in `permissions.deny`: 145 `Bash` operations and 25 `Read` patterns for files that can hold secrets. See [Security](cli-reference.md#security-deny-list). | `devflow security --disable` |
-| Safe-delete | An `rm` function that moves files to the trash, in the startup file of your login shell and in the one that Claude Code reads (`~/.zshrc` or `~/.bashrc`). Init installs it if your computer has a trash command. | `devflow safe-delete --disable` |
+| Safe-delete | An `rm` function that moves files to the trash, in the startup file of your login shell and in the one that Claude Code reads (`~/.zshrc` or `~/.bashrc`). On macOS and Linux, init can install it if it finds a trash command. On Windows, you can install it only for your own PowerShell 7 terminal. | `devflow safe-delete --disable` |
 | `.claudeignore` | A new file in each Git repository of your Claude Code history that has none. Init shows each path. | Delete the files that init listed |
 | Claude Code flags | Settings such as the 1-hour prompt cache. See [Feature Flags](cli-reference.md#feature-flags). | `devflow flags --disable <name>` |
 
 Ambient mode, curation, working memory, the session archive, compliance and the model proxy are off until you turn them on.
 
 ## Your data
+
+On Windows, Devflow cannot check who owns its files. The files inherit access rights from their folder. This includes backups and queues. Devflow does not encrypt backups.
 
 Everything Devflow generates lives under `.devflow/` — working memory, decisions and pitfalls, feature knowledge bases, naming conventions, docs and transient locks. On first use Devflow appends one block to your project's root `.gitignore`, unless Git ignores `.devflow/` already. It keeps per-developer runtime state on your machine and shares three things through git: the feature knowledge bases, the learned naming conventions and the team's settings in `.devflow/project.json`, which carry its [evidence policy](evidence.md):
 
@@ -64,11 +66,11 @@ These parts use the network by default:
 
 - The commands use `git` and `gh` with your repository host for pushes, pull requests, CI status, issues and releases.
 - The status line reads the newest version of `devflow-kit` from npm once a day.
-- The status line runs tokenmeter, which can ask Codex for your limits. See [HUD](cli-reference.md#hud-status-line) for the way to stop this.
+- On macOS and Linux, the status line runs tokenmeter, which can ask Codex for your limits. See [HUD](cli-reference.md#hud-status-line) for the way to stop this.
 - The Skim agent runs `npx rskim` if `skim` is not installed. This can download the package.
 - `/devflow:research` can use the web. `/devflow:bug-analysis` runs Semgrep and Snyk if you have them.
 
-These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of the session archive, working memory and curation.
+These parts use the network only after you turn them on: Jira and Linear, other model providers through `devflow proxy`, the Gemini and Kimi limits, and the model calls of the session archive, working memory and curation. On Windows, the proxy, Gemini and Kimi limits, session archive and working memory are off.
 
 With compliance on, the review commands can post a comment on the pull request. In a public repository, it shows only counts by default. There, `/devflow:resolve` also keeps postponed security and compliance findings out of the GitHub backlog issue by default. See [PR-comment publication](commands.md#pr-comment-publication).
 

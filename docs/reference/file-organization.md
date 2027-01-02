@@ -207,7 +207,7 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 |-------|------|-------|
 | Commands | `~/.claude/commands/devflow/` | Namespaced; installed from `dist/commands/*.md` |
 | Agents | `~/.claude/agents/devflow/` | Namespaced; resolved most-preferred-first over `dist/agents/` then `src/assets/agents/`, first hit wins |
-| Skills | `~/.claude/skills/devflow:*/` | Namespaced (`devflow:` prefix); installed from `src/assets/skills/`, scoped to the selected plugins and their declared `requires:` |
+| Skills | `~/.claude/skills/devflow:*/` (`devflow.*/` on Windows) | Namespaced; installed from `src/assets/skills/`, scoped to the selected plugins and their declared `requires:` |
 | Rules | `~/.claude/rules/devflow/` | Flat `.md`; installed from `src/assets/rules/` (plugin-scoped) |
 | Scripts | `~/.devflow/scripts/` | Helper scripts |
 | Session archive | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
@@ -221,11 +221,13 @@ An archive update keeps each earlier version because a worker can still use it. 
 
 ## Asset Distribution
 
+On Windows, use `devflow.git/` for the `devflow:git/` references below. The skill name stays `devflow:git`.
+
 Assets live once in `src/assets/` and install to the user's `~/.claude/` — no duplication in the repo. Three host kinds pass through a build first, all compiled by `npm run build:mds`: `.mds` command hosts to `dist/commands/`, `.mds` agent generator hosts to `dist/agents/`, and `.mds` reference modules to `dist/skills/git/references/`. Everything else installs straight from its source file.
 
 | Asset type | Source | Install path | Build step |
 |------------|--------|--------------|-----------|
-| Skills | `src/assets/skills/{name}/` | `~/.claude/skills/devflow:{name}/` | None — edit → init |
+| Skills | `src/assets/skills/{name}/` | `~/.claude/skills/devflow:{name}/` (`devflow.{name}/` on Windows) | None — edit → init |
 | Agents (hand-authored) | `src/assets/agents/{name}.md` | `~/.claude/agents/devflow/{name}.md` | None — edit → init |
 | Agents (generator host) | `src/assets/agents/{name}.mds` → `dist/agents/{name}.md` | `~/.claude/agents/devflow/{name}.md` | `npm run build:mds` |
 | Rules | `src/assets/rules/{name}.md` | `~/.claude/rules/devflow/{name}.md` | None — edit → init |
@@ -387,7 +389,7 @@ The HUD (`dist/hud/index.js`) is a configurable TypeScript status line. `HUD_COM
 
 - Directory, Git branch, Git ahead/behind, diff stats, release info, and worktree count.
 - Model, context usage, version badge, and session cost.
-- Claude and Codex quota, provider quota rows (`limitQuota`), provider sign-in state, todo progress, config counts, and curation counts.
+- Claude and Codex quota, provider quota rows (`limitQuota`), provider sign-in state, todo progress, config counts, and curation counts. On Windows, the HUD does not show Codex, Gemini or Kimi quotas.
 
 The HUD stores `{ enabled, detail, forecast }` in `~/.devflow/hud.json`. Use `devflow hud` with `--status`, `--enable`, `--disable`, `--detail`, `--no-detail`, `--forecast`, or `--no-forecast`.
 

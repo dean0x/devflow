@@ -587,8 +587,8 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
 
 export const archiveCommand = new Command('archive')
   .description('Set consent for the session archive or run an archive command')
-  .argument('[command...]', 'Archive command and its arguments')
-  .option('--enable', 'Enable the archive')
+  .argument('[command...]', 'Archive command and its arguments (macOS and Linux only)')
+  .option('--enable', 'Enable the archive (macOS and Linux only)')
   .option('--disable', 'Disable the archive without deleting stores')
   .option('--status', 'Show consent and the current project status')
   .option('--project', 'Apply the operation to the current project only')

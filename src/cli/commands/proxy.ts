@@ -1125,7 +1125,7 @@ interface ProxyOptions {
 }
 
 export const proxyCommand = new Command('proxy')
-  .description('Enable or disable external model routing (GPT models via your OpenAI/Codex subscription)')
+  .description('Enable or disable external model routing (not available on Windows)')
   .option('--enable', 'Enable external model routing via the Devflow proxy')
   .option('--disable', 'Disable external model routing')
   .option('--status', 'Show proxy status')
