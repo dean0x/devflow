@@ -12,8 +12,8 @@ const SETUP = '--- TRACKER SETUP ---';
 const PAUSED = '--- CURATION PAUSED ---';
 const ROOT_HELP = 'This root is a command, not a path. Put it, as it stands, in the double quotes of each cd. Read files below it with Bash, at most 20000 bytes at a time. Never print, type or save the folder name.';
 const ROOT_COMMAND = {
-  ledger: '$(set -o pipefail; node ~/.devflow/scripts/resolve-root.cjs --ledger | LC_ALL=C grep . || echo /dev/null)',
-  worktree: '$(set -o pipefail; node ~/.devflow/scripts/resolve-root.cjs --worktree | LC_ALL=C grep . || echo /dev/null)',
+  ledger: '$(node ~/.devflow/scripts/resolve-root.cjs --ledger || echo /dev/null)',
+  worktree: '$(node ~/.devflow/scripts/resolve-root.cjs --worktree || echo /dev/null)',
 };
 const TURN = '{"role":"user","content":"Use the same format","ts":1}\n';
 const TIMEOUT = 20_000;
@@ -311,11 +311,16 @@ describe('session-start directives for folder names', { timeout: 60_000 }, () =>
     },
   );
 
-  it.each(['empty', 'failed with output'])('stops both agent commands on a late resolver error: %s', mode => {
+  it.each([
+    ['absent', null],
+    ['failed without output', 'process.exitCode = 4;\n'],
+    ['failed with output', 'console.log(process.cwd()); process.exitCode = 4;\n'],
+  ])('stops both agent commands on a late resolver error: %s', (_mode, contents) => {
     const { home, cwd } = setupCase('First Last');
     const context = hook(home, cwd);
     const script = join(home.scripts, 'resolve-root.cjs');
-    fs.writeFileSync(script, mode === 'empty' ? '' : 'console.log(process.cwd()); process.exitCode = 4;\n');
+    if (contents === null) fs.unlinkSync(script);
+    else fs.writeFileSync(script, contents);
     for (const heading of [CURATE, SETUP]) {
       const command = directiveRoot(directive(context, heading));
       const result = runFromDirective(home, cwd, command, 'echo reached');

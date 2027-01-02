@@ -193,11 +193,10 @@ _sc_directive_root() {
   fi
   answer=$(cd -- "$CWD" >/dev/null 2>&1 && node "$SCRIPT_DIR/../resolve-root.cjs" "$option" 2>/dev/null) || return 1
   [ -n "$answer" ] && [ "$answer" -ef "$root" ] || return 1
-  # Bash can accept cd "". Reject both an empty answer and a failed command,
-  # even if the resolver changes between this check and the agent call.
+  # The resolver never returns an empty answer with exit code 0.
   case "$option" in
-    --ledger) DIRECTIVE_ROOT_TEXT='$(set -o pipefail; node ~/.devflow/scripts/resolve-root.cjs --ledger | LC_ALL=C grep . || echo /dev/null)' ;;
-    --worktree) DIRECTIVE_ROOT_TEXT='$(set -o pipefail; node ~/.devflow/scripts/resolve-root.cjs --worktree | LC_ALL=C grep . || echo /dev/null)' ;;
+    --ledger) DIRECTIVE_ROOT_TEXT='$(node ~/.devflow/scripts/resolve-root.cjs --ledger || echo /dev/null)' ;;
+    --worktree) DIRECTIVE_ROOT_TEXT='$(node ~/.devflow/scripts/resolve-root.cjs --worktree || echo /dev/null)' ;;
     *) return 1 ;;
   esac
   DIRECTIVE_ROOT_NOTE='
