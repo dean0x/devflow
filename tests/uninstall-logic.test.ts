@@ -2238,13 +2238,15 @@ describe('full uninstall with a routing check', () => {
     const prefix = process.platform === 'win32' ? '' : 'TAG=sample ';
     const proxy = prefix + runHookCommand(devflowDir, 'ensure-proxy');
     const ambient = prefix + runHookCommand(devflowDir, 'preamble');
+    const oldHook = scriptCommand(path.join(home, 'old-home', '.devflow', 'scripts', 'hooks', 'session-start-memory.sh'));
     const hud = prefix + scriptCommand(path.join(devflowDir, 'scripts', 'hud.sh'));
     const group = (...commands: string[]) => [{ hooks: commands.map(command => ({ type: 'command', command })) }];
     const own = { hooks: { SessionStart: group('own-hook') }, model: 'opus' };
     const env = { ENABLE_TOOL_SEARCH: '1' };
     const statusLine = { type: 'command', command: hud };
     const seeded = {
-      ...own, hooks: { SessionStart: group('own-hook', proxy), UserPromptSubmit: group(proxy, ambient) }, env, statusLine,
+      ...own, hooks: { SessionStart: group('own-hook', proxy, ...(mode === 'full' ? [oldHook] : [])),
+        UserPromptSubmit: group(proxy, ambient) }, env, statusLine,
     };
     const oldRule = path.join(claudeDir, 'rules', 'devflow', 'commands.md');
     if (mode === 'full') {
@@ -2263,6 +2265,7 @@ describe('full uninstall with a routing check', () => {
     const ambientLine = 'settings.json (user): UserPromptSubmit hook: run-hook preamble';
     expect(lines).toEqual(mode === 'full' ? [
       'settings.json (user): SessionStart hook: run-hook ensure-proxy',
+      'settings.json (user): SessionStart hook: session-start-memory.sh',
       'settings.json (user): UserPromptSubmit hook: run-hook ensure-proxy',
       ambientLine,
       'settings.json (user): status line: hud.sh',
@@ -2381,13 +2384,15 @@ describe('full uninstall with a routing check', () => {
     if (kind === 'outside') await fs.mkdir(target);
     if (kind === 'listed') await fs.writeFile(target, '# Debug');
     await fs.symlink(target, link, kind === 'listed' ? 'file' : 'junction');
+    const note = path.join(target, 'note.md');
+    if (kind === 'outside') await fs.writeFile(note, 'my skill note');
     const original = await fs.readlink(link);
     const log = vi.spyOn(clack.log, 'info');
     expect(await runCommand(false, ['--dry-run'])).toBe(0);
     expect(await runCommand(false)).toBe(0);
     if (kind !== 'absent') {
       await expect(fs.lstat(link)).rejects.toMatchObject({ code: 'ENOENT' });
-      if (kind === 'outside') await fs.access(target);
+      if (kind === 'outside') await expect(fs.readFile(note, 'utf8')).resolves.toBe('my skill note');
       else await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
     } else {
       expect(log.mock.calls.flat().filter(line => line.includes(`${link} (kept: its target is absent)`))).toHaveLength(2);
@@ -2594,6 +2599,7 @@ describe('full uninstall with a routing check', () => {
       [path.join(path.dirname(file), 'implement.md'), 'retained command', 'omit'],
       [path.join(path.dirname(file), 'my-command.md'), 'my command', 'keep'],
       [path.join(retired, 'SKILL.md'), 'retired skill', 'move'],
+      [path.join(retired, 'note.md'), 'my note in the retired skill', 'move'],
       [path.join(localSkills, skillFolderName('my-skill'), 'SKILL.md'), 'my skill', 'keep-folder'],
       [path.join(localSkills, 'devflow', 'SKILL.md'), 'nested skill', 'omit'],
       [path.join(localSkills, 'security', 'SKILL.md'), 'bare skill', 'omit'],
@@ -2638,9 +2644,11 @@ describe('full uninstall with a routing check', () => {
       const copy = saved.find(name => name.endsWith(path.join('copies', 'commands', 'devflow', path.basename(entry))));
       await expect(fs.readFile(path.join(backups, copy ?? ''), 'utf8')).resolves.toBe(bytes);
     }
-    const moved = saved.find(entry => entry.endsWith(path.join('skills', path.basename(retired), 'SKILL.md')));
-    expect(moved).toBeDefined();
-    await expect(fs.readFile(path.join(backups, moved ?? ''), 'utf8')).resolves.toBe('retired skill');
+    for (const [entry, bytes, action] of entries) if (action === 'move') {
+      const moved = saved.find(name => name.endsWith(path.join('skills', path.basename(retired), path.basename(entry))));
+      expect(moved).toBeDefined();
+      await expect(fs.readFile(path.join(backups, moved ?? ''), 'utf8')).resolves.toBe(bytes);
+    }
   });
 
   it.each(['full', 'local', 'plugin', 'plugin-local'])('keeps the install when the second copy fails (%s)', async mode => {
@@ -3005,6 +3013,12 @@ describe('runFullPhaseForScope (A8)', () => {
     await fs.mkdir(path.dirname(listed), { recursive: true });
     await fs.writeFile(listed, 'command');
     await fs.writeFile(manifest, '{}');
+    const command = runHookCommand(devflowDir, 'preamble');
+    await fs.writeFile(path.join(claudeDir, 'settings.json'), JSON.stringify({
+      hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command }] }] },
+    }));
+    const root = path.dirname(claudeDir);
+    const before = await projectTree(root);
     const lstat = fs.lstat.bind(fs);
     const spy = vi.spyOn(fs, 'lstat').mockImplementation(async (file, ...args) => {
       if (file === path.join(getPackageRoot(), 'dist')) throw Object.assign(new Error('cannot read package'), { code: 'EACCES' });
@@ -3012,8 +3026,7 @@ describe('runFullPhaseForScope (A8)', () => {
     });
     try {
       expect(await runFull(scope)).toBe('failed');
-      await expect(fs.readFile(listed, 'utf8')).resolves.toBe('command');
-      await expect(fs.readFile(manifest, 'utf8')).resolves.toBe('{}');
+      expect(await projectTree(root)).toEqual(before);
     } finally {
       spy.mockRestore();
     }
@@ -3026,7 +3039,10 @@ describe('runFullPhaseForScope (A8)', () => {
     const modelEdit = source.replace(/^model: sonnet$/m, 'model: haiku');
     const mapping = JSON.stringify({ version: 1, agents: { explore: { model: 'haiku', effort: 'high' } } });
     const root = path.join(scope === 'user' ? devflowDir : getDevFlowDirectory(), BACKUP_ROOT_NAME);
-    for (const [bytes, saved] of [[modelEdit, false], [modelEdit, true], [modelEdit.replace(/^effort: high$/m, 'effort: low'), true]] as const) {
+    for (const [bytes, saved] of [
+      [modelEdit, false], [modelEdit, true], [modelEdit.replace(/^effort: high$/m, 'effort: low'), true],
+      [modelEdit.replace(/^model: haiku$/m, 'model: opus'), true],
+    ] as const) {
       await fs.mkdir(folder, { recursive: true });
       await fs.writeFile(file, bytes);
       if (saved) await fs.writeFile(path.join(devflowDir, 'agent-models.json'), mapping);
@@ -3036,6 +3052,30 @@ describe('runFullPhaseForScope (A8)', () => {
       expect(runs).toHaveLength(saved && bytes === modelEdit ? 0 : 1);
       for (const run of runs) await expect(fs.readFile(path.join(root, run, 'copies', 'agents', 'devflow', 'explore.md'), 'utf8')).resolves.toBe(bytes);
       await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('does not open a pipe or a linked file during full uninstall', async () => {
+    const folder = path.join(claudeDir, 'commands', 'devflow');
+    const pipe = path.join(folder, 'plan.md');
+    const link = path.join(folder, 'debug.md');
+    const target = path.join(path.dirname(claudeDir), 'my-command.md');
+    await fs.mkdir(folder, { recursive: true });
+    execFileSync('mkfifo', [pipe], { timeout: 5000 });
+    await fs.writeFile(target, 'my command');
+    await fs.symlink(target, link);
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (file, ...args) => {
+      if (file === pipe || file === link) throw Object.assign(new Error('Unexpected open'), { code: 'EACCES' });
+      return open(file, ...args);
+    });
+    try {
+      const outcome = await runFull('user');
+      expect(spy.mock.calls.filter(([file]) => file === pipe || file === link)).toEqual([]);
+      expect(outcome).toBe('complete');
+      await expect(fs.readFile(target, 'utf8')).resolves.toBe('my command');
+    } finally {
+      spy.mockRestore();
     }
   });
 
@@ -3403,6 +3443,7 @@ describe('uninstall and the install backups', () => {
     return {
       legacy, shadow, changed: path.join(claudeDir, ...INSTALLED[0]), oldSkill: path.join(legacy, 'SKILL.md'), backup: backupFile,
       newLegacy: path.join(legacy, 'new.md'), newBackup: path.join(path.dirname(backupFile), 'new.md'),
+      newShadow: path.join(path.dirname(shadow), 'new.md'),
     };
   }
 
@@ -3415,7 +3456,8 @@ describe('uninstall and the install backups', () => {
 
   it.each([
     ['an edit to a changed file', 'changed'], ['a new file in an old skill', 'newLegacy'],
-    ['an edit to a shadow', 'shadow'], ['a new file in the backup folder', 'newBackup'],
+    ['an edit to a shadow', 'shadow'], ['a new file in a shadow folder', 'newShadow'],
+    ['a new file in the backup folder', 'newBackup'],
     ['an edit to an old skill file', 'oldSkill'], ['an edit to a backup', 'backup'],
   ] as const)('keeps the files after %s during the wipe question', async (_change, key) => {
     const files = await seedWipe();
