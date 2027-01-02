@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [branch, main, folder-form]
+        source: [branch]
     defaults:
       run:
         shell: bash
@@ -31,15 +31,14 @@ jobs:
           git fetch --depth=1 origin 4ca480dfd71c61268fd15311dcd4bfb3b1d09d3c
           git checkout FETCH_HEAD -- src
           git status --short | wc -l
-      - name: Name the script folder in the Windows form
-        if: matrix.source == 'folder-form'
-        run: |
-          sed -i 's/^\(_\{0,1\}SCRIPT_DIR=.*\)&& pwd)"$/\1\&\& pwd -W)"/' src/assets/scripts/hooks/json-parse src/assets/scripts/hooks/session-start-context
-          git diff | grep '^[+-]'
       - run: npm run build
       - name: Names
         timeout-minutes: 12
         run: npx vitest run --no-file-parallelism tests/diag-user-names.test.ts
+      - name: Session start
+        if: always()
+        timeout-minutes: 12
+        run: npx vitest run --no-file-parallelism tests/session-start-paths.test.ts
       - name: Result
         if: always()
         run: cat diag-out.txt
