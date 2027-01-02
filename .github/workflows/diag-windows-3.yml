@@ -10,32 +10,99 @@ defaults:
     shell: pwsh
 env:
   W3_CLAUDE: C:\dfcc\claude.exe
+  W3_PRODUCT: ${{ github.workspace }}\product
+  W3_CLI: ${{ github.workspace }}\product\dist\cli.js
 jobs:
-  home-and-shells:
-    name: ${{ matrix.c }}
-    runs-on: windows-latest
-    timeout-minutes: 25
+  w:
+    name: ${{ matrix.n }}
+    runs-on: ${{ matrix.os || 'windows-latest' }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        c: [home-drive, no-git]
+        include:
+          - { n: shells, ref: main, run: 'node scripts/diag/w3/shells.mjs', claude: true, jq: true }
+          - { n: init-main, ref: main, id: main, run: 'node scripts/diag/w3/init.mjs' }
+          - { n: init-1008, ref: fix/1001-uninstall-and-init-must-keep-the-user-s, id: '1008', run: 'node scripts/diag/w3/init.mjs' }
+          - { n: init-1009, ref: feat/init-asks-only-new, id: '1009', run: 'node scripts/diag/w3/init.mjs A-P4 A-P5 C-P11' }
+          - { n: places, ref: main, run: 'node scripts/diag/w3/places.mjs B-P3 B-P8 B-P9 B-P10', claude: true }
+          - { n: knowledge-1006, ref: fix/1004-knowledge-line-endings, id: '1006', run: 'node scripts/diag/w3/places.mjs A-P8' }
+          - { n: user, ref: main, run: './scripts/diag/w3/user.ps1 $env:W3_PRODUCT "$env:GITHUB_WORKSPACE\scripts\diag\w3"' }
+          - { n: memory, ref: main, run: 'node scripts/diag/w3/memory.mjs', claude: true }
+          - { n: data-22, ref: main, run: 'node scripts/diag/w3/data.mjs' }
+          - { n: data-24, ref: main, node: 24, run: 'node scripts/diag/w3/data.mjs W1 D3d W2 W4 W5 W6 W9' }
+          - { n: packages, ref: main, id: main, packages: true, run: 'node scripts/diag/w3/packages.mjs' }
+          - { n: relay-hook-1005, ref: fix/1001-windows-parts, id: '1005', packages: true, run: 'node scripts/diag/w3/packages.mjs C-P10' }
+          - { n: v4, ref: v4, id: v4, run: 'node scripts/diag/w3/v4.mjs' }
+          - { n: v4-control-main, ref: main, id: main, run: 'node scripts/diag/w3/v4.mjs' }
+          - { n: wsl, ref: main, run: './scripts/diag/w3/wsl.ps1 $env:W3_PRODUCT "$env:GITHUB_WORKSPACE\scripts\diag\w3"', claude: true }
+          - { n: terminal, ref: main, run: './scripts/diag/w3/tty.ps1' }
+    env:
+      W3_REF: ${{ matrix.id || 'main' }}
+      W3_KNOWLEDGE: ${{ github.workspace }}\product\src\assets\scripts\knowledge-okf.cjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: product
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node || 22 }}
+      - working-directory: product
+        run: npm ci > $null; npm run build > $null; if (-not (Test-Path dist/cli.js)) { exit 1 }
+      - if: matrix.claude
+        run: ./scripts/diag/w3/get-claude.ps1
+      - if: matrix.jq
+        run: |
+          New-Item -ItemType Directory C:\w3\jq16 -Force | Out-Null
+          Invoke-WebRequest https://github.com/jqlang/jq/releases/download/jq-1.6/jq-win64.exe -OutFile C:\w3\jq16\jq.exe
+      - if: matrix.packages
+        run: |
+          New-Item -ItemType Directory C:\w3pkg -Force | Out-Null; Set-Location C:\w3pkg
+          npm init -y > $null; npm install @dean0x/archive@0.2.5 subswitch@0.19.0 '@dean0x/tokenmeter@0.9.0' rskim@3.21.0 > $null
+          if (-not (Test-Path node_modules/subswitch)) { exit 1 }
+      - run: ${{ matrix.run }}
+  arm:
+    name: arm
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: product
+          ref: main
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - run: npm ci > $null; npm run build > $null; if (-not (Test-Path dist/cli.js)) { exit 1 }
-      - run: ./diag/w3/get-claude.ps1
-      - if: matrix.c == 'home-drive'
-        run: node diag/w3/home-drive.mjs
-      - if: matrix.c == 'no-git'
-        run: |
-          node diag/w3/no-git.mjs control
-          Get-Process bash, sh, git -ErrorAction SilentlyContinue | ForEach-Object { "still running: $($_.ProcessName)" }
-          Rename-Item 'C:\Program Files\Git' 'GitX' -ErrorAction Stop
-          Move-Item 'C:\Program Files\GitX' 'C:\GitX' -ErrorAction Stop
-          foreach ($m in 'none', 'path', 'env') { node diag/w3/no-git.mjs $m }
-      - if: always() && matrix.c == 'no-git'
-        run: if (Test-Path C:\GitX) { Move-Item C:\GitX 'C:\Program Files\Git' }
+      - working-directory: product
+        run: npm ci; "CASE B-P4 info npm ci exit $LASTEXITCODE on $(node -p process.arch)"; npm run build > $null; "CASE B-P4 info build exit $LASTEXITCODE"
+      - run: node scripts/diag/w3/arm.mjs
+  archive-tests:
+    name: archive-tests
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dean0x/archive
+          path: archive
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - working-directory: archive
+        run: node ../scripts/diag/w3/archive-tests.mjs

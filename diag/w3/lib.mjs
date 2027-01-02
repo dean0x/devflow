@@ -99,3 +99,20 @@ export async function all(cases) {
     try { await f(); } catch (e) { say(name, 'unclear', `the script stopped: ${e.stack}`); }
   }
 }
+export const settingsOf = (home, dir = path.join(home, '.claude')) => JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8').replace(/^\uFEFF/, ''));
+/** Every hook line and the status line of one settings object. */
+export const linesOf = s => [...Object.entries(s.hooks ?? {}).flatMap(([ev, gs]) => gs.flatMap(g => g.hooks.map(h => [ev, h.command]))), ...(s.statusLine?.command ? [['StatusLine', s.statusLine.command]] : [])];
+export const hookInput = (event, cwd, more = {}) => JSON.stringify({ session_id: 'w3-1', transcript_path: path.join(cwd, 't.jsonl'), cwd, hook_event_name: event, source: 'startup', prompt: 'hello there', stop_hook_active: false, tool_name: 'Read', tool_input: {}, model: { id: 'x', display_name: 'X' }, workspace: { current_dir: cwd }, ...more });
+export const hook = (line, event, cwd, env, more) => run(BASH, ['-c', line], { cwd, env, input: hookInput(event, cwd, more), timeout: 60000 });
+/** Another process holds the file open. `share` is Read, ReadWrite or None. Ends after `ms`. */
+export async function hold(file, share, ms) {
+  const c = spawn('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'hold.ps1'), file, share, String(ms)], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  await new Promise((ok, no) => { c.stdout.on('data', d => { if (String(d).includes('held')) ok(); }); c.on('exit', x => no(new Error(`hold ended ${x}`))); });
+  c.removeAllListeners('exit');
+  return { end: () => new Promise(r => { if (c.exitCode !== null) { r(); return; } c.on('exit', r); c.kill(); }) };
+}
+export function filesBelow(dir, base = dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? filesBelow(path.join(dir, e.name), base) : [path.relative(base, path.join(dir, e.name)).replaceAll('\\', '/')]);
+}
+export const count = (text, re) => (text.match(re) ?? []).length;
