@@ -14,7 +14,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { formatRefusedFoldersSummary, formatReplacedLinksSummary } from '../../src/cli/commands/install-report.js';
-import { removeAllDevFlow } from '../../src/cli/commands/uninstall.js';
+import { runFullPhaseForScope } from '../../src/cli/commands/uninstall.js';
 import { installViaFileCopy, planOverlayUnits, type Spinner } from '../../src/targets/claude-code/installer.js';
 import { ALL_SWITCHES_ON } from '../../src/core/curation-variants.js';
 import { applyVariantToggle, convergeVariantAxes, describePostingLeft } from '../../src/targets/claude-code/curation-install.js';
@@ -849,7 +849,9 @@ describe('uninstall removes the installed references in both states', () => {
     await converge(compliance);
     expect(await exists(installedRefs()), 'precondition: the references are installed').toBe(true);
 
-    await removeAllDevFlow(claudeDir, path.join(devflowDir, 'scripts'), false);
+    expect(await runFullPhaseForScope({ scope: 'user', claudeDir, devflowDir,
+      devflowScriptsDir: path.join(devflowDir, 'scripts'), verbose: false, keepDocs: true, isTTY: false,
+    })).toBe('complete');
 
     for (const skill of ['devflow:git', 'devflow:agent-references']) {
       expect(await exists(path.join(skillsRoot(), skill)), `${skill} must be gone`).toBe(false);

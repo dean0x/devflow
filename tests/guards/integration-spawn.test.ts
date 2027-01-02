@@ -449,9 +449,7 @@ const corpus: CorpusEntry[] = walkFiles(path.join(ROOT, 'tests'), file => CODE_E
 // ---------------------------------------------------------------------------
 
 describe('no test starts claude or the built CLI unsandboxed (#486)', () => {
-  it('reaches the live spawn sites, and both scope members hold node children', () => {
-    // Non-vacuity: the corpus holds the tests, the two claude spawns are found in
-    // the one helper that makes them, and each named node-scope member has a child.
+  it('reaches the live Claude starts and both CLI init starts', () => {
     expect(corpus.length).toBeGreaterThan(100);
     const sites = collectSpawnSites(corpus);
     const claudeSites = sites.filter(site => site.kind === 'claude');
@@ -459,9 +457,10 @@ describe('no test starts claude or the built CLI unsandboxed (#486)', () => {
     expect(claudeSites.filter(site => site.path === HELPERS).length).toBeGreaterThanOrEqual(2);
     // The shell-string collector reaches the corpus: it finds the availability probe.
     expect(sites.filter(site => site.kind === 'claude-shell').map(site => site.path)).toContain(HELPERS);
+    // The context test uses the shared init runner. The package test starts init itself.
     const nodePaths = new Set(sites.filter(site => site.kind === 'node').map(site => site.path));
     expect(nodePaths.has(HELPERS)).toBe(true);
-    expect(nodePaths.has(SPAWN_CONTEXT_TEST)).toBe(true);
+    expect(nodePaths.has('tests/integration/clause-ii-file-residue.test.ts')).toBe(true);
     expect(sites.every(site => site.readable)).toBe(true);
   });
 

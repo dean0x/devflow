@@ -19,7 +19,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { stripVTControlCharacters } from 'util';
 
-import { makeManifest, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { makeManifest, managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import {
   describeGateWrite,
   gatherGateStatus,
@@ -345,7 +345,7 @@ interface CliRun {
 }
 
 function runCli(args: readonly string[], cwd: string = repo): CliRun {
-  const result = spawnSync('node', [CLI, ...args], {
+  const result = spawnSync('node', managedCliArgs([CLI, ...args]), {
     encoding: 'utf-8',
     timeout: SUBPROCESS_TIMEOUT_MS,
     cwd,

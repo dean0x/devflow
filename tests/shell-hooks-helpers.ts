@@ -278,6 +278,21 @@ export function execHook(
   return run.stdout;
 }
 
+/** Run only the hook's directory resolver with a supplied system text and path. */
+export function probeSessionStartClaudeDir(system: string, config: string, env: NodeJS.ProcessEnv): string {
+  const hook = fs.readFileSync(path.join(HOOKS_DIR, 'session-start-context'), 'utf8');
+  const resolver = hook.match(/^_sc_resolve_claude_dir\(\) \{\n[\s\S]*?^\}/m)?.[0];
+  if (resolver === undefined) throw new Error('session-start-context directory resolver not found');
+  const bash = process.platform === 'darwin' ? '/bin/bash' : bashFor(env.PATH);
+  return execFileSync(bash, ['-es', '--', system, config], {
+    input: `${resolver}\nHOME=/test-home\nCLAUDE_CONFIG_DIR=$2\n_sc_resolve_claude_dir "$1"\nprintf '%s' "$_SC_CLAUDE_DIR"\n`,
+    env,
+    encoding: 'utf8',
+    timeout: HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS,
+    killSignal: 'SIGKILL',
+  });
+}
+
 export function runHook(
   hookPath: string,
   input: object,

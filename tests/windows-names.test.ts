@@ -1,18 +1,174 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { describe, expect, it, vi } from 'vitest';
+import { managedCliArgs, requireBuiltCli, sandboxEnv, sandboxInheritedEnv } from './helpers.js';
+import { isolatedEnv, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
+import { bashFor, HOOKS_DIR, probeSessionStartClaudeDir } from './shell-hooks-helpers.js';
 import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import {
-  devflowHookOwner, normalizeScriptCommand, scriptCommand,
+  devflowHookOwner, ensureHook, normalizeScriptCommand, scriptCommand, type HookMatcher, type Settings,
 } from '../src/targets/claude-code/hooks.js';
 import { limitHere } from '../src/core/windows-limits.js';
 import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
 import { substituteSettingsTemplate } from '../src/targets/claude-code/post-install.js';
+import { addHudStatusLine, removeHudStatusLine } from '../src/cli/commands/hud.js';
+import { addCaptureHooks, removeCaptureHooks } from '../src/cli/commands/capture.js';
+import { getDevFlowDirectory } from '../src/targets/claude-code/claude-paths.js';
 
 const ROOT = join(import.meta.dirname, '..');
 /** The characters that Windows refuses in a file name, without the path separators. */
 const REFUSED_ON_WINDOWS = /[<>:"|?*]/;
+
+describe('test environment names on Windows', () => {
+  it('passes mixed-case system variables to the child and drops parent redirects', () => {
+    const systemRoot = Object.keys(process.env).find(key => key.toUpperCase() === 'SYSTEMROOT') ?? 'sYsTeMrOoT';
+    vi.stubEnv(systemRoot, 'C:\\Windows');
+    vi.stubEnv('Claude_Config_Dir', 'parent-claude');
+    try {
+      const env = sandboxEnv(homedir());
+      expect(env).toMatchObject({ SYSTEMROOT: 'C:\\Windows' });
+      expect(Object.keys(env).map(key => key.toUpperCase())).not.toContain('CLAUDE_CONFIG_DIR');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reads debug settings in the sandbox, not the mixed-case parent Claude directory', () => {
+    const home = mkdtempSync(join(tmpdir(), TEMP_HOME_PREFIX));
+    const canary = join(home, 'claude-redirect-canary');
+    try {
+      mkdirSync(canary);
+      mkdirSync(join(home, '.claude'));
+      writeFileSync(join(home, '.claude', 'settings.json'), '{"env":{"DEVFLOW_HOOK_DEBUG":"1"}}');
+      vi.stubEnv('Claude_Config_Dir', canary);
+
+      const result = spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), 'debug', '--status']), {
+        cwd: home, env: sandboxEnv(home), encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL',
+      });
+
+      const out = result.stdout + result.stderr;
+      expect(result.error).toBeUndefined();
+      expect(result.status, out).toBe(0);
+      expect(out).toContain('Debug tracing: enabled');
+      expect(out).not.toContain('claude-redirect-canary');
+      expect(readdirSync(canary)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps one spelling of every allowed parent variable', () => {
+    const parent = {
+      Path: 'bin', sYsTeMrOoT: 'windows', ComSpec: 'cmd', PaThExT: '.EXE', Windir: 'windows',
+      pAtH: 'duplicate', Claude_Config_Dir: 'parent-claude', claude_config_dir: 'other-claude', NODE_OPTIONS: 'parent-node',
+    };
+    expect(sandboxInheritedEnv(parent)).toEqual({
+      PATH: 'bin', SYSTEMROOT: 'windows', COMSPEC: 'cmd', PATHEXT: '.EXE', WINDIR: 'windows',
+    });
+    expect(sandboxInheritedEnv({ ...parent, PATH: 'canonical' }).PATH).toBe('canonical');
+  });
+
+  it('removes mixed-case redirects and old home values from the worker env', () => {
+    const parent = { Claude_Config_Dir: 'parent-claude', claude_config_dir: 'other-claude', Home: 'old', UserProfile: 'old', Path: 'bin' };
+    expect(isolatedEnv(parent, 'scratch')).toEqual({ HOME: 'scratch', USERPROFILE: 'scratch', Path: 'bin' });
+  });
+});
+
+describe.each(['x86_64-pc-msys', 'x86_64-pc-cygwin'])('Claude config directory on %s', system => {
+  const fallback = '/test-home/.claude';
+  it.each([
+    ['/c/custom config', '/c/custom config'],
+    ['C:/custom config', 'C:/custom config'],
+    ['z:\\custom config', 'z:\\custom config'],
+    ['//host/x', fallback],
+    ['\\\\host\\x', fallback],
+    ['/\\host/x', fallback],
+    ['\\/host/x', fallback],
+    ['\\custom config', fallback],
+    ['C:custom config', fallback],
+    ['é:/custom config', fallback],
+    ['', fallback],
+  ])('resolves %j to %j', (config, expected) => {
+    const env = sandboxEnv(homedir(), process.platform === 'darwin' ? { LC_ALL: 'en_US.UTF-8' } : {});
+    expect(probeSessionStartClaudeDir(system, config, env)).toBe(expected);
+  });
+});
+
+describe('Claude directory use in the session start hook', () => {
+  const source = readFileSync(join(ROOT, 'src', 'assets', 'scripts', 'hooks', 'session-start-context'), 'utf-8');
+  const resolver = /^_sc_resolve_claude_dir\(\) \{\r?\n[\s\S]*?^\}/m;
+  const lines = source.replace(resolver, '').split(/\r?\n/).map(line => line.trim())
+    .filter(line => line !== '' && !line.startsWith('#') && !/^COMPACT_SECTION='[^']*'$/.test(line));
+  const resolveCall = '_sc_resolve_claude_dir "${BASH_VERSINFO[5]:-}"';
+  const marker = 'refused-claude-dir-7d3ce4';
+  const networkPaths = [`//host/${marker}`, `\\\\host\\${marker}`, `/\\host/${marker}`, `\\/host/${marker}`];
+
+  it.each([
+    `C:${marker}`,
+    `relative/${marker}`,
+    ...(process.platform === 'win32' ? networkPaths : []),
+  ])('uses the fallback and passes no refused path %j to a file call', config => {
+    const home = mkdtempSync(join(tmpdir(), TEMP_HOME_PREFIX)).replaceAll('\\', '/');
+    try {
+      mkdirSync(join(home, '.devflow'));
+      const startup = join(home, 'trace.bash').replaceAll('\\', '/');
+      // Set the test input and PS4 before the trace starts. Bash can ignore PS4 from the env.
+      writeFileSync(startup, [
+        'export CLAUDE_CONFIG_DIR="$REFUSED_CONFIG"',
+        'unset REFUSED_CONFIG',
+        "PS4='+df-trace:${FUNCNAME[0]:-main}: '",
+        'set -x',
+        '',
+      ].join('\n'));
+      const env = sandboxEnv(home, { BASH_ENV: startup, REFUSED_CONFIG: config });
+      const bash = process.platform === 'darwin' ? '/bin/bash' : bashFor(env.PATH);
+      const hook = join(HOOKS_DIR, 'session-start-context').replaceAll('\\', '/');
+      const run = spawnSync(bash, [hook], {
+        cwd: home, env, input: JSON.stringify({ cwd: home, source: 'startup' }),
+        encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL',
+      });
+
+      expect(run.error).toBeUndefined();
+      expect(run.status, run.stderr.slice(-2_000)).toBe(0);
+      const trace = run.stderr.split(/\r?\n/);
+      const assignment = /^\++df-trace:_sc_resolve_claude_dir: local '?dir=[^'\s]+'? letters=[A-Za-z]+$/;
+      const resolverInput = trace.findIndex(line => assignment.test(line) && line.includes(marker));
+      expect(resolverInput, 'resolver trace must show the refused input').toBeGreaterThan(0);
+      expect(trace[resolverInput - 1]).toMatch(/^\++df-trace:[^:]+: _sc_resolve_claude_dir \S+/);
+      const fallback = `/${basename(home)}/.claude/CLAUDE.md`;
+      const audit = trace.slice(resolverInput + 1).filter(line => /^\++df-trace:_sc_audit_no_root: /.test(line));
+      expect(audit.some(line => /(?:\[|'\[') -e /.test(line) && line.replaceAll('\\', '/').includes(fallback)),
+        `hook must test the fallback path:\n${audit.join('\n')}`).toBe(true);
+
+      const caseMatch = /^\++df-trace:_sc_resolve_claude_dir: case /;
+      expect(trace.filter(line => line.includes(marker) && !assignment.test(line) && !caseMatch.test(line))).toEqual([]);
+      // Bash xtrace does not print redirect targets. The resolver must have no redirects or substitutions.
+      expect(resolver.exec(source)?.[0]).not.toMatch(/[<>`]|\$\(/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it('expands CLAUDE_CONFIG_DIR only in the resolver', () => {
+    const expansion = /\$(?:\{[!#]?)?CLAUDE_CONFIG_DIR\b/;
+    expect(resolver.exec(source)?.[0]).toMatch(expansion);
+    expect(lines.filter(line => expansion.test(line))).toEqual([]);
+  });
+
+  it.each([
+    ['Setup agent check', 'setup_agent="$_SC_CLAUDE_DIR/agents/devflow/setup.md"', 1],
+    ['legacy install check', '_SC_MACHINE_REAL=$(cd -P "$_SC_CLAUDE_DIR"', 2],
+    ['CLAUDE.md audit', '_SC_AUDIT_ROOTS=("$_SC_CLAUDE_DIR/CLAUDE.md")', 1],
+  ] as const)('resolves the Claude directory before the %s', (_use, prefix, distance) => {
+    const uses = lines.flatMap((line, index) => line.startsWith(prefix) ? [index] : []);
+    expect(uses).toHaveLength(1);
+    expect(lines[uses[0] - distance]).toBe(resolveCall);
+  });
+});
 
 describe('skill folder names', () => {
   it('keeps the colon on macOS and Linux', () => {
@@ -120,10 +276,59 @@ describe('script commands on Windows', () => {
     expect(scriptCommand('/home/ada/.devflow/scripts/hud.sh', '', 'linux')).toBe('/home/ada/.devflow/scripts/hud.sh');
   });
 
-  it.runIf(process.platform === 'win32')('recognises its own hook and no other hook', () => {
-    const owns = devflowHookOwner(['preamble']);
-    expect(owns({ type: 'command', command })).toBe(true);
-    expect(owns({ type: 'command', command: 'echo "C:/x/.devflow/scripts/hooks/run-hook" preamble' })).toBe(false);
+  it('replaces Devflow hooks and the status line when init uses a new home', () => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    try {
+      const current = getDevFlowDirectory();
+      const configure = (json: string, dir: string) => addHudStatusLine(addCaptureHooks(removeCaptureHooks(json), dir), dir);
+      const result: Settings = JSON.parse(configure(configure('{}', 'D:/Old Home/.devflow'), current));
+      const fresh: Settings = JSON.parse(configure('{}', current));
+      expect.soft(result.hooks).toEqual(fresh.hooks);
+      expect(result.statusLine).toEqual(fresh.statusLine);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it.each([
+    [devflowDir, true],
+    ['D:/tools/.devflow', true],
+    ['D:/tools', false],
+    ['tools/.devflow', false],
+    [`${devflowDir}-old`, false],
+    ['D:/TOOLS/.DEVFLOW', true, 'ScRiPtS'],
+    ['C:/Custom Devflow', true, 'scripts', 'C:/Custom Devflow'],
+    ['D:/tools/../.devflow', false],
+    [`${devflowDir}/team`, false],
+    [`${devflowDir}/team/.devflow`, false],
+  ] as const)('matches hooks and the status line by their script path (%s)', (folder, owned, scripts = 'scripts', root = devflowDir) => {
+    const hook = scriptCommand(`${folder}/${scripts}/hooks/run-hook`, 'preamble', 'win32');
+    const owns = devflowHookOwner(['preamble'], [], 'win32', root);
+    expect.soft(owns({ type: 'command', command: hook })).toBe(owned);
+    const settings = JSON.stringify({ statusLine: { type: 'command', command:
+      scriptCommand(`${folder}/${scripts}/hud.sh`, '', 'win32') } });
+    expect(removeHudStatusLine(settings, 'win32', root) === settings).toBe(!owned);
+  });
+
+  it.each([devflowDir, 'D:/tools/.devflow'])('keeps commands with different arguments (%s)', folder => {
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    const hook = scriptCommand(`${folder}/scripts/hooks/run-hook`, 'preamble extra', 'win32');
+    expect.soft(owns({ type: 'command', command: hook })).toBe(false);
+    const settings = JSON.stringify({ statusLine: { command: scriptCommand(`${folder}/scripts/hud.sh`, 'extra', 'win32') } });
+    expect(removeHudStatusLine(settings, 'win32', devflowDir)).toBe(settings);
+  });
+
+  it('keeps commands with a shell variable in the folder', () => {
+    const folder = 'D:/$folder/.devflow';
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    expect.soft(owns({ type: 'command', command: `bash "${folder}/scripts/hooks/run-hook" preamble` })).toBe(false);
+    const settings = JSON.stringify({ statusLine: { command: `bash "${folder}/scripts/hud.sh"` } });
+    expect(removeHudStatusLine(settings, 'win32', devflowDir)).toBe(settings);
+  });
+
+  it('does not claim a command that prints a script path', () => {
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    expect(owns({ type: 'command', command: command.replace('bash', 'echo') })).toBe(false);
   });
 
   it('removes its wrapper only on Windows', () => {
@@ -135,9 +340,17 @@ describe('script commands on Windows', () => {
   it('makes settings that parse, each command in the Windows form', () => {
     const template = readFileSync(join(ROOT, 'src', 'targets', 'claude-code', 'templates', 'settings.json'), 'utf-8');
     const text = substituteSettingsTemplate(template, devflowDir, 'win32');
-    const settings = JSON.parse(text) as { statusLine: { command: string }; hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+    const settings = JSON.parse(text) as { statusLine: { command: string }; hooks: Record<string, HookMatcher[]> };
     const commands = [settings.statusLine, ...Object.values(settings.hooks).flat().flatMap(g => g.hooks)].map(h => h.command);
     expect(commands.length).toBeGreaterThan(3);
     for (const c of commands) expect(c).toMatch(/^bash "C:\/Users\/Ada Lovelace\/\.devflow\/scripts\/(?:hud\.sh"|hooks\/run-hook" [a-z-]+)$/);
+    for (const [event, groups] of Object.entries(settings.hooks)) {
+      for (const group of groups) for (const hook of group.hooks) {
+        const marker = hook.command.slice(hook.command.lastIndexOf(' ') + 1);
+        const owns = devflowHookOwner([marker], [], 'win32', devflowDir);
+        expect(ensureHook(settings, event, owns, group), hook.command).toBe(false);
+      }
+    }
+    expect(JSON.parse(removeHudStatusLine(text, 'win32', devflowDir))).not.toHaveProperty('statusLine');
   });
 });

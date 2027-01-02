@@ -6,7 +6,7 @@ Registry-driven CLI tool with 20 plugins (12 core + 8 optional). Plugins are ent
 
 **LLM-vs-plumbing principle**: The LLM does all detection, semantic matching, materialization, and curation — it reads the curation data through the `list`/`show` ops and writes it through `put-observation` and the other ops, never by editing the files. Deterministic code is plumbing only: hooks, locks, throttles, file I/O, the curation ops' input validation, `assign-anchor` numbering, re-projection and status changes, `claim-due` due selection, the queue claim, `render-decisions` rendering (decisions.md + pitfalls.md + index.md), and `rotate-observations` archival. No detection or judgment logic lives in shell or TypeScript. Ledger IDs are machine-local, so committed and posted text states a decision in words, never by its ID.
 
-**Runtime data**: one install per machine, no install scope: `~/.devflow` is the machine root (`DEVFLOW_DIR` is ignored) and the Claude Code directory is `$CLAUDE_CONFIG_DIR` (absolute) else `~/.claude`. `init --scope local` exits 1; `uninstall --scope local` removes a legacy repo-local install without touching HOME. A repo's `.devflow/` is local by default except `features/` (`index.md` + `{slug}/KNOWLEDGE.md`), `conventions.md`, `policy.json` and `project.json`, which are git-tracked. `conventions.md` is the naming-conventions authority, learned only when `APPLY_CONVENTIONS` is `true`; re-learn it by deleting the file. `project.json` holds the team's settings (evidence, compliance, tracker, a `reviewPublication` ceiling, `features` switches) and `policy.json` is retired, kept tracked only so a committed copy still holds its repo at `required`: the team commits them, devflow never writes them. `.devflow/config.json` holds personal per-repo facts only (`reviewPublication`, the narrow-only `tracker` override, `features`, and `gateLevel`, which may raise or lower the machine's gate level and is not a switch); a copy git tracks is not personal and is ignored as absent, with a warning to `git rm --cached` it (D-PERSONAL-UNTRACKED). Memory, curation and knowledge are machine switches in `~/.devflow/manifest.json` that either repo file can only narrow (D-FEATURES-NARROW-ONLY). The gate level is a machine default, `features.gateLevel` in the same manifest (`devflow gates --set`, or `devflow init`: a wizard step and `--gate-level <level>`), that a personal `gateLevel` overrides in either direction; a `gateLevel` in `project.json` is ignored, and no command writes the personal key. `features.behavior` is the opt-in switch: off unless set, it installs the feature-owned `behavior` rule (like compliance, in no plugin's `rules`) while rules are on, and `devflow init --[no-]behavior` or `devflow behavior --enable/--disable` sets it (D-BEHAVIOR-OPT-IN). Prompts never read `project.json` or `config.json`: they take the one `resolve-settings.cjs` line through `_partials/_settings.mds`, and `tests/guards/no-config-read.test.ts` holds them to it. `~/.devflow/tracker/{provider}.md` (per-provider conventions) is user content, kept on uninstall.
+**Runtime data**: one install per machine, no install scope: `~/.devflow` is the machine root (`DEVFLOW_DIR` is ignored) and the Claude Code directory is `$CLAUDE_CONFIG_DIR` (absolute) else `~/.claude`. `init --scope local` exits 1; `uninstall --scope local` removes a legacy repo-local install and saves copies under `~/.devflow/install-backups/` as needed. A repo's `.devflow/` is local by default except `features/` (`index.md` + `{slug}/KNOWLEDGE.md`), `conventions.md`, `policy.json` and `project.json`, which are git-tracked. `conventions.md` is the naming-conventions authority, learned only when `APPLY_CONVENTIONS` is `true`; re-learn it by deleting the file. `project.json` holds the team's settings (evidence, compliance, tracker, a `reviewPublication` ceiling, `features` switches) and `policy.json` is retired, kept tracked only so a committed copy still holds its repo at `required`: the team commits them, devflow never writes them. `.devflow/config.json` holds personal per-repo facts only (`reviewPublication`, the narrow-only `tracker` override, `features`, and `gateLevel`, which may raise or lower the machine's gate level and is not a switch); a copy git tracks is not personal and is ignored as absent, with a warning to `git rm --cached` it (D-PERSONAL-UNTRACKED). Memory, curation and knowledge are machine switches in `~/.devflow/manifest.json` that either repo file can only narrow (D-FEATURES-NARROW-ONLY). The gate level is a machine default, `features.gateLevel` in the same manifest (`devflow gates --set`, or `devflow init`: a wizard step and `--gate-level <level>`), that a personal `gateLevel` overrides in either direction; a `gateLevel` in `project.json` is ignored, and no command writes the personal key. `features.behavior` is the opt-in switch: off unless set, it installs the feature-owned `behavior` rule (like compliance, in no plugin's `rules`) while rules are on, and `devflow init --[no-]behavior` or `devflow behavior --enable/--disable` sets it (D-BEHAVIOR-OPT-IN). Prompts never read `project.json` or `config.json`: they take the one `resolve-settings.cjs` line through `_partials/_settings.mds`, and `tests/guards/no-config-read.test.ts` holds them to it. `~/.devflow/tracker/{provider}.md` (per-provider conventions) is user content, kept on uninstall.
 
 **An ignored `.devflow/` folder**: if Git ignores the folder `.devflow` already, devflow changes no ignore file, and Git takes the shared files only with `git add -f` (D-GITIGNORE-IGNORED-ALREADY). See [Hooks](hooks.md).
 
@@ -30,9 +30,70 @@ Registry-driven CLI tool with 20 plugins (12 core + 8 optional). Plugins are ent
 
 **Skill folders on Windows**: Windows allows no `:` in a folder name, so a skill folder there is `~/.claude/skills/devflow.{name}/` (D-SKILL-FOLDER-NAME). The install also changes the text of each prompt file that it writes there: the skill folder paths, the config-directory line and the `name:` of each `SKILL.md` (D-WINDOWS-PROMPT-TEXT, `src/targets/claude-code/prompt-text.ts`). On macOS and Linux each file keeps the bytes of its source.
 
-**Links in the install folders**: devflow never writes through a link at or below its own install folders: `~/.claude/commands/devflow/`, `~/.claude/agents/devflow/`, `~/.claude/rules/devflow/` and each `~/.claude/skills/devflow:{name}/`, with every folder and file below them. Install, uninstall and every converge apply this rule. A step that rebuilds a whole folder (a full install, `devflow rules --enable` and a skill swap in a converge) removes a link that it finds there and puts a real folder in its place. A partial install, the other converge steps and `uninstall --plugin` refuse a linked folder. A link at a single file is replaced by a real file. No step writes into the link target, and the report names each link. When `uninstall --plugin` refuses a folder, it prints "removed in part" with the count and still exits 0. Two steps remove a link entry and print no link line: a full uninstall, and the removal of a linked decisions skill when curation turns off. The legacy local uninstall skips a link, prints only its own "not fully removed" warning, and does not add the link to the "removed in part" count. The parent folders (`~/.claude/skills/` and the other `~/.claude` folders, and `~/.devflow` itself), user content (the shadows in `~/.devflow/skills/` and `~/.devflow/rules/`) and `~/.claude/settings.json` stay the user's choice: devflow follows a link there.
+**Links in the install folders.** Devflow does not write through links at its own asset folders or inside them. These are the `devflow/` subfolders of `commands/`, `agents/` and `rules/`, and each Devflow skill folder.
+A step that rebuilds a whole folder replaces its link with a real folder. A partial install refuses a linked folder. An install replaces a link at a single file with a real file.
 
-**Install backups**: Devflow's install folders belong to devflow, so keep your own files in their stable homes: own skills as shadows in `~/.devflow/skills/<name>/`, own rules in `~/.devflow/rules/`, and own commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory (outside the `devflow/` subfolders). Before an install step removes files from one of those folders, it moves each file that devflow did not ship to `~/.devflow/install-backups/<UTC stamp>-<8 hex>/`, at the same relative path, and names it in the output. `devflow init` and the curation, compliance and rules toggles do this. The backup folder appears only when a file moves. A file that cannot move stays where it is, with its folder, and the output names it. A file that you put back into a devflow folder moves again on the next init. The backup is not encrypted. It stays until you delete it or run a full uninstall. A keep-data uninstall keeps it, and the full-wipe prompt lists it. A file of yours with the same name as a shipped file is overwritten without a report. Relative links in a moved folder can break. Concurrent devflow runs are not supported. A bare legacy skill folder, such as `skills/python` (a name from releases before v2), moves whole and is named only when its `SKILL.md` is a copy that a release of devflow installed (`src/targets/claude-code/legacy-skill-hashes.ts` holds the SHA-256 of each copy). A skill of your own with such a name stays where it is. A folder that devflow cannot judge (no `SKILL.md`, or a link) also stays, and the output names it. A full uninstall applies the same check, and removes such a folder only when devflow made it. The output also names each retired devflow file that an install removes. The session lives in `src/targets/claude-code/install-backup.ts`.
+In the user scope, uninstall can follow links at the Claude directory and its shared `commands/`, `agents/`, `rules/` and `skills/` folders. The same rule applies to the check before a confirmed wipe.
+At a Devflow asset folder, a full user uninstall removes only the link, not its target. A plugin uninstall refuses the linked folder. It reports "removed in part" and exits 0.
+A legacy local uninstall does not follow links under the project's Claude or Devflow directories.
+A full user uninstall needs a real `~/.devflow` directory for its update lock.
+Devflow can follow links at the user's skill and rule shadow folders and `settings.json`.
+`init` follows links at the shared `commands`, `agents` and `rules` folders for copies and writes.
+If the shared `skills` folder is a link, `init` skips the files below it.
+
+**Install backups.**
+Do not keep your own files in Devflow install folders.
+Use shadows in `~/.devflow/skills/<name>/` and `~/.devflow/rules/` to change installed skills and rules.
+Keep your commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory.
+Do not use the `devflow/` subfolders.
+
+With an install record, `init` replaces changed Devflow files without a copy.
+There is no install record if `~/.devflow/manifest.json` is absent or names no plugins.
+A rejected manifest still counts as a record for the copy check.
+With no install record, `init` first copies each regular file with a Devflow name and content that the current package does not contain.
+It saves copies in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/copies/`.
+`init` shows the original path and the path of each copy.
+A copy can be an unedited file from an earlier release.
+
+If a copy fails or `init` cannot read the package, it stops before it changes the install.
+It keeps any copies it already made.
+The copy check has a limit of 8 MiB per file and 64 MiB for all copies in one run.
+`init` names the file that exceeds a limit and stops before it changes the install.
+If `init` cannot inspect the manifest or the shared `skills` folder, it shows the path and error code.
+It stops before it changes the install.
+`init` checks the files of a valid skill shadow only if it plans to copy that shadow.
+If a file fails this check, `init` names the file and stops before it changes the install.
+Full and partial installs use the same list of installed and retired files for this check.
+The shadow check and the copy use the same walk of the source folder.
+The walk stops at more than 10,000 entries in total or more than eight levels below the source folder.
+The compliance step names its template file if the skill install fails, and `init` continues.
+
+Before `init` and the curation, compliance and rules toggles remove files, they move files that Devflow did not ship and name them.
+They retain the relative path in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/`.
+Devflow creates a backup folder only for a copy or a move.
+If a file cannot move, it stays with its folder, and the output names it.
+A file that you put back into a Devflow folder moves again on the next `init`.
+
+The backup is not encrypted. It stays until you delete it or confirm a full wipe. The full-wipe prompt lists it.
+To delete a backup, delete its run folder.
+Relative links in a moved folder can break.
+Concurrent devflow runs are not supported.
+
+A bare legacy skill folder, such as `skills/python`, moves whole only when its `SKILL.md` is a copy that a release of devflow installed.
+`src/targets/claude-code/legacy-skill-hashes.ts` holds the hash of each copy.
+A skill of your own with such a name stays where it is.
+If a folder has no `SKILL.md` or is a link, it also stays, and the output names it.
+A full uninstall applies the same check before it moves an old bare skill folder.
+The output names each retired Devflow file that an install removes.
+`src/targets/claude-code/install-backup.ts` handles copies and moves.
+
+**Uninstall.** `planUninstall` supplies the list for the preview and the removal. In the Claude directory, it names and keeps the user's own files.
+It saves files that differ from the package, after it applies saved model choices to packaged agents. This includes some files that `init` builds.
+The copy has the same bytes and relative path under the run folder's `copies/` subfolder.
+If a copy fails, uninstall stops before it changes the install.
+A full uninstall removes `~/.devflow/scripts` as a whole.
+A confirmed full wipe covers the whole machine data folder and the listed installed files. It does not save copies.
+The wipe check compares file contents before and after the prompt. It keeps the machine data if a check cannot finish.
 
 **Compliance**: feature-owned regulatory review (not a plugin), off by default; toggled by `devflow compliance --enable/--disable/--set <ids>`, installed by `src/targets/claude-code/compliance-install.ts` and composed from per-framework fragments by `src/core/compliance-compose.ts`. Every install carries the skill and all six framework references; the machine switch owns the rule (installed and stamped when on), the SKILL.md stamp (the machine's frameworks, or a neutral stamp when off) and which build of the workflow prompts installs (the paragraphs below). The review lens runs from the settings line's `COMPLIANCE` — the union of the machine's ids and the `project.json` `compliance` ids of the default branch (its local tracking copy) and the worktree, so a branch adds frameworks and never removes one and an unreadable file never lowers the lens (D-LENS-UNION); `off` only when no layer declares compliance, `generic` when one does with no valid ids — and an agent loads `references/{id}.md` only for the ids its spawn prompt's compliance directive names. The lens is not a machine switch, so no install-time variant can carry it (the posting build below follows the machine switch alone and never decides the lens): the command adds that directive to a Code, Fix, Review or Design spawn prompt only when the lens is on, no agent body names the compliance skill, and a lens-off spawn carries nothing about compliance (D-COMPLIANCE-INJECT). Enabled at any framework count, zero included, it makes `required` the evidence-policy floor on that machine, and any repository `compliance` key, empty or malformed included, raises it too; the lens never decides evidence.
 

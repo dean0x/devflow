@@ -4,16 +4,18 @@
  * This file is the install check of the Windows CI job, so it uses nothing that only macOS or Linux
  * has. `install-snapshot.test.ts` pins every installed byte on those two systems; this file asks the
  * questions that a user asks: does init work, does it work again, does it repair a broken install,
- * do the hooks start, and does uninstall remove everything.
+ * do the hooks start, and does uninstall leave the user's files in place.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
-import { managedCliArgs, ROOT, requireBuiltCli } from './helpers.js';
+import { charterInventory, CHARTER_RELPATH, renderCharter } from '../src/targets/claude-code/charter-render.js';
+import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
+import { managedCliArgs, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { resolveScratchHome } from './fixtures/managed-settings-home.cjs';
 
 requireBuiltCli();
@@ -27,14 +29,17 @@ let repo = '';
 
 interface Run { readonly code: number | null; readonly out: string }
 
-const childEnv = (): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1' });
+const childEnv = (): NodeJS.ProcessEnv => sandboxEnv(home);
 
-function devflow(...args: string[]): Run {
-  const run = spawnSync(process.execPath, managedCliArgs([join(ROOT, 'dist', 'cli.js'), ...args]), {
+function runDevflow(args: string[], preload?: string): Run {
+  const beforeCli = preload === undefined ? [] : ['--require', preload];
+  const run = spawnSync(process.execPath, managedCliArgs([...beforeCli, join(ROOT, 'dist', 'cli.js'), ...args]), {
     cwd: repo, env: childEnv(), encoding: 'utf-8', input: '', timeout: RUN_TIMEOUT_MS,
   });
   return { code: run.status, out: `${run.stdout}${run.stderr}` };
 }
+
+const devflow = (...args: string[]): Run => runDevflow(args);
 
 function devflowOk(...args: string[]): string {
   const run = devflow(...args);
@@ -46,6 +51,15 @@ const list = (...parts: string[]): string[] => {
   const dir = join(home, ...parts);
   return existsSync(dir) ? readdirSync(dir).sort() : [];
 };
+
+function tree(root: string): Map<string, string> {
+  return new Map(readdirSync(root, { recursive: true, withFileTypes: true }).map(entry => {
+    const file = join(entry.parentPath, entry.name);
+    const kind = entry.isDirectory() ? 'dir' : entry.isSymbolicLink() ? `link:${readlinkSync(file)}`
+      : `file:${readFileSync(file).toString('base64')}`;
+    return [file, kind];
+  }));
+}
 
 interface Hook { readonly event: string; readonly command: string }
 
@@ -83,6 +97,7 @@ beforeEach(() => {
   repo = join(base, 'repo');
   mkdirSync(join(home, '.claude'), { recursive: true });
   mkdirSync(repo);
+  console.log(`Round-trip HOME: ${childEnv().HOME}`);
   for (const args of [['init', '-q', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init']]) {
     const run = spawnSync('git', args, { cwd: repo, env: childEnv(), encoding: 'utf-8' });
     expect(run.status, run.stderr).toBe(0);
@@ -111,7 +126,7 @@ it('accepts a scratch home after Windows path expansion', () => {
 });
 
 describe('install, second install and uninstall', () => {
-  it('installs, starts its hooks, installs again with no change, and removes everything', () => {
+  it('installs, starts its hooks, and saves only generated files on uninstall', () => {
     devflowOk('init', '--recommended');
 
     const skills = list('.claude', 'skills');
@@ -129,9 +144,344 @@ describe('install, second install and uninstall', () => {
     expect(list('.claude', 'skills')).toEqual(skills);
     expect(readFileSync(join(home, '.claude', 'settings.json'), 'utf-8')).toBe(settings);
 
+    const generated = [
+      join('agents', 'devflow', 'setup.md'),
+      join('agents', 'devflow', 'track.md'),
+      join('skills', skillFolderName('compliance'), 'SKILL.md'),
+    ];
+    const before = tree(join(home, '.claude'));
     devflowOk('uninstall', '--yes');
     expect(leftovers()).toEqual([]);
     expect(installedHooks()).toEqual([]);
+    const [run, ...otherRuns] = list('.devflow', 'install-backups');
+    expect(otherRuns).toEqual([]);
+    const backup = join(home, '.devflow', 'install-backups', run);
+    const copies = [...tree(backup)].filter(([, kind]) => kind.startsWith('file:'));
+    expect(copies.map(([file, bytes]) => [relative(backup, file), bytes]).sort()).toEqual(generated.map(file =>
+      [join('copies', file), before.get(join(home, '.claude', file))]).sort());
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('uninstall preview and removal', () => {
+  const edited = join('commands', 'devflow', 'implement.md');
+  const ownSkill = join('skills', 'go', 'SKILL.md');
+  const bareOld = join('skills', 'mine.old', 'SKILL.md');
+  const prefixed = join('skills', skillFolderName('mine.old'), 'SKILL.md');
+  const ownCommand = join('commands', 'devflow', 'mine.md');
+  const own = [ownSkill, bareOld, prefixed, join('agents', 'devflow', 'mine.md'), ownCommand,
+    join('rules', 'devflow', 'mine.md'), join('commands', 'devflow', 'notes.txt')];
+  const old = [join('skills', 'python'), join('skills', 'devflow')];
+  const installRecord = (version: string, ...plugins: string[]) => ({ version, plugins,
+    features: { ambient: false, memory: true }, installedAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+  });
+  const put = (root: string, file: string, bytes: string | Buffer): void => {
+    const dest = join(root, file);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes);
+  };
+
+  it.each([
+    { mode: 'full', args: [], removeHome: true, removeRepo: true },
+    { mode: 'plugin', args: ['--scope', 'user', '--plugin', 'implement'], removeHome: true, removeRepo: false },
+    { mode: 'local', args: ['--scope', 'local'], removeHome: false, removeRepo: true },
+  ])('$mode preview changes no bytes and names the assets the removal acts on', ({ mode, args, removeHome, removeRepo }) => {
+    devflowOk('init', '--recommended');
+    put(home, join('.claude', 'settings.json'), '{}\n');
+    put(repo, join('.devflow', 'manifest.json'), JSON.stringify(installRecord('2.0.0', 'devflow-implement')));
+    put(repo, join('.devflow', 'scripts', 'hooks', 'run-hook'), '#!/bin/bash\n');
+    const qa = join('skills', skillFolderName('qa'), 'SKILL.md');
+    const note = join(dirname(qa), 'note.txt');
+    const noteBytes = Buffer.from('My QA note\r\n');
+    put(join(repo, '.claude'), qa, readFileSync(join(home, '.claude', qa)));
+    const released = readFileSync(join(ROOT, 'tests', 'fixtures', 'released-legacy-skills', 'python.SKILL.md'));
+    for (const root of [home, repo]) {
+      const claude = join(root, '.claude');
+      for (const file of own) put(claude, file, `Own file in ${root}: ${file}\n`);
+      if (mode !== 'plugin') put(claude, note, noteBytes);
+      put(claude, edited, `Edited command in ${root}\n`);
+      put(claude, join(old[0], 'SKILL.md'), released);
+      for (const folder of old) put(claude, join(folder, 'nested', 'note.txt'), `Old note in ${root}: ${folder}\n`);
+    }
+    const before = tree(base);
+    const preview = devflowOk('uninstall', '--dry-run', ...args);
+    const previewRows = preview.split(/\r?\n/).map(line => line.trimEnd());
+    expect(tree(base)).toEqual(before);
+
+    const removed = devflowOk('uninstall', '--yes', '--keep-docs', ...args);
+    const expected = new Map(before);
+    const willRemove = (file: string) => previewRows.some(line => line.endsWith(file) || line.includes(`${file} (a copy goes to `));
+    const runs = removed.split(/\r?\n/).flatMap(line => /Files saved in (.+):\s*$/.exec(line)?.[1] ?? []);
+    const add = (file: string, bytes: string) => {
+      expected.set(file, bytes);
+      const parts = relative(base, file).split(sep);
+      for (let n = 1; n < parts.length; n++) expected.set(join(base, ...parts.slice(0, n)), 'dir');
+    };
+    const under = (file: string, dir: string) => file === dir || file.startsWith(dir + sep);
+    let nextRun = 0;
+    for (const [root, selected] of [[home, removeHome], [repo, removeRepo]] as const) {
+      if (!selected) continue;
+      const claude = join(root, '.claude');
+      if (mode !== 'plugin') expect([existsSync(join(claude, qa)), existsSync(join(claude, note)) && readFileSync(join(claude, note))])
+        .toEqual([false, noteBytes]);
+      const run = runs[nextRun++] ?? '';
+      expect(dirname(run)).toBe(join(home, '.devflow', 'install-backups'));
+      for (const file of own) {
+        if (mode === 'plugin' && (file === ownSkill || file === bareOld)) continue;
+        const original = join(claude, file);
+        const named = file.endsWith('SKILL.md') ? dirname(original) : original;
+        for (const out of [preview, removed]) expect(out).toContain(`${named} (kept:`);
+      }
+      expect(removed).toContain(join(claude, edited));
+      expect(preview).toContain(`${join(claude, edited)} (a copy goes to `);
+      const moves = mode === 'plugin' ? [] : old.map(folder => join(claude, folder));
+      for (const file of moves) {
+        expect(preview).toContain(`${file} (moves to `);
+        expect(removed).toContain(file);
+      }
+      const drops = [...before.keys()].filter(file => (under(file, claude) || under(file, join(root, '.devflow'))) && willRemove(file));
+      for (const [file, bytes] of before) {
+        if ([...moves, ...drops].some(dir => under(file, dir))) expected.delete(file);
+        if (moves.some(dir => under(file, dir))) add(join(run, relative(claude, file)), bytes);
+        if (previewRows.some(line => line.includes(`${file} (a copy goes to `)) && under(file, claude)) {
+          add(join(run, 'copies', relative(claude, file)), bytes);
+        }
+      }
+    }
+    const manifest = join(home, '.devflow', 'manifest.json');
+    const settings = join(home, '.claude', 'settings.json');
+    if (mode === 'full') {
+      for (const file of [manifest, settings]) add(join(home, '.devflow', 'uninstall-copy', relative(dirname(file), file)), before.get(file) ?? 'missing');
+    } else if (mode === 'plugin') {
+      const previous = JSON.parse(Buffer.from((before.get(manifest) ?? '').slice(5), 'base64').toString('utf8')) as { plugins: string[]; updatedAt: string };
+      const { updatedAt } = JSON.parse(readFileSync(manifest, 'utf8')) as { updatedAt: string };
+      expect(new Date(updatedAt).toISOString()).toBe(updatedAt);
+      const plugins = previous.plugins.filter(name => name !== 'devflow-implement');
+      const text = JSON.stringify({ ...previous, plugins, updatedAt }, null, 2) + '\n';
+      expected.set(manifest, `file:${Buffer.from(text).toString('base64')}`);
+      const { commands, agents } = charterInventory(plugins);
+      const rendered = renderCharter(readFileSync(join(ROOT, 'src', 'assets', 'scripts', CHARTER_RELPATH), 'utf8'), commands, agents);
+      if (!rendered.ok) throw new Error('Cannot render the expected charter');
+      const charter = join(home, '.devflow', 'scripts', CHARTER_RELPATH);
+      expected.set(charter, `file:${Buffer.from(installedPromptText(charter, rendered.content)).toString('base64')}`);
+    }
+    const actual = tree(base);
+    expect([...new Set([...expected.keys(), ...actual.keys()])].filter(file => actual.get(file) !== expected.get(file))).toEqual([]);
+  }, TEST_TIMEOUT_MS);
+
+  it.each(['user', 'local'] as const)('does not detect the %s scope after uninstall keeps personal files', scope => {
+    const root = scope === 'local' ? repo : home;
+    const claude = join(root, '.claude');
+    const flags = ['--yes', '--keep-docs'];
+    put(claude, edited, 'a Devflow command');
+    for (const file of [ownCommand, prefixed]) put(claude, file, 'personal');
+    devflowOk('uninstall', ...flags);
+    expect(existsSync(join(claude, edited))).toBe(false);
+    for (const file of [ownCommand, prefixed]) expect(readFileSync(join(claude, file), 'utf8')).toBe('personal');
+    if (scope === 'local') {
+      put(repo, join('.devflow', 'scripts', 'personal'), 'my tool');
+      put(claude, 'settings.json', '{"viewMode":"verbose"}\n');
+    }
+    const before = tree(base);
+    const again = devflow('uninstall', ...flags);
+    expect(again.code, again.out).toBe(1);
+    expect(again.out).toContain('No Devflow installation found');
+    expect(tree(base)).toEqual(before);
+    if (scope === 'local') {
+      const project = tree(repo);
+      put(join(home, '.claude'), edited, 'a machine-wide Devflow command');
+      devflowOk('uninstall', ...flags);
+      expect(existsSync(join(home, '.claude', edited))).toBe(false);
+      expect(tree(repo)).toEqual(project);
+    }
+  }, TEST_TIMEOUT_MS);
+
+  it.each([
+    { scope: 'user', mode: 'plugin', onlyRecord: false },
+    { scope: 'local', mode: 'full', onlyRecord: false },
+    { scope: 'user', mode: 'full', onlyRecord: true },
+    { scope: 'local', mode: 'full', onlyRecord: true },
+    ...(process.platform === 'win32' ? [] : [{ scope: 'user', mode: 'full', onlyRecord: true, linked: true }]),
+  ].map(row => ({ linked: false, ...row })))('finishes a stopped $scope $mode uninstall (only record: $onlyRecord; link: $linked)', ({ scope, mode, onlyRecord, linked }) => {
+    const root = scope === 'local' ? repo : home;
+    const claude = join(root, '.claude');
+    const file = join('commands', 'devflow', 'bug-analysis.md');
+    const files = onlyRecord ? [file] : [file, join('agents', 'devflow', 'synthesize.md')];
+    const manifest = join('.devflow', 'manifest.json');
+    const record = installRecord('3.39.0', 'devflow-bug-analysis');
+    const targetRecord = linked ? join('.devflow', 'saved.json') : manifest;
+    put(root, targetRecord, JSON.stringify(record));
+    if (linked) symlinkSync(join(root, targetRecord), join(root, manifest), 'file');
+    put(claude, ownCommand, 'my file');
+    for (const file of files) put(claude, file, `edit: ${file}`);
+
+    const preload = join(base, 'stop-after-removal.cjs');
+    const target = join(claude, file);
+    writeFileSync(preload, `const fs = require('node:fs').promises;
+const remove = fs.unlink;
+fs.unlink = async file => {
+  await remove(file);
+  if (file === ${JSON.stringify(target)}) process.exit(42);
+};
+`);
+    const flags = ['--yes', '--keep-docs'];
+    const args = ['uninstall', '--scope', scope];
+    if (mode === 'plugin') args.push('--plugin', 'bug-analysis');
+    const first = runDevflow([...args, ...flags], preload);
+    expect(first.code, first.out).toBe(42);
+    expect(existsSync(join(claude, file))).toBe(false);
+    for (const pending of files.slice(1)) expect(readFileSync(join(claude, pending), 'utf8')).toBe(`edit: ${pending}`);
+    expect(readFileSync(join(root, manifest), 'utf8')).toBe(JSON.stringify(record));
+    const backup = join(home, '.devflow', 'install-backups');
+    const [run, ...others] = readdirSync(backup);
+    expect(others).toEqual([]);
+
+    if (onlyRecord) {
+      const auto = devflow('uninstall', ...flags);
+      expect(auto.code, auto.out).toBe(1);
+      const command = /npx devflow-kit (uninstall --scope (?:user|local))/.exec(auto.out)?.[1];
+      expect(command, auto.out).toBe(args.join(' '));
+      expect(devflowOk(...(command ?? '').split(' '), ...flags)).toContain(join(claude, ownCommand));
+    } else devflowOk(...args, ...flags);
+    expect(readFileSync(join(claude, ownCommand), 'utf8')).toBe('my file');
+    for (const file of files) {
+      expect(existsSync(join(claude, file))).toBe(false);
+      expect(readFileSync(join(backup, run, 'copies', file), 'utf8')).toBe(`edit: ${file}`);
+    }
+    if (mode === 'full') expect(existsSync(join(root, manifest))).toBe(false);
+    else expect(JSON.parse(readFileSync(join(root, manifest), 'utf8'))).toMatchObject({ plugins: [] });
+    if (linked) expect(readFileSync(join(root, targetRecord), 'utf8')).toBe(JSON.stringify(record));
+  }, TEST_TIMEOUT_MS);
+
+  it.each([{ mode: 'uninstall', args: [], kept: false }, { mode: 'preview', args: ['--dry-run'], kept: false },
+    { mode: 'uninstall', args: [], kept: true }])('$mode checks the backup location (folder stays: $kept)', ({ args, kept }) => {
+    const folder = kept ? join(repo, '.claude', 'commands', 'devflow', 'personal') : join(repo, '.devflow', 'logs');
+    mkdirSync(folder, { recursive: true });
+    symlinkSync(folder, join(home, '.devflow'), 'junction');
+    put(join(repo, '.claude'), edited, 'my edit');
+    const before = tree(base);
+
+    const run = devflow('uninstall', '--scope', 'local', '--yes', '--keep-docs', ...args);
+
+    expect(run.code, run.out).toBe(kept ? 0 : 1);
+    if (kept) {
+      const backup = join(folder, 'install-backups');
+      expect(readFileSync(join(backup, readdirSync(backup)[0], 'copies', edited), 'utf8')).toBe('my edit');
+      expect(existsSync(join(repo, '.claude', edited))).toBe(false);
+      return;
+    }
+    expect(run.out).toContain('overlaps a folder uninstall can remove');
+    expect(tree(base)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('names a blocked file and finishes on retry', () => {
+    devflowOk('init', '--recommended');
+    const blocked = join(home, '.claude', edited);
+    const keep = join(home, '.claude', ownCommand);
+    writeFileSync(keep, 'Mine.\n');
+    chmodSync(dirname(blocked), 0o555);
+    try {
+      const first = devflow('uninstall', '--yes');
+      expect(first.out).toContain(blocked);
+      expect(existsSync(blocked)).toBe(true);
+      expect(existsSync(join(home, '.claude', 'agents', 'devflow', 'git.md'))).toBe(false);
+      expect(readFileSync(keep, 'utf8')).toBe('Mine.\n');
+    } finally {
+      chmodSync(dirname(blocked), 0o755);
+    }
+    devflowOk('uninstall', '--yes');
+    expect(existsSync(blocked)).toBe(false);
+    expect(readFileSync(keep, 'utf8')).toBe('Mine.\n');
+  }, TEST_TIMEOUT_MS);
+});
+
+it.runIf(process.platform === 'win32')('keeps foreign quoted commands in settings', () => {
+  const settings = join(home, '.claude', 'settings.json');
+  const command = (root: string, file: string) => `bash "${join(root, 'scripts', file).replaceAll('\\', '/')}"`;
+  const hook = (root: string) => ({ type: 'command', command: `${command(root, 'hooks/run-hook')} preamble` });
+  const statusLine = { type: 'command', command: command(repo, 'hud.sh') };
+  const hooks = [hook(join(home, '.devflow')), hook(join(repo, '.devflow')), hook(repo)];
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, JSON.stringify({ statusLine, hooks: { UserPromptSubmit: [{ hooks }] } }));
+  devflowOk('uninstall', '--scope', 'user', '--yes');
+  expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ statusLine, hooks: { UserPromptSubmit: [{ hooks: [hook(repo)] }] } });
+}, TEST_TIMEOUT_MS);
+
+it.runIf(process.platform === 'win32')('replaces paths after a home move and keeps the user hook', () => {
+  const settings = join(home, '.claude', 'settings.json');
+  const read = () => readFileSync(settings, 'utf8');
+  const root = '/home dir/.devflow/';
+  const oldRoot = '/home dir-old/.devflow/';
+  const command = `bash "${join(repo, 'scripts', 'hooks', 'run-hook').replaceAll('\\', '/')}" preamble`;
+  const own = { Notification: [{ hooks: [{ type: 'command', command }] }] };
+  devflowOk('init', '--recommended', '--hud');
+  const initial = JSON.parse(read()) as { hooks: Record<string, unknown>; statusLine: { command: string } };
+  expect(initial.statusLine.command).toContain(root);
+  expect(installedHooks().some(hook => hook.command.includes(root))).toBe(true);
+  const moved = JSON.parse(JSON.stringify(initial).replaceAll(root, oldRoot)) as typeof initial;
+  writeFileSync(settings, JSON.stringify({ ...moved, hooks: { ...moved.hooks, ...own } }));
+  devflowOk('init', '--recommended', '--hud');
+  expect(read()).not.toContain(oldRoot);
+  expect(JSON.parse(read())).toEqual(expect.objectContaining({ statusLine: initial.statusLine, hooks: { ...initial.hooks, ...own } }));
+  devflowOk('uninstall', '--scope', 'user', '--yes');
+  expect(JSON.parse(read())).not.toHaveProperty('statusLine');
+  expect(JSON.parse(read())).toHaveProperty('hooks', own);
+}, TEST_TIMEOUT_MS);
+
+describe('files with a shipped name', () => {
+  it('copies an own skill file when there is no install record', () => {
+    const parts = ['skills', skillFolderName('git'), 'SKILL.md'];
+    const folder = join(home, '.claude', ...parts.slice(0, -1));
+    const original = join(home, '.claude', ...parts);
+    const own = 'My notes under a Devflow file name.\n';
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(original, own);
+
+    const out = devflowOk('init', '--recommended');
+
+    const runs = list('.devflow', 'install-backups');
+    expect(runs).toHaveLength(1);
+    const run = join(home, '.devflow', 'install-backups', runs[0]);
+    const copy = join(run, 'copies', ...parts);
+    expect(out).toContain('Devflow copied 1 file with content that differs from this version.');
+    expect(out).toContain(`Copy of ${original}: ${copy}`);
+    expect(out).toContain(`Backup folder: ${run}`);
+    expect(readFileSync(copy, 'utf-8')).toBe(own);
+    expect(readFileSync(original, 'utf-8')).not.toBe(own);
+  }, TEST_TIMEOUT_MS);
+
+  it('replaces an edited file without a copy when there is an install record', () => {
+    devflowOk('init', '--recommended');
+    const original = join(home, '.claude', 'commands', 'devflow', 'implement.md');
+    const shipped = readFileSync(original, 'utf-8');
+    writeFileSync(original, 'My edit.\n');
+
+    const out = devflowOk('init', '--recommended');
+
+    expect(readFileSync(original, 'utf-8')).toBe(shipped);
+    expect(list('.devflow', 'install-backups')).toEqual([]);
+    expect(out).not.toContain('Backup folder:');
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('skill shadows', () => {
+  it.each(['Rust', 'rust.'])('unshadow refuses %j and removes only the exact name', name => {
+    const shadows = join(home, '.devflow', 'skills');
+    for (const skill of ['rust', 'testing']) {
+      mkdirSync(join(shadows, skill), { recursive: true });
+      writeFileSync(join(shadows, skill, 'SKILL.md'), skill);
+    }
+
+    const run = devflow('skills', 'unshadow', name);
+
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(`No skill shadow named "${name}".`);
+    expect(readFileSync(join(shadows, 'rust', 'SKILL.md'), 'utf-8')).toBe('rust');
+    expect(readFileSync(join(shadows, 'testing', 'SKILL.md'), 'utf-8')).toBe('testing');
+
+    devflowOk('skills', 'unshadow', 'rust');
+
+    expect(readdirSync(shadows)).toEqual(['testing']);
+    expect(readFileSync(join(shadows, 'testing', 'SKILL.md'), 'utf-8')).toBe('testing');
   }, TEST_TIMEOUT_MS);
 });
 

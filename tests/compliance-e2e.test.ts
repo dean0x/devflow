@@ -816,7 +816,7 @@ describe('S14: from S2 state + uninstall --plugin=devflow-plan → compliance re
     const result = run('uninstall', '--plugin=devflow-plan');
     expect(result.status, `uninstall failed:\n${result.stderr}`).toBe(0);
 
-    // compliance skill must be intact (sweepDevflowNamespaces unions FEATURE_OWNED_SKILLS)
+    // compliance skill must be intact after a plugin uninstall
     const COMPLIANCE_SKILL = ['devflow', 'compliance'].join(':');
     await expect(
       fs.access(path.join(claudeDir, 'skills', COMPLIANCE_SKILL)),
@@ -1331,7 +1331,7 @@ describe('S23 (TP-43, AC-37): a hipaa repository never changes the machine compl
       encoding: 'utf-8',
       timeout: SUBPROCESS_TIMEOUT_MS,
       cwd: repo,
-      env: { ...process.env, HOME: tmpHome },
+      env: sandboxEnv(tmpHome),
     });
     expect(result.status, `resolve-settings failed:\n${result.stderr}`).toBe(0);
     return result.stdout.trim();

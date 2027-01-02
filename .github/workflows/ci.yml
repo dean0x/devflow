@@ -32,11 +32,9 @@ jobs:
       - run: npm test
       - run: npm run test:integration
 
-  # The hooks ship to macOS, whose /bin/bash is 3.2 — no associative arrays, no
-  # `${var,,}`, no `mapfile`. Ubuntu's bash 5 cannot catch a 4.x-only construct,
-  # so this job runs the shell-hook suites, the lint-pack template suite and the
-  # installed-hook matrix with /bin/bash first on PATH, and refuses to run
-  # anything under any other bash.
+  # macOS ships Bash 3.2. Ubuntu's Bash 5 does not catch syntax that needs a newer Bash.
+  # This job puts /bin/bash first on PATH and checks its version before it runs the tests.
+  # It also checks install, uninstall and skill shadows on macOS.
   macos-bash32-hooks:
     runs-on: macos-latest
 
@@ -68,7 +66,7 @@ jobs:
           DEVFLOW_RUN_LINE_STRESS: "1"
         run: |
           # tests/install-snapshot.test.ts carries the installed-hook matrix.
-          suites="tests/shell-hooks.test.ts tests/shell-hooks-helpers.test.ts tests/shell-hooks-tracker.test.ts tests/capture-hooks.test.ts tests/queue-append.test.ts tests/lint-pack-template.test.ts tests/install-snapshot.test.ts tests/memory-worker-run-line.test.ts tests/tracked-area-capture.test.ts tests/decisions/tracked-area-parity.test.ts tests/tracked-area-session-start.test.ts tests/tracked-area-memory.test.ts"
+          suites="tests/shell-hooks.test.ts tests/shell-hooks-helpers.test.ts tests/shell-hooks-tracker.test.ts tests/windows-names.test.ts tests/capture-hooks.test.ts tests/queue-append.test.ts tests/lint-pack-template.test.ts tests/install-snapshot.test.ts tests/memory-worker-run-line.test.ts tests/tracked-area-capture.test.ts tests/decisions/tracked-area-parity.test.ts tests/tracked-area-session-start.test.ts tests/tracked-area-memory.test.ts"
           # One file at a time: these suites spawn hundreds of hook processes, and in
           # parallel on a 3-core runner the load alone times tests out (5 s default).
           npx vitest run --no-file-parallelism $suites
@@ -79,6 +77,19 @@ jobs:
         # (REL-3a), run under the bash 3.2
         # that the PATH step above puts first. The rest of this file runs in build-and-test.
         run: npx vitest run --no-file-parallelism tests/eager-memory-refresh.test.ts -t 'S17|S31|S32|S33|S34|S35|S36|REL-3a'
+      - name: Check install, uninstall and skill shadows on macOS
+        run: >-
+          npx vitest run --no-file-parallelism
+          tests/skills.test.ts
+          tests/install-round-trip.test.ts
+          tests/uninstall-logic.test.ts
+          tests/uninstall-bare-legacy-skills.test.ts
+          tests/installer/install-backup-failures.test.ts
+          tests/installer/install-backup.test.ts
+          tests/installer/link-refusal-install.test.ts
+          tests/installer/link-refusal-uninstall.test.ts
+          tests/hook-ownership.test.ts
+          tests/hud.test.ts
 
   # devflow installs on Windows under other folder names, and its hooks run in Git Bash there.
   # This job installs, installs again, repairs a broken install, runs each hook and uninstalls. It also
@@ -121,8 +132,10 @@ jobs:
             tests/behavior-cli.test.ts tests/design-e2e.test.ts tests/fs-atomic.test.ts tests/hud-render.test.ts tests/hud-git-unknown.test.ts
             tests/evidence/resolve-base.test.ts tests/evidence/resolve-base-process.test.ts tests/evidence/test-plan-input.test.ts
             tests/review/review-verdict.test.ts tests/decisions/curation-retire.test.ts tests/decisions/curation-backup-rows.test.ts
-            tests/decisions/index-content.test.ts tests/decisions/render-decisions.test.ts"
+            tests/decisions/index-content.test.ts tests/decisions/render-decisions.test.ts
+            tests/uninstall-bare-legacy-skills.test.ts"
           npx vitest run --no-file-parallelism $suites
+          npx vitest run --no-file-parallelism tests/uninstall-logic.test.ts -t 'previews (both scopes with their own manifest|selected files in both scopes)'
       # The parts that act in another way on Windows: each limit, the hooks in Git Bash, the helper scripts and the profiles.
       - name: Limits, hooks and helper scripts on Windows
         if: ${{ !cancelled() }}

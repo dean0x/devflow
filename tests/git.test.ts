@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import { getGitRoot, TRUNK_BRANCHES, TRUNK_BRANCH_PREFIXES, isTrunkBranch } from '../src/core/git.js';
 import { useSystemProgramPath } from '../src/core/windows-limits.js';
-import { parseSkillMdBranches, requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, parseSkillMdBranches, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 vi.mock('child_process', async (importOriginal) => ({
   ...await importOriginal<typeof import('child_process')>(),
@@ -217,7 +217,7 @@ describe('on Windows, devflow starts only programs of the system path', { timeou
         return write.apply(this, args);
       };
     `)}`;
-    const result = spawnSync(process.execPath, ['--import', preload, requireBuiltCli(), 'flags', '--status'], {
+    const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, requireBuiltCli(), 'flags', '--status']), {
       encoding: 'utf-8', env: sandboxEnv(homedir()), timeout: SUBPROCESS_TIMEOUT_MS,
     });
 

@@ -213,7 +213,7 @@ Devflow has one install location per machine. `~/.claude` below is the Claude Co
 | Session archive | `~/.devflow/archive/` | Private consent file and versioned bundles. A script update keeps this folder. |
 | Session archive store | `<main checkout>/.git/archive-store/` | Private session copies and lessons of one clone. Disable and uninstall keep it. Deletion of the clone deletes it. |
 | Session archive code | `<main checkout>/.git/devflow-archive-code` | The last failed setup or curator code. A later successful check deletes the file. |
-| Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Files that devflow did not ship, moved out of its install folders by an install, at their relative paths; made only when a file moves; kept until you delete it or run a full uninstall |
+| Install backups | `~/.devflow/install-backups/<UTC stamp>-<8 hex>/` | Devflow moves files with other names here. With no install record, `init` saves copies in `copies/` under the run folder. |
 | Hooks | `~/.devflow/scripts/hooks/` | Installed from `src/assets/scripts/hooks/`; Working Memory hooks |
 | Settings | `~/.claude/settings.json` | Devflow configuration |
 
@@ -416,58 +416,61 @@ Devflow claims four namespaces inside `~/.claude/`:
 
 These four namespaces hold the installed asset files. `devflow init` also writes `~/.claude/settings.json` (hook registrations, flags — including the `view-mode` enum flag, whose `viewMode` settings key is written only when non-default; `neutralValue: 'default'` suppresses the key when view-mode is left at its default value) and `~/.devflow/` state files (manifest, migrations tracking, proxy config). The `devflow:` prefix on skills prevents collisions with other tool ecosystems.
 
-Devflow's install folders belong to devflow, so keep your own files in their stable homes: own skills as shadows in `~/.devflow/skills/<name>/`, own rules in `~/.devflow/rules/`, and own commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory (outside the `devflow/` subfolders). An install moves any other file in these namespaces to `~/.devflow/install-backups/`. A bare legacy skill folder in the shared `skills/` folder, such as `skills/python`, moves too, but only when its `SKILL.md` is a copy that a release of devflow installed (`src/targets/claude-code/legacy-skill-hashes.ts`). The Install backups paragraph of `docs/reference/architecture.md` states the rules.
+Do not keep your own files in Devflow install folders.
+Use shadows in `~/.devflow/skills/<name>/` and `~/.devflow/rules/` to change installed skills and rules.
+Keep your commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory.
+Do not use the `devflow/` subfolders.
 
-### Orphan Sweep (install and selective uninstall)
+With an install record, `init` replaces changed Devflow files without a copy.
+Without one, `init` can save and name copies before it changes the install.
+An install moves files with other names from these folders to `~/.devflow/install-backups/`.
+A bare legacy skill folder, such as `skills/python`, moves too, but only when its `SKILL.md` is a copy that a release of devflow installed.
+See [Files that devflow did not ship](../cli-reference.md#files-that-devflow-did-not-ship) for the backup rules.
 
-An orphan is an installed asset whose name is no longer in the plugin registry — typically a retired or renamed agent/command/skill. Without active cleanup, orphans accumulate on disk indefinitely.
+### Orphan Sweep (install and uninstall)
 
-**Mechanism** (`src/core/orphan-sweep.ts: sweepOrphanedAssets`):
+An orphan is a file that Devflow installed but the plugin registry no longer lists.
 
-1. Read the directory listing for the target namespace.
-2. Apply a name extractor (strips `.md` for agents/commands; strips `devflow:` prefix for skills).
-3. Delete every entry whose extracted name is **not** in the `knownNames` set and that the caller's `mayRemove` check allows. An install allows only a name that an earlier release shipped, or a leftover of an interrupted install. It moves every other entry to the install backup folder first.
-4. Return a `SweepResult` with counts and per-item errors — failures are non-fatal.
+On each `init`, `installViaFileCopy` runs `sweepOrphanedAssets`.
+It checks skills before it copies skills. It checks commands and agents after it copies them.
+It removes retired files and files that a stopped install left behind. It moves other files to the install backup folder first.
 
-**When it runs** (`src/targets/claude-code/installer.ts: installViaFileCopy` and `src/cli/commands/uninstall.ts: sweepDevflowNamespaces`):
-
-- **On every install** (`devflow init`): `installViaFileCopy` runs three sweeps — skills are swept before the skill-copy phase; commands and agents are swept after their respective copy phases. Either way, retired assets are removed on every `devflow init`, including partial installs.
-- **On full uninstall** (`devflow uninstall`): `removeAllDevFlow` calls `sweepDevflowNamespaces` after removing its registry-and-legacy-list entries so that any orphaned `devflow:*` skill directories that left the registry are also cleaned up.
-- **On selective uninstall** (`devflow uninstall --plugin <name>`): `sweepDevflowNamespaces` runs after per-plugin file removal. `knownNames` spans ALL plugins (not just the ones being uninstalled), so assets belonging to non-selected plugins are never swept.
-
-The skills sweep matches entries starting with `devflow:` against `getAllSkillNames()` — non-Devflow skill directories are untouched.
+Full and selective uninstall use `planUninstall` in `src/targets/claude-code/uninstall-plan.ts`.
+The plan checks current and retired names on the removal list. A name outside that list does not make a file an orphan.
+The preview uses the same plan as the removal. It names the files but changes nothing.
 
 ### Full Uninstall (`devflow uninstall`)
 
 With no terminal, a full uninstall needs `--yes` (D-UNINSTALL-NEEDS-YES). Before the first change in the user scope, `saveUninstallCopy` copies `manifest.json` and the Claude settings file to `~/.devflow/uninstall-copy/` (D-UNINSTALL-COPY). `devflow init` seeds its choices from that manifest when `~/.devflow/manifest.json` does not exist. The folder is in neither list of uninstall.ts (`userContentPaths`, `installArtifactPaths`): it adds no question, and only a confirmed full wipe removes it.
 
-`removeAllDevFlow` removes the entire owned namespace directories and the scripts directory:
+In the Claude directory, uninstall removes only files that Devflow installed. It names and keeps your own files in the folders it checks.
+Uninstall removes `~/.devflow/scripts` as a whole.
 
-```
-rm -rf ~/.claude/commands/devflow/
-rm -rf ~/.claude/agents/devflow/
-rm -rf ~/.claude/rules/devflow/
-rm -rf ~/.devflow/scripts/
-```
+The plan checks files for removal against the package and applies saved model choices to the packaged agents.
+It saves files with different bytes in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/copies/`.
+The copy has the original bytes and relative path. Some copies are of files that `init` built and nobody changed.
+If a copy fails, uninstall stops before it changes the install.
 
-This removal takes each of these folders whole, with any file in it that devflow did not ship. `~/.devflow/install-backups/` is user content: a keep-data uninstall keeps it, and the full-wipe prompt of an interactive uninstall lists it before the wipe.
+The backup is not encrypted. Delete a run folder to remove that backup.
+It stays until you delete it or confirm a full wipe. The full-wipe prompt lists it.
+The wipe does not remove new copies from a separate local install.
 
 If `~/.devflow/archive/` exists, uninstall first turns the archive off. It stops if an archive setup is in progress. It removes the project hooks before it removes the Devflow settings. If either step fails, the scripts and bundles stay, and uninstall exits 1. Uninstall then removes unused bundles, stale setup markers and temporary consent files. It keeps `consent.json` if a store stays, a project folder does not exist, or a project has the state `no`. It removes the selected bundle last, then removes the other Devflow files.
 
-Skills are removed individually rather than by namespace directory, because `~/.claude/skills/` is shared with other tools. Two separate passes run to avoid deleting foreign dirs:
-- **Prefixed** (`devflow:name`): removed for every skill in the live registry ∪ `LEGACY_SKILL_NAMES`.
-- **Bare** (unprefixed): removed only for entries in the frozen `LEGACY_SKILL_NAMES` list. A bare dir whose name matches a current registry skill is by construction foreign to Devflow (the `devflow:` namespace shipped in commit dcecda3, 2026-03-30) and must not be deleted.
+Uninstall checks each installed skill on its own. It moves retired skill folders on the removal list and the old nested `skills/devflow/` folder as a whole.
+A bare legacy skill folder, such as `skills/python`, moves too, but only when its `SKILL.md` is a copy that a release of devflow installed.
+Each move keeps all contents and takes place in the backup run folder.
 
 ### Selective Uninstall (`devflow uninstall --plugin <name>`)
 
-1. Revert external-model overrides in the installed agents' frontmatter via `revertExternalAgents`, while their files are still present.
-2. Compute assets to remove via `computeAssetsToRemove` — skills and agents shared by remaining plugins are retained.
-3. Remove individual files for each asset (agents, commands, skills, rules) belonging to the selected plugins.
-4. Run `sweepDevflowNamespaces` for a registry-diff sweep across all three namespaces — catches any orphaned files whose names left the registry regardless of this uninstall run.
-5. Re-stamp the installed `/code-review` command's language-focus line from the plugins that remain (`restampInstalledCommands`), so a removed language plugin's focus leaves the line with its skill.
-6. Re-render the installed orchestrator charter from the manifest record minus the removed plugins (skipped with no record); an uninstall never creates the file.
-7. Drop the selected plugins from `manifest.plugins` via `removeManifestPlugins`, so the next `devflow init` does not reinstall them — `knownPlugins` and every other key stay.
-8. If `devflow-ambient` was selected, remove its hook from `settings.json`.
+1. Use `computeAssetsToRemove` to select files. Keep files that plugins in the manifest still need.
+2. Use the same plan as full uninstall to save changed files before the first change.
+3. Revert external-model overrides in agents that stay. Remove the files on the plan.
+4. If a retired agent went, refresh the commands and agents that stay.
+5. Update the `/code-review` language-focus line for the plugins that stay.
+6. If the manifest and charter exist, update the charter for the plugins that stay.
+7. Remove the selected plugins from `manifest.plugins`. Leave all other keys in place.
+8. If the selection includes `devflow-ambient`, remove its hook from `settings.json`.
 
 ### Install Artifacts Removed on Uninstall
 

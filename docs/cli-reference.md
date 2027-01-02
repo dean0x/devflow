@@ -43,20 +43,45 @@ Devflow installs machine-wide, into the Claude Code directory and `~/.devflow`:
 
 - The Claude Code directory is `$CLAUDE_CONFIG_DIR` when it is set to an absolute path, else `~/.claude` — the same directory Claude Code itself reads.
 - `~/.devflow` is always the machine root. `DEVFLOW_DIR` is ignored.
-- There is no project-local install. `init --scope local` exits 1 and points at `devflow uninstall --scope local`, which removes an old project-local install (`<repo>/.claude` and `<repo>/.devflow` install artifacts) without touching anything under your home directory.
+- There is no project-local install. `init --scope local` exits 1 and shows `devflow uninstall --scope local`. This removes an old project-local install, not your machine-wide install. It saves copies under `~/.devflow/install-backups/`.
 
 ### Files that devflow did not ship
 
-Devflow's install folders belong to devflow, so keep your own files in their stable homes: own skills as shadows in `~/.devflow/skills/<name>/`, own rules in `~/.devflow/rules/`, and own commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory (outside the `devflow/` subfolders).
+Do not keep your own files in Devflow install folders.
+Use shadows in `~/.devflow/skills/<name>/` and `~/.devflow/rules/` to change installed skills and rules.
+Keep your commands and agents in the top-level `commands/` and `agents/` folders of the Claude directory.
+Do not use the `devflow/` subfolders.
 
-`init` and the `curation`, `compliance` and `rules` toggles do not delete a file that devflow did not ship. They move it and name it in the output:
+**Copies of files with Devflow names.** With an install record, `init` replaces changed Devflow files without a copy.
+There is no install record if `~/.devflow/manifest.json` is absent or names no plugins.
+For this check, a manifest that `init` rejects still counts as a record.
+
+With no install record, `init` first copies each regular file with a Devflow name and content that the current package does not contain.
+It puts the copies in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/copies/`.
+`init` shows the original path and the path of each copy.
+A copy can be an unedited file from an earlier release.
+Devflow does not encrypt the copies. You can delete them.
+
+If a copy fails or `init` cannot read the package, it stops before it changes the install.
+It keeps any copies it already made.
+`init` stops at a file above 8 MiB during this check or if the total for copies would exceed 64 MiB.
+It names the file that exceeds the limit.
+If the shared `skills` folder is a link, `init` skips the files below it.
+If `init` cannot inspect the manifest or the shared `skills` folder, it shows the path and error code.
+It stops before it changes the install.
+`init` checks the files of a valid skill shadow only if it plans to copy that shadow.
+If a file fails this check, `init` names the file and stops before it changes the install.
+Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
+A selected shadow that exceeds the copy depth or entry limit also stops `init` before it changes the install.
+If `init` cannot read the compliance skill's shadow, it names the file and continues the install.
+
+**Moves of files with other names.** `init` and the `curation`, `compliance` and `rules` toggles move these files out of Devflow install folders and name them:
 
 - The file moves to `~/.devflow/install-backups/<UTC stamp>-<8 hex>/`, at its relative path. The output names the old path and the new path.
-- The backup folder appears only when a file moves. Two `init` runs on a clean home make none.
+- Devflow creates a backup folder only for a copy or a move. Two `init` runs on a clean home make none.
 - A file that cannot move stays where it is. The output names it, and the command still finishes.
 - A file that you put back into a devflow folder moves again on the next `init`. To restore a file, copy it from the backup folder to one of its stable homes.
-- The backup is not encrypted. It stays until you delete it or run a full uninstall. A keep-data `devflow uninstall` keeps it, and the full-wipe prompt lists it.
-- A file of yours with the same name as a shipped file is overwritten without a report.
+- The backup is not encrypted. It stays until you delete it or confirm a full wipe. The full-wipe prompt lists it.
 - Relative links in a moved folder can break.
 - Concurrent devflow runs are not supported.
 - A bare legacy skill folder, such as `skills/python` (a name from releases before v2), moves whole and is named only when its `SKILL.md` is a copy that a release of devflow installed. A skill of your own with such a name stays where it is. A folder that devflow cannot judge (no `SKILL.md`, or a link) also stays, and the output names it.
@@ -72,7 +97,7 @@ devflow ships an `Explore` agent and a `Plan` agent. Each replaces Claude Code's
 
 ## Windows
 
-Devflow works on Windows from version 3.40.0, with [Git for Windows](https://git-scm.com/downloads/win). Claude Code runs the Devflow hooks and the status line in its Git Bash. `npx devflow-kit init` and `npx devflow-kit uninstall` work in PowerShell, in the Command Prompt and in Git Bash.
+Devflow works on Windows from the test version 3.40.0-beta.1, with [Git for Windows](https://git-scm.com/downloads/win). Claude Code runs the Devflow hooks and the status line in its Git Bash. `npx devflow-kit@beta init` and `npx devflow-kit@beta uninstall` work in PowerShell, in the Command Prompt and in Git Bash.
 
 Windows does not allow `:` in a folder name. Thus each skill is in `~/.claude/skills/devflow.<name>/`, not in `devflow:<name>`. All names that you type stay the same, for example `/devflow:plan`. If you shadow a skill, you can keep `name: <name>` in its `SKILL.md`: init writes the full name.
 
@@ -91,7 +116,7 @@ A project must be on a drive with a letter. The workflow commands refuse a netwo
 
 If the path of a project has a space or a letter with an accent, curation pauses there. This is the same on macOS and Linux.
 
-In 3.39.1 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@latest init` to repair that install, or `npx devflow-kit@latest uninstall` to remove it.
+In 3.39.1 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@beta init` to repair that install, or `npx devflow-kit@beta uninstall` to remove it. Until 3.40.0 is released, put `@beta` in each `npx devflow-kit` command on Windows.
 
 ## Plugin Management
 
@@ -575,7 +600,8 @@ After an upgrade, run `devflow init` again to install the HUD and save the tool 
 
 When the curation ledger (`.devflow/curation/decisions-ledger.jsonl`) exists and git tracks a file in a curation data folder, or does not answer, the HUD shows no curation counts and no skip line.
 
-A `statusLine` is devflow's only when its command ends in `/.devflow/scripts/hud.sh` (or the older `/.devflow/scripts/statusline.sh`). Any other `statusLine` is yours: `init`, `init --no-hud`, `hud --disable` and `uninstall` leave it alone, and `hud --enable` asks before replacing it.
+On Windows, a quoted `statusLine` command can point to the Devflow script in this install or a previous home folder. For a previous home, the absolute path must end in `/.devflow/scripts/hud.sh` or `/.devflow/scripts/statusline.sh` and contain only one `.devflow` folder. The command must have no arguments. Older commands still match by those endings.
+`init`, `init --no-hud`, `hud --disable` and `uninstall` leave other status lines in place. `hud --enable` asks before it replaces your status line.
 
 ## Security (Deny List)
 
@@ -604,14 +630,21 @@ On Windows, safe-delete works only in your own PowerShell 7 terminal, not in Win
 
 ## Skill Shadowing
 
-Override any Devflow skill with your own version. Shadowed skills survive `devflow init` — your version is installed instead of Devflow's.
+Use a shadow to change a Devflow skill. `init` uses your shadow if it selects that skill and the shadow is valid.
+Workflows that ship as skill folders do not use shadows.
 
 | Command | Result |
 |---|---|
 | `npx devflow-kit skills shadow software-design` | Create override (copies current as reference) |
 | `vim ~/.devflow/skills/software-design/SKILL.md` | Edit your override |
 | `npx devflow-kit skills list` | List all skills: shadow state and which plugin provides each |
-| `npx devflow-kit skills unshadow software-design` | Remove override |
+| `npx devflow-kit skills unshadow software-design` | Remove exactly one shadow |
+
+`skills unshadow` matches the shadow name exactly after it removes one optional `devflow:` prefix.
+If the name matches neither a shadow nor a known skill, `skills unshadow` exits 1 and changes nothing.
+For a known skill with no shadow, it exits 0 and changes nothing.
+The search stops when it finds the shadow. If the search exceeds 10,000 entries, it reports an error.
+After you remove a shadow, run `npx devflow-kit init` to restore Devflow's version.
 
 A shadow is seeded from the installed copy when there is one, else from the shipped source. The `compliance` skill is the exception: it is always seeded from the shipped source, because its installed copy is already stamped with this machine's frameworks — a shadow seeded from that would freeze the stamp, and a later `devflow compliance --set` could never change it.
 
@@ -855,11 +888,11 @@ npx devflow-kit uninstall
 
 | Option | Description |
 |--------|-------------|
-| `--scope <user\|local>` | Uninstall only the machine-wide install (`user`) or a legacy project-local install in the current repo (`local`; never touches your home directory, and exits 1 with "No legacy project-local install here" outside a git repository or in a repository rooted at your home directory) (default: auto-detect both) |
-| `--plugin <names>` | Selective uninstall by plugin name. Assets are retained on behalf of the plugins the **manifest** records as installed — not the whole registry — so removing a plugin removes exactly its own skills, agents and rules and keeps only what a plugin you actually installed still needs |
-| `--keep-docs` | Leave the repository's `.devflow/` project data untouched |
-| `--yes` | Permit a full uninstall when there is no terminal, for example in a script. In a terminal it changes nothing: the questions stay |
-| `--dry-run` | Show what would be removed |
+| `--scope <user\|local>` | Select the machine-wide install (`user`) or the legacy install in the current repository (`local`). The local scope leaves your machine-wide install in place. It saves copies under your home directory. If there is no eligible repository, the local scope exits 1. By default, devflow detects both scopes. |
+| `--plugin <names>` | Remove the named plugins. Keep shared files that plugins in the manifest still need. |
+| `--keep-docs` | Keep project data. Do not ask to wipe the machine data. |
+| `--yes` | Permit a full uninstall without a terminal. In a terminal, devflow still asks for confirmation. |
+| `--dry-run` | Show what uninstall will remove, save or keep. Change nothing. If a settings check fails or archive cleanup cannot start, exit 1 without a removal list. |
 | `--verbose` | Show detailed output |
 
 **No terminal.** Without a terminal, a full uninstall needs `--yes`. If the flag is not there, uninstall changes nothing, names the flag and exits 1. `--plugin` and `--dry-run` do not need it.
@@ -868,8 +901,17 @@ npx devflow-kit uninstall
 
 **Proxy relay.** Uninstall does not stop a relay that runs. The relay runs until you stop it. If `~/.devflow/proxy.pid` names a live process, uninstall says so and names the PID. While the process is alive, uninstall keeps this file, also if you remove the whole folder. So a new install can update or stop that relay. If the port shows that the process is not the relay, uninstall removes the file.
 
-**Bare legacy skill folders.** A full uninstall removes a bare legacy skill folder in the skills folder of the Claude directory, such as `skills/python` (a name from releases before v2), only when its `SKILL.md` is a copy that a release of devflow installed. The check is the one `devflow init` uses. A skill of your own with such a name stays where it is, byte for byte. A folder that devflow cannot judge (no `SKILL.md`, or a link) also stays. The output names each folder that stays (`Kept <path>: devflow did not make this folder`, or `...: devflow could not tell if it made this folder`), and `--dry-run` lists the same folders with `(kept: <reason>)`. A `devflow:`-prefixed skill folder is removed as before.
+**Files and copies.** In the Claude directory, uninstall removes only files that Devflow installed. It names your own files or folders that it finds and leaves them in place. A prefix alone does not make a skill folder part of the install.
 
-**Session archive.** A full uninstall turns the archive off before it removes the project hooks. It keeps each store by default. Deletion of a clone deletes its store. Before an interactive run asks if you want to delete the stores, it shows their paths and sizes. All worktrees of each clone share its stores. A non-interactive run and `--keep-docs` do not ask and delete no store. If a project folder does not exist, uninstall shows how to remove its hooks and MCP entry if it comes back. If an archive setup is in progress, wait for it to finish, then run uninstall again. If project cleanup fails, uninstall keeps the archive files and scripts and exits 1. If it cannot restore the selected bundle from the same package version, it shows the steps for manual cleanup. If a full uninstall is stopped by force, wait one minute and run it again. If it does not complete, or finds no installation, run `devflow init` and then `devflow uninstall`.
+Before it removes a file, uninstall saves a copy if the package lacks those bytes. It also accepts an agent that matches the package with your saved model choices. The copy has the original bytes and relative path in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/copies/`. Uninstall names the file and the backup folder. Some copies are files that `init` built and you did not edit. If a copy fails, uninstall names the file and stops before it changes either install.
+
+A full uninstall removes `~/.devflow/scripts` as a whole in the user scope. Do not keep your own files there.
+It moves old skill folders to the backup run folder with all their contents. A bare legacy skill folder, such as `skills/python`, moves only when its `SKILL.md` is a copy that a release of devflow installed. A skill of your own with such a name stays where it is. If Devflow cannot tell who made the folder, it names the folder and keeps it.
+
+The backup is not encrypted. To delete a backup, delete its run folder in `~/.devflow/install-backups/`. To delete all backups, delete `~/.devflow/install-backups/`. A confirmed full wipe includes files in `~/.devflow/` that the prompt does not list. It keeps new copies of edits from a separate legacy local install.
+
+Uninstall names links whose targets are missing before removal starts. It leaves those links in place. If it cannot remove an installed file or folder, it names it and exits 1. Fix the problem and retry with the same scope.
+
+**Session archive.** A full uninstall turns the archive off before it removes the project hooks. It keeps each store by default. Deletion of a clone deletes its store. Before an interactive run asks if you want to delete the stores, it shows their paths and sizes. All worktrees of each clone share its stores. A non-interactive run and `--keep-docs` do not ask and delete no store. If a project folder does not exist, uninstall shows how to remove its hooks and MCP entry if it comes back. If an archive setup is in progress, wait for it to finish, then run uninstall again. If project cleanup fails, uninstall keeps the archive files and scripts and exits 1. If it cannot restore the selected bundle from the same package version, it shows the steps for manual cleanup. If a full uninstall stops by force, wait one minute and run it again. If Devflow finds only an install record, run the `npx devflow-kit uninstall --scope` command that it shows. If uninstall still does not complete, run `devflow init` and then `devflow uninstall`.
 
 **Project data.** A full uninstall run interactively inside a git repository offers to remove that repository's `.devflow/` at the git root, wherever in the repository you run it. Before asking, it lists what it would remove and what it keeps: `features/`, `conventions.md`, `policy.json` and `project.json` are shared through git and are always kept, so an uncommitted edit to one of them survives. Outside a git repository, or in a repository rooted at your home directory (whose `.devflow/` is the machine-wide install), the step is skipped. If the repository's `.devflow` is a symbolic link, the step is skipped too and says so: devflow does not follow the link, so neither the link nor what it points to is touched, and `--dry-run` reports the same. `--keep-docs`, a non-interactive run, and answering no all leave `.devflow/` as it was. A data area that git tracks files in, or that git did not answer for, is kept whatever you answer: the curation area is the curation folder, the old ledger folder and the backup folders, and the memory area is `memory/`. The list names them on a `Keep (git tracks them, or git did not answer):` line, `--dry-run` marks each one `kept`, and the final `Kept:` line names them. The line and the marks are absent when nothing is kept for this reason. When nothing else would be removed, devflow prints no list and no `Kept:` line, and the `preserved` line names the kept entries instead.

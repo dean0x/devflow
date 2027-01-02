@@ -17,7 +17,7 @@ import * as identity from '../src/core/relay-identity.js';
 import * as proxyState from '../src/core/proxy-state.js';
 import { readProviderState, writeProviderState, PROVIDER_STATE_FILE, type ProviderNotice } from '../src/core/provider-state-file.js';
 import * as upgrade from '../src/core/relay-upgrade.js';
-import { requireBuiltCli, sandboxEnv } from './helpers.js';
+import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 
 const { agentModels, readAgentMapping, readHeldCount } = vi.hoisted(() => ({
   agentModels: { loaded: false },
@@ -1113,7 +1113,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
 
     expect(existsSync(record)).toBe(false);
     await run((node, [, ...args], options) => {
-      refreshChild = spawn(node, ['--require', preload, cli, ...args], { ...options, env: sandboxEnv(home) });
+      refreshChild = spawn(node, managedCliArgs(['--require', preload, cli, ...args]), { ...options, env: sandboxEnv(home) });
       return refreshChild;
     });
     const child = refreshChild;
