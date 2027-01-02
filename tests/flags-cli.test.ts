@@ -1452,6 +1452,23 @@ describe('flags CLI — createFlagsCommand factory', () => {
       );
       expect(settings.viewMode, '--set view-mode=verbose must override /focus').toBe('verbose');
     });
+
+    it.each([
+      ['an edit of another flag leaves the waiting view mode to init', ['--disable', 'tui'], undefined],
+      ['an explicit default replaces the waiting view mode', ['--set', 'view-mode=default'], 'default'],
+    ])('%s', async (_label, args, expected) => {
+      const manifest = JSON.parse(makeManifestWithFlags({}));
+      manifest.features.pendingRestoredFlags = { 'view-mode': 'focus' };
+      await fs.writeFile(path.join(tmpDevflowDir, 'manifest.json'), JSON.stringify(manifest), 'utf-8');
+      await fs.writeFile(path.join(tmpClaudeDir, 'settings.json'), '{}\n', 'utf-8');
+
+      await flagsCmd.parseAsync(args, { from: 'user' });
+      expect(process.exitCode).toBe(0);
+
+      const { features } = JSON.parse(await fs.readFile(path.join(tmpDevflowDir, 'manifest.json'), 'utf-8'));
+      expect(features.flags['view-mode']).toBe(expected);
+      expect(features.pendingRestoredFlags).toEqual({ 'view-mode': 'focus' });
+    });
   });
 
   // ─── REL-M3: concurrent settings.json write during TUI session survives ───────
