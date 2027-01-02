@@ -22,12 +22,22 @@ export const REMOVE_DENY_LIST = ['--security', 'none'] as const;
 const MAX_OUTPUT = 256_000;
 const MAX_QUESTIONS = 64;
 
-function terminalEnv(home: string, bin: string, claudeCalls: string): NodeJS.ProcessEnv {
+export interface InitTestOptions {
+  lessons?: 'ready' | 'old-node' | 'missing';
+  newCommand?: boolean;
+  traceFirstWrite?: boolean;
+}
+
+function terminalEnv(home: string, bin: string, claudeCalls: string, options: InitTestOptions = {}): NodeJS.ProcessEnv {
   return sandboxEnv(home, {
     PATH: bin, TERM: 'xterm-256color', SHELL: '/bin/bash', XDG_CONFIG_HOME: join(home, '.config'),
     GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), DEVFLOW_TEST_CLAUDE_CALLS: claudeCalls,
+    TEST_INIT_LESSONS: options.lessons ?? '', TEST_INIT_NEW_COMMAND: options.newCommand ? '1' : '',
+    TEST_INIT_TRACE_WRITE: options.traceFirstWrite ? '1' : '',
   });
 }
+
+const initPreload = join(import.meta.dirname, 'fixtures', 'init-variants.cjs');
 
 export function createInitSandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'devflow-init-pty-')));
@@ -63,21 +73,22 @@ export function createInitSandbox() {
 }
 
 /** Start a Devflow command with no terminal in the same sandbox. */
-export function runHeadless(sandbox: ReturnType<typeof createInitSandbox>, args: readonly string[]) {
-  return spawnSync(process.execPath, managedCliArgs([requireBuiltCli(), ...args]), {
-    cwd: sandbox.repo, env: terminalEnv(sandbox.home, sandbox.bin, sandbox.claudeCalls),
+export function runHeadless(sandbox: ReturnType<typeof createInitSandbox>, args: readonly string[], options: InitTestOptions = {}) {
+  return spawnSync(process.execPath, managedCliArgs(['--require', initPreload, requireBuiltCli(), ...args]), {
+    cwd: sandbox.repo, env: terminalEnv(sandbox.home, sandbox.bin, sandbox.claudeCalls, options),
     encoding: 'utf8', timeout: SUBPROCESS_TIMEOUT_MS, killSignal: 'SIGKILL',
   });
 }
 
 export async function runInitTerminal(
   sandbox: ReturnType<typeof createInitSandbox>,
-  answer: (question: string) => string | undefined,
+  answer: (question: string, visible: string) => string | undefined,
   args: readonly string[] = [],
+  options: InitTestOptions = {},
 ) {
   const bridge = join(import.meta.dirname, 'fixtures', 'terminal.py');
-  const child = spawn(requireTerminalPython(), ['-I', bridge, ...managedCliArgs([requireBuiltCli(), 'init', ...args])], {
-    cwd: sandbox.repo, env: terminalEnv(sandbox.home, sandbox.bin, sandbox.claudeCalls), detached: true,
+  const child = spawn(requireTerminalPython(), ['-I', bridge, ...managedCliArgs(['--require', initPreload, requireBuiltCli(), 'init', ...args])], {
+    cwd: sandbox.repo, env: terminalEnv(sandbox.home, sandbox.bin, sandbox.claudeCalls, options), detached: true,
   });
   const decoder = new StringDecoder('utf8');
   const questions: string[] = [];
@@ -113,7 +124,7 @@ export async function runInitTerminal(
           }
           questions.push(question);
           try {
-            const keys = answer(question);
+            const keys = answer(question, text);
             if (keys === undefined) throw new Error(`No answer for: ${question}\nEarlier questions: ${questions.slice(0, -1).join(' | ')}`);
             child.stdin.write(keys);
           } catch (error) {

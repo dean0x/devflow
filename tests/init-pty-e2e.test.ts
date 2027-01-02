@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { INIT_SETTINGS } from '../src/cli/commands/init-seed.js';
@@ -21,6 +21,17 @@ const DENY = 'Turn on the deny list?';
 const MANAGED = 'Write the system file?';
 const REMOVE_MANAGED = 'Change the system file?';
 const SAFE_DELETE = 'Turn on safe-delete?';
+const NEW_FLAGS = 'Turn on the new settings?';
+const NEW_COMMANDS = 'Which new commands?';
+const ARCHIVE_NAME = 'Unified long-term memory';
+const ARCHIVE_COST = 'Cost on your Claude account, per project: at most one call in 30 minutes and ten in 24 hours, about 150,000 tokens a day.';
+const ARCHIVE_READY = { lessons: 'ready' } as const;
+const ARCHIVE_ON = { v: 1, all: true, bundle: '0.2.5', projects: {} };
+const ARCHIVE_OFF = { ...ARCHIVE_ON, all: false };
+const ARCHIVE_PROJECT_ONLY = {
+  ...ARCHIVE_OFF,
+  projects: { '/other': { state: 'on', id: 'project-only-fixture', at: '2026-01-01T00:00:00.000Z' } },
+};
 const COMMON = [COMPLIANCE, TRACKER, GATE];
 const ADVANCED = [HUD, KNOWLEDGE, RULES, PROXY, ...COMMON];
 const ARCHIVE_QUESTIONS = (await resolveArchivePackage()).ok ? [ARCHIVE] : [];
@@ -36,6 +47,30 @@ function sandboxForTest(): Sandbox {
   const sandbox = createInitSandbox();
   onTestFinished(sandbox.dispose);
   return sandbox;
+}
+
+const consentPath = (sandbox: Sandbox) => join(sandbox.home, '.devflow', 'archive', 'consent.json');
+const manifestPath = (sandbox: Sandbox) => join(sandbox.home, '.devflow', 'manifest.json');
+
+function stageArchive(sandbox: Sandbox) {
+  const pkg = join(sandbox.home, 'archive-package');
+  mkdirSync(join(pkg, 'dist'), { recursive: true });
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({
+    name: '@dean0x/archive', type: 'module', version: '0.2.5', bin: { archive: './dist/bin.js' },
+  }));
+  writeFileSync(join(pkg, 'dist', 'bin.js'), 'console.log("initialized");\n');
+}
+
+function saveConsent(sandbox: Sandbox, body: string) {
+  mkdirSync(join(sandbox.home, '.devflow', 'archive'), { recursive: true, mode: 0o700 });
+  writeFileSync(consentPath(sandbox), body, { mode: 0o600 });
+}
+
+function expectBox(result: { output: string }, title: string) {
+  const box = questionBox(result.output, title);
+  expect(box, title).toContain('Current setting:');
+  expect(Math.max(...box.split('\n').map(line => [...line].length)), title).toBeLessThanOrEqual(80);
+  return box;
 }
 
 function answers(mode: Mode, cancelAt?: string) {
@@ -110,6 +145,76 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(existsSync(sandbox.claudeCalls)).toBe(false);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
+  const recommended = { hud: true, knowledge: true, rules: true, gateLevel: 'lean', security: 'none', shell: true };
+  const start = { hud: true, knowledge: false, rules: true, gateLevel: undefined, security: 'user', shell: false };
+  const advanced = { ...start, gateLevel: 'standard', shell: true };
+  const saved = { hud: false, knowledge: false, rules: false, gateLevel: 'full', security: 'none', shell: false };
+  it.each([
+    { source: 'new', mode: 'Recommended', flags: [], terminal: true, values: recommended },
+    { source: 'new', mode: 'Advanced', flags: [], terminal: true, values: advanced },
+    { source: 'new', mode: 'Second', flags: ['--recommended'], terminal: true, values: recommended },
+    { source: 'new', mode: 'Second', flags: ['--recommended'], terminal: false, values: recommended },
+    { source: 'new', mode: 'Second', flags: [], terminal: false, values: start },
+    { source: 'saved', mode: 'Second', flags: [], terminal: true, values: saved },
+    { source: 'saved', mode: 'Second', flags: ['--recommended'], terminal: true, values: saved },
+    { source: 'saved', mode: 'Advanced', flags: ['--customize'], terminal: true, values: saved },
+    { source: 'copy', mode: 'Second', flags: [], terminal: true, values: saved },
+    { source: 'copy', mode: 'Second', flags: ['--plugin=plan'], terminal: true, values: saved },
+    { source: 'saved', mode: 'Second', flags: [], terminal: false, values: saved },
+    { source: 'rejected', mode: 'Advanced', flags: [], terminal: true, values: advanced },
+    { source: 'rejected', mode: 'Second', flags: ['--recommended'], terminal: true, values: start },
+    { source: 'rejected', mode: 'Second', flags: [], terminal: false, values: start },
+    { source: 'saved', mode: 'Recommended', flags: ['--reset'], terminal: true, values: recommended },
+    { source: 'saved', mode: 'Second', flags: ['--reset', '--recommended'], terminal: true, values: recommended },
+  ] as const)('writes the value table: $source, $mode, $flags, terminal=$terminal', async ({ source, mode, flags, terminal, values }) => {
+    const sandbox = sandboxForTest();
+    const path = manifestPath(sandbox);
+    if (source === 'rejected') {
+      mkdirSync(join(sandbox.home, '.devflow'));
+      writeFileSync(path, '{"features":{"hud":"wrong type"}}');
+    } else if (source !== 'new') {
+      const first = runHeadless(sandbox, ['init', '--no-hud', '--no-knowledge', '--no-rules',
+        ...REMOVE_DENY_LIST, '--gate-level', 'full']);
+      expect(first.status, first.stderr).toBe(0);
+      if (source === 'copy') {
+        const copy = join(sandbox.home, '.devflow', 'uninstall-copy');
+        mkdirSync(copy);
+        renameSync(path, join(copy, 'manifest.json'));
+      }
+    }
+    if (terminal) {
+      const result = await runInitTerminal(sandbox, question => {
+        if (source === 'rejected' && (question === SAFE_DELETE || question === NEW_FLAGS)) return NEXT + ENTER;
+        if (question === DENY || question === SAFE_DELETE) return ENTER;
+        return answers(mode)(question);
+      }, flags);
+      expect(result.status, result.output.slice(-3000)).toBe(0);
+      const reset = flags.some((flag: string) => flag === '--reset');
+      const expected = BASELINE[mode].filter(question => question !== MANAGED &&
+        (question !== SETUP || source === 'new' || reset)).flatMap(question =>
+        source === 'rejected' && question === HUD ? [NEW_FLAGS, HUD] : [question]);
+      expect(result.questions).toEqual(expected);
+    } else {
+      const result = runHeadless(sandbox, ['init', ...flags]);
+      expect(result.status, result.stderr.slice(-3000)).toBe(0);
+    }
+    const { shell, gateLevel, ...features } = values;
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    expect(manifest.features).toMatchObject({ ...features, proxy: false, tracker: { provider: 'github' }, compliance: { enabled: false } });
+    if (gateLevel === undefined) expect(manifest.features).not.toHaveProperty('gateLevel');
+    else expect(manifest.features.gateLevel).toBe(gateLevel);
+    const userSettings: unknown = JSON.parse(readFileSync(join(sandbox.home, '.claude', 'settings.json'), 'utf8'));
+    if (values.hud) expect(userSettings).toHaveProperty('statusLine.type', 'command');
+    else expect(userSettings).not.toHaveProperty('statusLine');
+    if (values.security === 'user') expect(userSettings).toHaveProperty(['permissions', 'deny'], expect.arrayContaining(['Bash(sudo *)']));
+    else expect(userSettings).not.toHaveProperty('permissions.deny');
+    const profile = join(sandbox.home, '.bashrc');
+    expect(existsSync(profile)).toBe(shell);
+    if (shell) expect(readFileSync(profile, 'utf8')).toContain('# >>> Devflow safe-delete >>>');
+    expect(existsSync(consentPath(sandbox))).toBe(false);
+    expect(existsSync(sandbox.claudeCalls)).toBe(false);
+  }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
+
   it.each([true, false])('keeps the five saved switches at %s without a question', async enabled => {
     const sandbox = sandboxForTest();
     const toggles = ['ambient', 'memory', 'curation', 'behavior'].map(name => `--${enabled ? '' : 'no-'}${name}`);
@@ -164,8 +269,16 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       'devflow-core-skills', 'devflow-plan', 'devflow-implement', 'devflow-code-review',
       'devflow-resolve', 'devflow-typescript', 'devflow-go',
     ]);
-    expect(manifest.features).toMatchObject({ knowledge: true, security: 'none', gateLevel: 'lean' });
-    expect(existsSync(join(sandbox.home, '.bashrc'))).toBe(true);
+    expect(manifest.features).toMatchObject({
+      hud: true, knowledge: true, rules: true, proxy: false, security: 'none', gateLevel: 'lean',
+      compliance: { enabled: false }, tracker: { provider: 'github' },
+      ambient: false, memory: false, curation: false, behavior: false, tdd: true, design: false,
+      flags: { 'suppress-attribution': false },
+    });
+    expect(readFileSync(join(sandbox.home, '.bashrc'), 'utf8')).toContain('# >>> Devflow safe-delete >>>');
+    const settings: unknown = JSON.parse(readFileSync(join(sandbox.home, '.claude', 'settings.json'), 'utf8'));
+    expect(settings).toHaveProperty('statusLine.type', 'command');
+    expect(settings).not.toHaveProperty('permissions.deny');
     expect(existsSync(join(sandbox.home, '.devflow', 'archive', 'consent.json'))).toBe(false);
     expect(result.output).toContain('Unified long-term memory: off.');
     if (ARCHIVE_QUESTIONS.length > 0) expect(result.output).toContain('To turn it on: npx devflow-kit archive --enable');
@@ -337,13 +450,16 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(manifest).toHaveProperty(['knownSettings', 'rules']);
     delete manifest.knownSettings.rules;
     delete manifest.features.rules;
+    manifest.knownPlugins = manifest.knownPlugins.filter((name: string) => name !== 'devflow-research');
     writeFileSync(manifestPath, JSON.stringify(manifest));
     writeFileSync(settingsPath, JSON.stringify(settings));
 
-    const headless = runHeadless(sandbox, ['init']);
+    const variant = { newCommand: true };
+    const headless = runHeadless(sandbox, ['init'], variant);
     expect(headless.status, headless.stderr).toBe(0);
-    expect(headless.stdout).toMatch(/New and off: Rules\./);
-    expect(headless.stdout).toContain('New and unchanged: Deferred tool loading.');
+    for (const line of ['New and off: Rules.', 'New and unchanged: Deferred tool loading.', 'New and not installed: research.']) {
+      expect(headless.stdout.split('\n').filter(text => text.includes(line)), line).toHaveLength(1);
+    }
     const deferred = JSON.parse(readFileSync(manifestPath, 'utf8'));
     expect(deferred.features.rules).toBe(false);
     expect(deferred.knownSettings).not.toHaveProperty('rules');
@@ -351,14 +467,18 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(deferred.features.flags).toHaveProperty('brief', false);
     expect(JSON.parse(readFileSync(settingsPath, 'utf8')).env).not.toHaveProperty('ENABLE_TOOL_SEARCH');
 
-    const newFlags = 'Turn on the new settings?';
+    expect(deferred.knownPlugins).not.toContain('devflow-research');
+    expect(deferred.plugins).not.toContain('devflow-research');
+    expect(existsSync(join(sandbox.home, '.claude', 'commands', 'devflow', 'research.md'))).toBe(false);
+
     const answer = await runInitTerminal(sandbox, question => {
-      if (question === newFlags) return enable ? ENTER : NEXT + ENTER;
-      return question === RULES ? ENTER : undefined;
-    });
+      if (question === NEW_FLAGS) return enable ? ENTER : NEXT + ENTER;
+      return question === RULES || question === NEW_COMMANDS ? ENTER : undefined;
+    }, [], variant);
     expect(answer.status, answer.output.slice(-3000)).toBe(0);
-    expect(answer.questions).toHaveLength(2);
-    expect(answer.questions).toEqual(expect.arrayContaining([RULES, newFlags]));
+    expect(answer.questions).toEqual([NEW_FLAGS, NEW_COMMANDS, RULES]);
+    expectBox(answer, 'Claude Code settings');
+    expectBox(answer, 'New commands');
     expect(answer.output).toContain('2 new settings since your last install');
     expect(answer.output).toContain('Other settings unchanged. To change: npx devflow-kit init --customize');
     const recorded = JSON.parse(readFileSync(manifestPath, 'utf8'));
@@ -460,13 +580,80 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     }
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);
 
-  it.skipIf(ARCHIVE_QUESTIONS.length === 0)('shows the archive box and short choices in 80 columns', async () => {
-    const result = await runInitTerminal(sandboxForTest(), answers('Advanced'));
+  it.each([false, true])('discloses archive cost before Recommended enables it (flag: %s)', async byFlag => {
+    const sandbox = sandboxForTest();
+    stageArchive(sandbox);
+    const result = await runInitTerminal(sandbox, (question, visible) => {
+      if (question === SETUP) expect(boxText(expectBox({ output: visible }, 'Recommended settings'))).toContain(ARCHIVE_COST);
+      return byFlag ? undefined : answers('Recommended')(question);
+    }, byFlag ? ['--recommended'] : [], { ...ARCHIVE_READY, traceFirstWrite: true });
     expect(result.status, result.output.slice(-3000)).toBe(0);
-    const screen = /◇ {2}Unified long-term memory ─[^╯]+╯[^◆]*◆ {2}Turn on Unified long-term memory\?\n(?:│[^\n]*\n)+└/u.exec(result.output)?.[0];
-    expect(screen).toContain('One memory for all your Claude Code sessions.');
-    expect(screen).toMatch(/│ {2}○ Yes\s*\n│ {2}● No\s*\n/u);
-    expect(screen?.split('\n').every(line => line.length <= 80)).toBe(true);
+    expect(result.questions).toEqual(byFlag ? [] : BASELINE.Recommended);
+    if (byFlag) {
+      const disclosure = questionBox(result.output, ARCHIVE_NAME);
+      const write = result.output.indexOf('INIT TEST FIRST WRITE');
+      expect(boxText(disclosure)).toContain(ARCHIVE_COST);
+      expect(write).toBeGreaterThan(result.output.indexOf(disclosure) + disclosure.length);
+    }
+    expect(existsSync(consentPath(sandbox))).toBe(true);
+    expect(JSON.parse(readFileSync(consentPath(sandbox), 'utf8'))).toMatchObject({ all: true, bundle: '0.2.5' });
+    expect(existsSync(sandbox.claudeCalls)).toBe(false);
+  }, TIMEOUT);
+
+  it.each([false, true])('asks about archive at most once when lessons arrive (saved Yes: %s)', async savedYes => {
+    const sandbox = sandboxForTest();
+    stageArchive(sandbox);
+    const first = runHeadless(sandbox, ['init', '--recommended']);
+    expect(first.status, first.stderr).toBe(0);
+    if (savedYes) saveConsent(sandbox, JSON.stringify(ARCHIVE_ON));
+    const result = await runInitTerminal(sandbox, question => question === ARCHIVE ? ENTER : undefined, [], ARCHIVE_READY);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual(savedYes ? [] : [ARCHIVE]);
+    if (!savedYes) {
+      const box = expectBox(result, ARCHIVE_NAME);
+      expect(box).toContain('Current setting: not set');
+      expect(boxText(box)).toContain(ARCHIVE_COST);
+      expect(result.output).toMatch(/│ {2}○ Yes\s*\n│ {2}● No\s*\n/u);
+      expect(existsSync(consentPath(sandbox))).toBe(false);
+      const repeat = await runInitTerminal(sandbox, () => undefined, [], ARCHIVE_READY);
+      expect(repeat.status, repeat.output.slice(-3000)).toBe(0);
+      expect(repeat.questions).toEqual([]);
+    } else expect(JSON.parse(readFileSync(consentPath(sandbox), 'utf8'))).toMatchObject(ARCHIVE_ON);
+    expect(existsSync(sandbox.claudeCalls)).toBe(false);
+  }, TIMEOUT + 2 * SUBPROCESS_TIMEOUT_MS);
+
+  it.each([
+    { state: 'saved No', body: JSON.stringify(ARCHIVE_OFF), duringSetup: false },
+    { state: 'invalid', body: '{ invalid consent', duringSetup: false },
+    { state: 'project-only', body: JSON.stringify(ARCHIVE_PROJECT_ONLY), duringSetup: false },
+    { state: 'No during setup', body: JSON.stringify(ARCHIVE_OFF), duringSetup: true },
+  ])('keeps machine archive off with $state consent', async ({ body, duringSetup }) => {
+    const sandbox = sandboxForTest();
+    stageArchive(sandbox);
+    if (!duringSetup) saveConsent(sandbox, body);
+    const result = await runInitTerminal(sandbox, question => {
+      if (duringSetup && question === SETUP) saveConsent(sandbox, body);
+      return duringSetup ? answers('Recommended')(question) : undefined;
+    }, duringSetup ? [] : ['--recommended'], ARCHIVE_READY);
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual(duringSetup ? BASELINE.Recommended : []);
+    expect(readFileSync(consentPath(sandbox), 'utf8')).toBe(body);
+    expect(result.output).not.toContain(`${ARCHIVE_NAME}: on.`);
+    expect(existsSync(sandbox.claudeCalls)).toBe(false);
+  }, TIMEOUT);
+
+  it.each([
+    ['old-node', 'It needs Node.js 22.22 or later.'],
+    ['missing', 'Its package is not installed.'],
+  ] as const)('finishes setup without an archive question when unavailable: %s', async (lessons, reason) => {
+    const sandbox = sandboxForTest();
+    stageArchive(sandbox);
+    const result = await runInitTerminal(sandbox, answers('Advanced'), ['--customize'], { lessons });
+    expect(result.status, result.output.slice(-3000)).toBe(0);
+    expect(result.questions).toEqual(BASELINE.Advanced.filter(question => question !== SETUP && question !== ARCHIVE));
+    expect(result.output).toContain(reason);
+    expect(existsSync(manifestPath(sandbox))).toBe(true);
+    expect(existsSync(consentPath(sandbox))).toBe(false);
   }, TIMEOUT);
 
   it.each(['--customize', '--advanced'])('asks the setting questions directly with %s', async flag => {
@@ -637,11 +824,31 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(warning).toBeLessThan(result.output.indexOf(WORKFLOWS));
   }, TIMEOUT);
 
-  it.each(BASELINE.Advanced)(
+  it.each([...BASELINE.Advanced, STANDARDS, NEW_FLAGS, NEW_COMMANDS])(
     'cancels at "%s" without a file change', async question => {
       const sandbox = sandboxForTest();
+      const variant = { newCommand: question === NEW_COMMANDS };
+      if (question === NEW_FLAGS || question === NEW_COMMANDS) {
+        const first = runHeadless(sandbox, ['init', '--recommended']);
+        expect(first.status, first.stderr).toBe(0);
+        const path = manifestPath(sandbox);
+        const saved = JSON.parse(readFileSync(path, 'utf8'));
+        if (question === NEW_FLAGS) delete saved.features.flags['show-turn-duration'];
+        else saved.knownPlugins = saved.knownPlugins.filter((name: string) => name !== 'devflow-research');
+        writeFileSync(path, JSON.stringify(saved));
+        // A matching hand-set value does not trigger the flag question.
+        if (question === NEW_FLAGS) {
+          const settings = join(sandbox.home, '.claude', 'settings.json');
+          const { showTurnDuration: _duration, ...other } = JSON.parse(readFileSync(settings, 'utf8'));
+          writeFileSync(settings, JSON.stringify(other));
+        }
+      }
       const before = [snapshotHome(sandbox.home), snapshotHome(sandbox.repo)];
-      const result = await runInitTerminal(sandbox, answers('Advanced', question));
+      const result = await runInitTerminal(sandbox, current => {
+        if (current === COMPLIANCE && question === STANDARDS) return NEXT + ENTER;
+        return answers('Advanced', question)(current);
+      }, [], variant);
+      if (question === MANAGED) expectBox(result, 'Managed settings');
       expect(result.status, result.output.slice(-3000)).toBe(0);
       expect(result.questions.at(-1)).toBe(question);
       expect(result.output).toContain('Installation cancelled.');
