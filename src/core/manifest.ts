@@ -13,6 +13,7 @@ import { normalizeTrackerFeature, type TrackerFeatureState } from './tracker.js'
 import { writeFileAtomicExclusive } from './fs-atomic.js';
 import { isMachineFeatureOn } from './feature-switch.js';
 import { withManifestLock } from './manifest-lock.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from './read-file-bytes.js';
 
 /**
  * Where the Devflow security deny list is installed.
@@ -300,13 +301,24 @@ export async function readManifest(
     readonly heal?: boolean;
     /** Inspect stored values before the reader fills in defaults. */
     readonly onStoredFeatures?: (features: Readonly<Record<string, unknown>>) => void;
+    readonly onReadError?: (code: string) => void;
     /** Partial init must keep the plugin list when it cannot verify the installed version. */
     readonly allowUnknownVersion?: boolean;
   },
 ): Promise<ManifestData | null> {
   const manifestPath = path.join(devflowDir, 'manifest.json');
   try {
-    const content = await fs.readFile(manifestPath, 'utf-8');
+    let content: string;
+    if (opts?.heal === false) {
+      const read = await readRegularFileBytes(manifestPath, MAX_PREFLIGHT_FILE_BYTES);
+      if (!read.ok) {
+        if (read.code !== 'ENOENT') opts.onReadError?.(read.code);
+        return null;
+      }
+      content = read.bytes.toString('utf8');
+    } else {
+      content = await fs.readFile(manifestPath, 'utf-8');
+    }
     const raw: unknown = JSON.parse(content);
     if (typeof raw !== 'object' || raw === null || !('features' in raw)) return null;
     const rawFeatures = raw.features;
@@ -576,7 +588,9 @@ export async function removeManifestPlugins(
   const manifestPath = path.join(devflowDir, 'manifest.json');
   let raw: unknown;
   try {
-    raw = JSON.parse(await fs.readFile(manifestPath, 'utf-8'));
+    const read = await readRegularFileBytes(manifestPath, MAX_PREFLIGHT_FILE_BYTES);
+    if (!read.ok) return { ok: true, removed: [] };
+    raw = JSON.parse(read.bytes.toString('utf8'));
   } catch {
     // ENOENT, EACCES or SyntaxError — no usable manifest, so nothing to record.
     return { ok: true, removed: [] };
@@ -607,7 +621,9 @@ export async function removeManifestPlugins(
 export async function readManifestPlugins(devflowDir: string): Promise<string[] | null> {
   let raw: unknown;
   try {
-    raw = JSON.parse(await fs.readFile(path.join(devflowDir, 'manifest.json'), 'utf-8'));
+    const read = await readRegularFileBytes(path.join(devflowDir, 'manifest.json'), MAX_PREFLIGHT_FILE_BYTES);
+    if (!read.ok) return null;
+    raw = JSON.parse(read.bytes.toString('utf8'));
   } catch {
     return null;
   }

@@ -609,6 +609,16 @@ d <HOME>/.claude/commands/
 d <HOME>/.claude/skills/
 d <HOME>/.devflow/
 - <HOME>/.devflow/hud.json
+d <HOME>/.devflow/install-backups/
+d <HOME>/.devflow/install-backups/<RUN>/
+d <HOME>/.devflow/install-backups/<RUN>/copies/
+d <HOME>/.devflow/install-backups/<RUN>/copies/agents/
+d <HOME>/.devflow/install-backups/<RUN>/copies/agents/devflow/
+- <HOME>/.devflow/install-backups/<RUN>/copies/agents/devflow/setup.md
+- <HOME>/.devflow/install-backups/<RUN>/copies/agents/devflow/track.md
+d <HOME>/.devflow/install-backups/<RUN>/copies/skills/
+d <HOME>/.devflow/install-backups/<RUN>/copies/skills/devflow:compliance/
+- <HOME>/.devflow/install-backups/<RUN>/copies/skills/devflow:compliance/SKILL.md
 d <HOME>/.devflow/uninstall-copy/
 - <HOME>/.devflow/uninstall-copy/manifest.json
 - <HOME>/.devflow/uninstall-copy/settings.json

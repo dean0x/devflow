@@ -20,7 +20,7 @@ import { promises as fs, lstatSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as p from '@clack/prompts';
-import { refreshRetainedCommandsAndAgents, resolveInstalledPlugins, runSelectivePhaseForScope, type ChangeGuard } from '../src/cli/commands/uninstall.js';
+import { refreshRetainedCommandsAndAgents, runSelectivePhaseForScope, type ChangeGuard } from '../src/cli/commands/uninstall.js';
 import { DEVFLOW_PLUGINS, type PluginDefinition } from '../src/core/plugins.js';
 
 /** The agent file an older release left, which starts the rewrite. */
@@ -88,7 +88,6 @@ describe('a selective uninstall in a legacy local install writes no command thro
       devflowDir: devflowDir(),
       selectedPlugins: [pluginNamed('devflow-self-review')],
       verbose: false,
-      installedPlugins: await resolveInstalledPlugins(devflowDir()),
       scope: 'local',
     });
 
@@ -97,10 +96,10 @@ describe('a selective uninstall in a legacy local install writes no command thro
     expect(await fs.readFile(path.join(outside, 'implement.md'), 'utf-8'), 'the file the link leads to').toBe(LINKED_TARGET_TEXT);
     expect(lstatSync(path.join(commandsDir(), 'implement.md')).isSymbolicLink(), 'the link is left as it was').toBe(true);
     expect(await fs.readFile(path.join(commandsDir(), 'bug-analysis.md'), 'utf-8'), 'a plain command of a plugin that stays').toBe(OLD_COMMAND_TEXT);
-    const agentsLeft = await fs.readdir(agentsDir());
     for (const plugin of [pluginNamed('devflow-implement'), pluginNamed('devflow-bug-analysis')]) {
       for (const agent of plugin.agents.filter(name => name !== 'setup')) {
-        expect(agentsLeft, `${agent} of ${plugin.name}`).not.toContain(`${agent}.md`);
+        await expect(fs.lstat(path.join(agentsDir(), `${agent}.md`)), `${agent} of ${plugin.name}`)
+          .rejects.toMatchObject({ code: 'ENOENT' });
       }
     }
 

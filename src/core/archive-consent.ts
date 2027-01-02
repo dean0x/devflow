@@ -40,6 +40,7 @@ export interface ArchiveConsentModule {
   acquireConsentLock(devflowDir: string): Result<
     { stillHeld(): boolean; release(): void }, 'INVALID_CONSENT' | 'LOCK_BUSY' | 'WRITE_FAILED'
   >;
+  consentLockBlocker(devflowDir: string): 'INVALID_CONSENT' | 'LOCK_BUSY' | 'WRITE_FAILED' | undefined;
   listProjects(devflowDir: string): Result<readonly (readonly [string, ArchiveConsentEntry])[], 'INVALID_CONSENT'>;
   projectHasConsent(consent: ArchiveConsent, projectKey: string, now?: Date): boolean;
   machineYes(devflowDir: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
@@ -54,6 +55,7 @@ export interface ArchiveConsentModule {
 
 const SURFACE = {
   consentPath: 'function', readConsent: 'function', readConsentSnapshot: 'function', acquireConsentLock: 'function',
+  consentLockBlocker: 'function',
   listProjects: 'function', projectHasConsent: 'function',
   machineYes: 'function', recommendedYes: 'function', machineOff: 'function', projectYes: 'function', projectOff: 'function',
   projectForbidden: 'function', automaticYes: 'function', setBundleVersion: 'function',
