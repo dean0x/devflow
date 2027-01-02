@@ -37,6 +37,7 @@ import * as path from 'path';
 
 import { workflowFoldersSourceDir } from '../../core/assets.js';
 import type { VariantSwitches } from '../../core/curation-variants.js';
+import { retryWindowsFileOperation, type FileRetryOptions } from '../../core/fs-retry.js';
 import {
   describeBuildIdCheckError,
   describeWorkflowFolderError,
@@ -48,9 +49,9 @@ import {
 } from '../../core/mds-variants.js';
 import { isContainedIn } from '../../core/paths.js';
 import { skillFolderName } from '../../core/plugins.js';
-import { discardDisplacedFolder } from './folder-swap.js';
+import { discardDisplacedFolder, FolderRestoreError, promoteStagedFolder } from './folder-swap.js';
 import { formatCappedList, type BackupSession } from './install-backup.js';
-import { directoryState, refuseUnrealFolder, type LinkReport } from './linked-folder.js';
+import { checkInstallEntries, directoryState, pinInstallEntry, refuseUnrealFolder, removeInstallStaging, type LinkReport } from './linked-folder.js';
 import { installedPromptBytes } from './prompt-text.js';
 
 /** The deepest level of a folder that is read or compared: `references/<file>` is level 1. */
@@ -203,6 +204,8 @@ export interface WorkflowFolderInstall {
   readonly outcome: WorkflowFolderOutcome;
   /** Why the install failed. Present only for `failed`. Names `recoveryPath` when that is set. */
   readonly reason?: string;
+  /** Which staging folder remains and why. Does not change the install outcome. */
+  readonly cleanupWarning?: string;
   /**
    * Where the previous folder survives. Present only for a `failed` whose restore also failed: nothing
    * stands at the installed path, and this folder is the only copy. Nothing in this run deletes it.
@@ -221,6 +224,7 @@ export interface InstallWorkflowFolderOptions {
   links: Pick<LinkReport, 'refusedFolders'>;
   /** The backup session of the run: it moves the files of the user's out of the folder before the swap. */
   backups: BackupSession;
+  retry?: FileRetryOptions;
 }
 
 /**
@@ -235,7 +239,7 @@ export interface InstallWorkflowFolderOptions {
  * Never throws.
  */
 export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions): Promise<WorkflowFolderInstall> {
-  const { claudeDir, name, files, links, backups } = opts;
+  const { claudeDir, name, files, links, backups, retry } = opts;
   if (!path.isAbsolute(claudeDir)) {
     return { name, outcome: 'failed', reason: `claudeDir is not an absolute path ("${claudeDir}")` };
   }
@@ -252,9 +256,11 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
   if (await refuseUnrealFolder(links, skillsDir)) return { name, outcome: 'refused' };
   if (await refuseUnrealFolder(links, target)) return { name, outcome: 'refused' };
 
-  let staging: string | null = null;
+  let discardStaging: (() => Promise<Pick<WorkflowFolderInstall, 'cleanupWarning'>>) | undefined;
   try {
-    if ((await directoryState(target)) === 'real') {
+    const hadTarget = (await directoryState(target)) === 'real';
+    const checkTarget = hadTarget ? await pinInstallEntry(target, 'directory') : undefined;
+    if (hadTarget) {
       // Before any rename: what devflow did not ship moves out of the folder, whichever key's files it holds.
       await backups.prepass([target]);
       const kept = backups.keptUnder(target);
@@ -268,40 +274,47 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
       if (await folderHolds(target, files)) return { name, outcome: 'unchanged' };
     }
     await fs.mkdir(claudeDir, { recursive: true });
-    staging = await fs.mkdtemp(stagingPrefixOf(claudeDir, name));
+    const checkClaude = await pinInstallEntry(claudeDir, 'directory', 'link');
+    const staging = await fs.mkdtemp(stagingPrefixOf(claudeDir, name));
+    const checkStaging = checkInstallEntries(checkClaude, await pinInstallEntry(staging, 'directory'));
     const staged = path.join(staging, STAGED_FOLDER);
+    let checkStaged: (() => Promise<void>) | undefined;
+    discardStaging = async () => {
+      try {
+        if (checkStaged) await removeInstallStaging(staged, checkStaging, checkStaged, retry);
+        await retryWindowsFileOperation(() => fs.rmdir(staging), { ...retry, beforeAttempt: checkStaging });
+        return {};
+      } catch (error) {
+        return { cleanupWarning: `could not remove ${staging}: ${errorMessage(error)}` };
+      }
+    };
+    await checkStaging();
     await fs.mkdir(staged);
+    checkStaged = await pinInstallEntry(staged, 'directory');
     for (const { file, bytes } of files) {
       const stagedFile = path.join(staged, ...file.split('/'));
       await fs.mkdir(path.dirname(stagedFile), { recursive: true });
       await fs.writeFile(stagedFile, bytes);
     }
-    await fs.mkdir(skillsDir, { recursive: true });
-    const hadTarget = (await directoryState(target)) === 'real';
-    const backup = backupOf(staging);
-    if (hadTarget) await fs.rename(target, backup);
-    try {
-      await fs.rename(staged, target);
-    } catch (err) {
-      if (!hadTarget) throw err;
-      try {
-        await fs.rename(backup, target);
-      } catch (restoreErr) {
-        return {
-          name,
-          outcome: 'failed',
-          reason: `${errorMessage(err)}; the previous folder could not be put back (${errorMessage(restoreErr)}) and is kept at ${backup}`,
-          recoveryPath: backup,
-        };
-      }
-      throw err;
+    await checkClaude();
+    if (await refuseUnrealFolder(links, skillsDir)) {
+      return { name, outcome: 'refused', ...await discardStaging() };
     }
+    await fs.mkdir(skillsDir, { recursive: true });
+    const checkSkills = await pinInstallEntry(skillsDir, 'directory');
+    const checkParents = checkInstallEntries(checkClaude, checkSkills);
+    const backup = backupOf(staging);
+    const checkStageParent = checkInstallEntries(checkStaging, checkStaged);
+    await promoteStagedFolder({ target, staged, aside: backup, checkParents, checkStageParent, checkTarget, retry });
+    checkStaged = undefined;
     // The displaced folder is scanned again, because a file can arrive after the first scan.
     if (hadTarget) await discardDisplacedFolder(backups, backup, target);
-    return { name, outcome: 'installed' };
+    return { name, outcome: 'installed', ...await discardStaging() };
   } catch (err) {
-    return { name, outcome: 'failed', reason: errorMessage(err) };
-  } finally {
-    if (staging !== null) await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    const cleanup = await discardStaging?.();
+    if (err instanceof FolderRestoreError) {
+      return { name, outcome: 'failed', reason: err.message, recoveryPath: err.recoveryPath, ...cleanup };
+    }
+    return { name, outcome: 'failed', reason: errorMessage(err), ...cleanup };
   }
 }

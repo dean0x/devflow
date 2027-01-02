@@ -347,14 +347,13 @@ function parseRow(text) {
 }
 
 /**
- * The first `size` bytes of the open file `fd` as UTF-8 text, fewer when the file
- * ends sooner: the read never takes more than `size` bytes.
+ * Read at most `size` bytes of the open file `fd`.
  *
  * @param {number} fd
  * @param {number} size - the byte count fstat reported for `fd`
- * @returns {string}
+ * @returns {Buffer}
  */
-function readOpenedText(fd, size) {
+function readOpenedBytes(fd, size) {
   const buf = Buffer.alloc(size);
   let total = 0;
   while (total < buf.length) {
@@ -362,7 +361,7 @@ function readOpenedText(fd, size) {
     if (read === 0) break;
     total += read;
   }
-  return buf.toString('utf8', 0, total);
+  return buf.subarray(0, total);
 }
 
 /**
@@ -393,7 +392,7 @@ function readTextUnlinked(file, { maxBytes = Infinity } = {}) {
   }
   try {
     const stat = fs.fstatSync(fd);
-    return stat.isFile() && stat.size <= maxBytes ? readOpenedText(fd, stat.size) : null;
+    return stat.isFile() && stat.size <= maxBytes ? readOpenedBytes(fd, stat.size).toString('utf8') : null;
   } finally {
     fs.closeSync(fd);
   }
@@ -512,48 +511,98 @@ function readJsonlForWrite(file, { now = Date.now() } = {}) {
   return rows;
 }
 
-/**
- * Write `tmp` with O_EXCL (wx flag) so the kernel rejects the open if a file or
- * symlink already exists at that path, preventing TOCTOU symlink-follow attacks.
- * On EEXIST (stale or attacker-placed .tmp) it unlinks and retries once.
- *
- * @param {string} tmp - Path to the temporary file.
- * @param {string} content - Content to write.
- */
-function writeExclusive(tmp, content) {
+const fileRetrySignal = new Int32Array(new SharedArrayBuffer(4));
+
+/** Retry a rename or removal after a short Windows file hold. Checks do not retry. */
+function retryWindowsFileOperation(operation, {
+  platform = process.platform,
+  wait = ms => Atomics.wait(fileRetrySignal, 0, 0, ms),
+} = {}, beforeAttempt) {
+  for (let retry = 0; platform === 'win32' && retry < 4; retry++) {
+    beforeAttempt?.();
+    try {
+      return operation();
+    } catch (err) {
+      if (err?.code !== 'EPERM' && err?.code !== 'EBUSY' && err?.code !== 'EACCES') throw err;
+      wait(100);
+    }
+  }
+  beforeAttempt?.();
+  return operation();
+}
+
+function fileInfo(file) {
+  return fs.lstatSync(file, { throwIfNoEntry: false });
+}
+
+function removeAfterFailure(file, errors, retry, check) {
   try {
-    fs.writeFileSync(tmp, content, { flag: 'wx' });
+    removeIfPresent(file, retry, check);
   } catch (err) {
-    if (err.code !== 'EEXIST') throw err;
-    // Stale or attacker-placed .tmp — remove it and retry once.
-    try { fs.unlinkSync(tmp); } catch { /* race — already removed */ }
-    fs.writeFileSync(tmp, content, { flag: 'wx' });
+    errors.push(new Error(`could not remove ${file}: ${err.message}`, { cause: err }));
   }
 }
 
-/**
- * Atomically write a text file via a PID-scoped .tmp sibling and rename, so
- * concurrent writers from different processes never collide on one .tmp path.
- *
- * @param {string} file
- * @param {string} content
- */
-function writeFileAtomic(file, content) {
-  const tmp = file + '.tmp.' + process.pid;
-  writeExclusive(tmp, content);
-  fs.renameSync(tmp, file);
+function throwFileFailures(errors) {
+  if (errors.length === 1) throw errors[0];
+  const first = errors[0];
+  const error = new AggregateError(errors, errors.map(err => err?.message ?? String(err)).join('; '), { cause: first });
+  if (first?.code !== undefined) error.code = first.code;
+  throw error;
 }
 
-/**
- * Atomically write rows as JSONL: one row per line with a trailing newline, or an
- * empty file for no rows.
- *
- * @param {string} file
- * @param {object[]} rows
- */
+/** Acquire a private sibling before writing. Remove only a temp this call acquired on failure. */
+function writeExclusive(tmp, content, { retry, prior, restoreTimes = false, replaceStale = true } = {}) {
+  const open = () => fs.openSync(tmp, 'wx', 0o600);
+  let fd;
+  try {
+    fd = open();
+  } catch (err) {
+    if (err?.code !== 'EEXIST' || !replaceStale) throw err;
+    const stale = fileInfo(tmp);
+    removeIfPresent(tmp, retry, () => requireSameFile(tmp, stale));
+    fd = open();
+  }
+  const errors = [];
+  let owned;
+  try {
+    owned = fs.fstatSync(fd, { bigint: true });
+    fs.writeFileSync(fd, content);
+    if (prior?.isFile()) {
+      if (process.platform !== 'win32') {
+        const current = fs.fstatSync(fd);
+        if (current.uid !== prior.uid || current.gid !== prior.gid) fs.fchownSync(fd, prior.uid, prior.gid);
+      }
+      fs.fchmodSync(fd, prior.mode & 0o7777);
+      if (restoreTimes) fs.futimesSync(fd, prior.atimeMs / 1000, prior.mtimeMs / 1000);
+    }
+  } catch (err) {
+    errors.push(err);
+  }
+  try { fs.closeSync(fd); } catch (err) { errors.push(err); }
+  if (errors.length > 0) {
+    removeAfterFailure(tmp, errors, retry, () => {
+      const current = fs.lstatSync(tmp, { bigint: true });
+      if (!owned || current.dev !== owned.dev || current.ino !== owned.ino) {
+        throw new Error(`${tmp} changed during the write`);
+      }
+    });
+    throwFileFailures(errors);
+  }
+}
+
+/** Atomically replace a file via its PID-scoped sibling. */
+function writeFileAtomic(file, content, retry) {
+  publishFiles([{ path: file, content }], retry);
+}
+
+function jsonlContent(rows) {
+  return rows.length > 0 ? rows.map(r => JSON.stringify(r)).join('\n') + '\n' : '';
+}
+
+/** Atomically replace a JSONL file, with a newline after each row. */
 function writeJsonlAtomic(file, rows) {
-  const content = rows.length > 0 ? rows.map(r => JSON.stringify(r)).join('\n') + '\n' : '';
-  writeFileAtomic(file, content);
+  writeFileAtomic(file, jsonlContent(rows));
 }
 
 // ---------------------------------------------------------------------------
@@ -1388,7 +1437,7 @@ function lastActivityMs(row) {
 function rotateObservations(root, { now = Date.now(), timeoutMs } = {}) {
   return withDecisionsLock('rotate-observations', root, () => {
     for (const name of USAGE_LEFTOVERS) {
-      fs.rmSync(path.join(getCurationDir(root), name), { recursive: true, force: true });
+      retryWindowsFileOperation(() => fs.rmSync(path.join(getCurationDir(root), name), { recursive: true, force: true }));
     }
 
     const logPath = getDecisionsLogPath(root);
@@ -1484,7 +1533,7 @@ const NOT_AN_EMPTY_DIR = Object.freeze(['ENOENT', 'ENOTEMPTY', 'EEXIST', 'ENOTDI
 /** Remove `dir` when it is an empty directory; anything else at that path stays as it is. */
 function removeEmptyDir(dir) {
   try {
-    fs.rmdirSync(dir);
+    retryWindowsFileOperation(() => fs.rmdirSync(dir));
   } catch (err) {
     if (!err || !NOT_AN_EMPTY_DIR.includes(err.code)) throw err;
   }
@@ -1521,7 +1570,9 @@ function resetCuration(root, { timeoutMs } = {}) {
   const lockName = path.basename(getDecisionsLockDir(root));
   const reset = withDecisionsLock('reset', root, () => {
     const entries = fs.readdirSync(curationDir).filter(name => name !== lockName);
-    for (const name of entries) fs.rmSync(path.join(curationDir, name), { recursive: true, force: true });
+    for (const name of entries) {
+      retryWindowsFileOperation(() => fs.rmSync(path.join(curationDir, name), { recursive: true, force: true }));
+    }
     return { ok: true, value: { removed: entries.length } };
   }, { timeoutMs });
   if (reset.ok) removeEmptyDir(curationDir);
@@ -1599,9 +1650,9 @@ function notRegularFile(opName, file) {
 }
 
 /** Delete `file`; one that is already gone is fine. */
-function removeIfPresent(file) {
+function removeIfPresent(file, retry, beforeAttempt) {
   try {
-    fs.unlinkSync(file);
+    retryWindowsFileOperation(() => fs.unlinkSync(file), retry, beforeAttempt);
   } catch (err) {
     if (!err || err.code !== 'ENOENT') throw err;
   }
@@ -1644,7 +1695,7 @@ function moveQueueToClaim(queuePath, claimPath) {
       if (err && err.code === 'ENOENT') return 'none';
       if (!err || !NO_HARD_LINK_CODES.includes(err.code)) throw err;
       try {
-        fs.renameSync(queuePath, claimPath);
+        retryWindowsFileOperation(() => fs.renameSync(queuePath, claimPath));
       } catch (renameErr) {
         if (renameErr && renameErr.code === 'ENOENT') return 'none';
         throw renameErr;
@@ -1657,7 +1708,7 @@ function moveQueueToClaim(queuePath, claimPath) {
       // Undo the link, so the rows stay queued once rather than claimed and queued.
       // The unlink error is the one to report; a failed undo leaves the claim to
       // go stale and be taken over.
-      try { fs.unlinkSync(claimPath); } catch { /* reported through err */ }
+      try { removeIfPresent(claimPath); } catch { /* reported through err */ }
       throw err;
     }
     return 'moved';
@@ -2116,8 +2167,11 @@ function resolveVerifyRef(root) {
  * @param {string} [outputDir] - the folder the files belong in (default: the curation folder)
  */
 function renderAll(root, ledgerRows, outputDir = getCurationDir(root)) {
-  const { renderCurationFiles } = require('./render-decisions.cjs');
-  for (const file of renderCurationFiles(root, ledgerRows, outputDir)) writeFileAtomic(file.path, file.content);
+  for (const file of renderedFiles(root, ledgerRows, outputDir)) writeFileAtomic(file.path, file.content);
+}
+
+function renderedFiles(root, ledgerRows, outputDir = getCurationDir(root)) {
+  return require('./render-decisions.cjs').renderCurationFiles(root, ledgerRows, outputDir);
 }
 
 // ---------------------------------------------------------------------------
@@ -2667,7 +2721,7 @@ function readScannedText(file) {
   try {
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || stat.size > CITED_SCAN_MAX_FILE_BYTES) return null;
-    const text = readOpenedText(fd, stat.size);
+    const text = readOpenedBytes(fd, stat.size).toString('utf8');
     return text.includes('\u0000') ? null : text;
   } catch {
     return null;
@@ -2776,7 +2830,7 @@ function mintAnchor(ledgerRows, type, citedAnchors) {
  * @param {string} obsId - an observation id
  * @param {{ now?: number, timeoutMs?: number, citedAnchors?: ReadonlyMap<string, { file: string, line: number }> }} [opts]
  *   now: epoch ms (default Date.now()); citedAnchors: default collectCitedAnchorIds(root)
- * @returns {{ ok: true, value: { anchor_id: string, skipped: Array<{ anchor_id: string, file: string, line: number }> } }
+ * @returns {{ ok: true, value: { anchor_id: string, skipped: Array<{ anchor_id: string, file: string, line: number }>, cleanupWarnings?: string[] } }
  *   | { ok: false, error: { kind: string, message: string } }}
  *   Error kinds: not-in-log, duplicate-log-id, already-promoted, v1-observation,
  *   type-mismatch, cited-numbers-exhausted, and withDecisionsLock's
@@ -2791,6 +2845,135 @@ function assignAnchor(root, type, obsId, { now = Date.now(), timeoutMs, citedAnc
   if (!hasCurationDir(root)) return noCurationDir('assign-anchor', root);
   const cited = citedAnchors || collectCitedAnchorIds(root);
   return withDecisionsLock('assign-anchor', root, () => assignUnderLock(root, type, obsId, { now, cited }), { timeoutMs });
+}
+
+function requireSameFile(file, expected, current = fileInfo(file)) {
+  if (expected === undefined ? current === undefined : current !== undefined &&
+    expected.dev === current.dev && expected.ino === current.ino && expected.mode === current.mode &&
+    expected.uid === current.uid && expected.gid === current.gid &&
+    expected.size === current.size && expected.mtimeMs === current.mtimeMs) return;
+  throw new Error(`${file} changed during the write`);
+}
+
+/** Keep raw bytes and metadata in a sibling that can replace the new file in one rename. */
+function savePriorFile(entry, prior, suffix) {
+  if (prior === undefined) return;
+  const backup = entry.file + suffix;
+  if (!prior.isFile() && !prior.isSymbolicLink()) throw new Error(`${entry.file} is not a regular file`);
+  // link(2) can follow a symbolic link on macOS. Recreate the link itself instead.
+  if (prior.isSymbolicLink()) {
+    const target = fs.readlinkSync(entry.file);
+    requireSameFile(entry.file, prior);
+    fs.symlinkSync(target, backup);
+    entry.backup = backup;
+    if (process.platform !== 'win32') {
+      const saved = fileInfo(backup);
+      if (prior.uid !== saved.uid || prior.gid !== saved.gid) fs.lchownSync(backup, prior.uid, prior.gid);
+      fs.lutimesSync(backup, prior.atimeMs / 1000, prior.mtimeMs / 1000);
+    }
+    return;
+  }
+  // A second name preserves the exact inode and permissions. Fall back to bytes on volumes without hard links.
+  try {
+    retryWindowsFileOperation(() => fs.linkSync(entry.file, backup), undefined, () => requireSameFile(entry.file, prior));
+    entry.backup = backup;
+    requireSameFile(backup, prior);
+    return;
+  } catch (err) {
+    if (entry.backup || !NO_HARD_LINK_CODES.includes(err?.code)) throw err;
+  }
+  const fd = fs.openSync(entry.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+  let bytes;
+  try {
+    requireSameFile(entry.file, prior, fs.fstatSync(fd));
+    bytes = readOpenedBytes(fd, prior.size);
+  } finally {
+    fs.closeSync(fd);
+  }
+  writeExclusive(backup, bytes, { prior, restoreTimes: true, replaceStale: false });
+  entry.backup = backup;
+}
+
+/** A rename can change the inode. Use the new identity only if the file still has the staged bytes. */
+function publishedFileInfo(file, staged, content) {
+  const current = fileInfo(file);
+  if (!current?.isFile() || (current.dev === staged.dev && current.ino === staged.ino)) return staged;
+  const bytes = Buffer.from(content);
+  if (current.size !== bytes.length) return staged;
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+    try {
+      requireSameFile(file, current, fs.fstatSync(fd));
+      return readOpenedBytes(fd, bytes.length).equals(bytes) ? current : staged;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return staged;
+  }
+}
+
+/** Undo only completed renames. Keep the recovery copy if its restore fails. */
+function restorePublished(entry, errors, retry) {
+  const check = () => requireSameFile(entry.file, entry.next);
+  try {
+    if (entry.backup === undefined) {
+      removeIfPresent(entry.file, retry, check);
+    } else {
+      retryWindowsFileOperation(() => fs.renameSync(entry.backup, entry.file), retry, () => {
+        requireSameFile(entry.backup, entry.saved);
+        check();
+      });
+    }
+  } catch (err) {
+    const recovery = entry.backup === undefined ? '' : `; old copy kept at ${entry.backup}`;
+    errors.push(new Error(`could not restore ${entry.file}: ${err.message}${recovery}`, { cause: err }));
+  }
+}
+
+/** Stage all files. The last rename commits the set, so the last file never needs a recovery copy. */
+function publishFiles(files, retry) {
+  const entries = [];
+  const errors = [];
+  const suffix = files.length > 1 ? '.recovery.' + crypto.randomUUID() : undefined;
+  try {
+    for (const { path: file, content } of files) {
+      const entry = { file, content, prior: fileInfo(file) };
+      entries.push(entry);
+      if (entries.length < files.length) {
+        savePriorFile(entry, entry.prior, suffix);
+        if (entry.backup) entry.saved = fs.lstatSync(entry.backup);
+      }
+      const tmp = file + '.tmp.' + process.pid;
+      writeExclusive(tmp, content, { prior: entry.prior, retry });
+      entry.tmp = tmp;
+      entry.next = fs.lstatSync(tmp);
+    }
+    for (const entry of entries) {
+      retryWindowsFileOperation(() => fs.renameSync(entry.tmp, entry.file), retry, () => {
+        requireSameFile(entry.tmp, entry.next);
+        requireSameFile(entry.file, entry.prior);
+      });
+      entry.published = true;
+      if (entry !== entries.at(-1)) entry.next = publishedFileInfo(entry.file, entry.next, entry.content);
+    }
+  } catch (err) {
+    errors.push(err);
+    for (const entry of entries.slice().reverse()) {
+      if (entry.published) restorePublished(entry, errors, retry);
+    }
+  }
+  const committed = errors.length === 0;
+  for (const entry of entries) {
+    if (entry.published && !committed) continue;
+    if (entry.tmp && !entry.published) removeAfterFailure(entry.tmp, errors, retry,
+      entry.next && (() => requireSameFile(entry.tmp, entry.next)));
+    if (entry.backup) removeAfterFailure(entry.backup, errors, retry,
+      entry.saved && (() => requireSameFile(entry.backup, entry.saved)));
+  }
+  if (!committed) throwFileFailures(errors);
+  // After the commit, cleanup cannot make this number available again. Report a warning, not a failed assignment.
+  return errors.map(error => error.message);
 }
 
 /** assignAnchor's locked body. */
@@ -2831,9 +3014,12 @@ function assignUnderLock(root, type, obsId, { now, cited }) {
   ensurePreV2Backup(root, { logRows: log.rows, ledgerRows: ledger.rows });
   quarantineRejected(ledgerPath, ledger.rejected, { now });
   const ledgerRows = [...ledger.rows, row];
-  writeJsonlAtomic(ledgerPath, ledgerRows);
-  renderAll(root, ledgerRows);
-  return minted;
+  const cleanupWarnings = publishFiles([
+    ...renderedFiles(root, ledgerRows),
+    { path: ledgerPath, content: jsonlContent(ledgerRows) },
+  ]);
+  if (cleanupWarnings.length === 0) return minted;
+  return { ok: true, value: { ...minted.value, cleanupWarnings } };
 }
 
 // ---------------------------------------------------------------------------

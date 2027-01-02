@@ -25,12 +25,13 @@ import * as path from 'path';
 import { skillsDir, rulesDir } from '../../core/assets.js';
 import { ALWAYS_PRESENT_REFS, COMPLIANCE_FRAMEWORKS, normalizeFrameworks, type ComplianceFeatureState } from '../../core/compliance.js';
 import { parseComplianceFragment, composeComplianceSkill, composeComplianceRule, type ComplianceFragment } from '../../core/compliance-compose.js';
+import { retryWindowsFileOperation } from '../../core/fs-retry.js';
 import { skillFolderName } from '../../core/plugins.js';
 import { swapFolderIn } from './folder-swap.js';
 import { installedPromptText } from './prompt-text.js';
 import { escapeName, type BackupSession } from './install-backup.js';
 import { copyDirectory, validateSkillShadow, validateRuleShadow } from './installer.js';
-import { newLinkReport, refuseUnrealFolder, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { checkInstallEntries, createInstallStaging, directoryState, newLinkReport, pinInstallEntry, refuseUnrealFolder, removeInstallStaging, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -201,9 +202,17 @@ async function installSkillDir(
       ? path.join(skillShadowDir, 'SKILL.md')
       : path.join(canonicalSrc, 'SKILL.md');
 
+  let discard: (() => Promise<void>) | undefined;
   try {
-    // Clean up any orphaned tmp from a prior crashed run (best-effort).
-    await fs.rm(tmpTarget, { recursive: true, force: true });
+    await fs.mkdir(path.dirname(tmpTarget), { recursive: true });
+    const checkParent = await pinInstallEntry(path.dirname(tmpTarget), 'directory');
+    if (await directoryState(tmpTarget) === 'link') {
+      const checkLink = await pinInstallEntry(tmpTarget, 'link');
+      await retryWindowsFileOperation(() => fs.unlink(tmpTarget), { beforeAttempt: checkInstallEntries(checkParent, checkLink) });
+    } else {
+      await removeInstallStaging(tmpTarget, checkParent);
+    }
+    discard = await createInstallStaging(tmpTarget, checkParent);
 
     // Build the new directory tree under the tmp sibling.
     const refDst = path.join(tmpTarget, 'references');
@@ -252,7 +261,7 @@ async function installSkillDir(
 
     // Swap: the old target waits aside, the tmp folder is renamed into place. The link is recorded
     // once the real folder stands in its place, so the report matches its wording.
-    await swapFolderIn({
+    const outcome = await swapFolderIn({
       backups,
       target,
       staged: tmpTarget,
@@ -260,12 +269,11 @@ async function installSkillDir(
       links,
       mergeInto: () => copyDirectory(tmpTarget, target, undefined, links),
     });
-    // The tmp folder is gone after a swap; a merge leaves it behind.
-    await fs.rm(tmpTarget, { recursive: true, force: true });
+    if (outcome === 'swapped') discard = undefined;
   } catch (err) {
-    // Clean up tmp on failure (best-effort) so no orphan is left behind.
-    await fs.rm(tmpTarget, { recursive: true, force: true }).catch(() => undefined);
     warn(`compliance: could not install skill "compliance" with template ${escapeName(skillMdSrc)} — ${String(err)}`);
+  } finally {
+    await discard?.().catch(err => warn(`compliance: could not remove ${tmpTarget} — ${String(err)}`));
   }
 }
 

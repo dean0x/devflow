@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report with an extra section after its end line.** The saved report ends at that line. A note names the extra section, and a `.md.cut` file keeps the full reply.
+- **On Windows, `init` tries again when another program holds a file or folder for a moment.** It tries up to four more times in less than a second. Before, one short hold, for example by a virus scanner, could stop the install.
+- **A failed write of the curation files keeps the old files.** If one of the four files of a decision cannot be written, all four stay as they were. The next try gives the decision one number. Before, a failed write could use up the number and leave a temporary file.
+- **On Windows, the status line shows when a new Devflow version is out.** Before, the version check could not start npm there.
 - **Devflow sets up the session archive in a linked worktree only if its project lists it.** If you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
 
 ---

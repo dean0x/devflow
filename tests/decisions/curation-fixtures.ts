@@ -449,6 +449,7 @@ export interface Citation {
 export interface AssignAnswer {
   anchor_id: string;
   skipped: Array<{ anchor_id: string } & Citation>;
+  cleanupWarnings?: string[];
 }
 
 /** What refresh-anchor answers: each anchor once, in the order given, with what happened to it. */
@@ -511,7 +512,7 @@ export interface CurationStoreApi {
   quarantineRejected(file: string, rejected: Array<{ line: number; text: string }>, opts?: { now?: number }): number;
   readJsonlForWrite(file: string, opts?: { now?: number }): Row[];
   writeExclusive(tmp: string, content: string): void;
-  writeFileAtomic(file: string, content: string): void;
+  writeFileAtomic(file: string, content: string, retry?: { platform?: NodeJS.Platform; wait?: (ms: number) => void }): void;
   writeJsonlAtomic(file: string, rows: readonly Row[]): void;
   hasCurationDir(root: string): boolean;
   withDecisionsLock<T>(

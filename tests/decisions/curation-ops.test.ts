@@ -22,7 +22,8 @@
 // successor, or a path and a quote checked at the verify ref — and restore-anchor
 // makes an inactive entry active again, its notes cleared and due for checking.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fsCalls from 'node:fs';
 import { spawnSync } from 'child_process';
 import { createRequire } from 'module';
 import * as fs from 'fs';
@@ -1242,6 +1243,155 @@ describe('assignAnchor (D-LEDGER-REGISTRY)', () => {
   function assign(type: 'decision' | 'pitfall', id: string, cited: ReadonlyMap<string, Citation> = NOTHING_CITED) {
     return store.assignAnchor(dir, type, id, { now: FIXTURE_NOW, citedAnchors: cited });
   }
+
+  const outputNames = ['decisions.md', 'pitfalls.md', 'index.md', 'decisions-ledger.jsonl'];
+
+  function seedAssignment(prior: boolean) {
+    seedCurationTree(dir, { log: [makeV2LogRow()], ledger: prior ? [] : undefined });
+    if (prior) for (const name of outputNames.slice(0, 3)) {
+      fs.writeFileSync(path.join(paths.curationDir, name), Buffer.from([0xff, 0x0a]), { mode: 0o600 });
+    }
+  }
+
+  function expectOneNumber() {
+    expect(assign('decision', 'obs_store_one')).toEqual({ ok: true, value: { anchor_id: 'ADR-001', skipped: [] } });
+    expect(rowsOf(paths.ledger).map(row => row.anchor_id)).toEqual(['ADR-001']);
+    expect(assign('decision', 'obs_store_one')).toMatchObject({ ok: false, error: { kind: 'already-promoted' } });
+  }
+
+  const failures = outputNames.flatMap(name => [true, false].flatMap(prior => [
+    { name, prior, stage: 'save' }, { name, prior, stage: 'publish' },
+  ]));
+
+  it.each(failures)('keeps all four files if $name fails to $stage with prior files: $prior', ({ name, prior, stage }) => {
+    seedAssignment(prior);
+    const target = path.join(paths.curationDir, name);
+    const before = snapshotTree(paths.curationDir);
+    const error = Object.assign(new Error(`cannot ${stage} ${name}`), { code: 'EIO' });
+    const open = fsCalls.openSync;
+    const rename = fsCalls.renameSync;
+    if (stage === 'save') vi.spyOn(fsCalls, 'openSync').mockImplementation((file, flags, mode) => {
+      if (file === `${target}.tmp.${process.pid}`) throw error;
+      return open(file, flags, mode);
+    });
+    else vi.spyOn(fsCalls, 'renameSync').mockImplementation((from, to) => {
+      if (to === target) throw error;
+      rename(from, to);
+    });
+    try {
+      expect(() => assign('decision', 'obs_store_one')).toThrow(error);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(snapshotTree(paths.curationDir)).toEqual(before);
+    expectOneNumber();
+  });
+
+  it.each([true, false])('keeps the correct body after a later file fails (published bytes still match: %s)', sameBytes => {
+    seedAssignment(true);
+    const body = path.join(paths.curationDir, 'decisions.md');
+    const oldBody = fs.readFileSync(body);
+    const movedBody = path.join(dir, 'first-body.md');
+    const rename = fsCalls.renameSync;
+    const spy = vi.spyOn(fsCalls, 'renameSync').mockImplementation((from, to) => {
+      if (to === path.join(paths.curationDir, 'index.md')) throw new Error('cannot publish the index');
+      rename(from, to);
+      if (to === body && String(from).endsWith(`.tmp.${process.pid}`)) {
+        rename(body, movedBody);
+        fs.copyFileSync(movedBody, body);
+        if (!sameBytes) fs.writeFileSync(body, Buffer.alloc(fs.statSync(body).size, 'x'));
+      }
+    });
+
+    try {
+      expect(() => assign('decision', 'obs_store_one')).toThrow(/^cannot publish the index/);
+    } finally {
+      spy.mockRestore();
+    }
+    const expected = sameBytes ? oldBody : Buffer.alloc(fs.statSync(movedBody).size, 'x');
+    expect(fs.readFileSync(body)).toEqual(expected);
+    expect(fs.readFileSync(paths.ledger, 'utf8')).toBe('');
+  });
+
+  it('returns the saved number with a warning when only recovery cleanup fails', () => {
+    seedAssignment(true);
+    const unlink = fsCalls.unlinkSync;
+    const spy = vi.spyOn(fsCalls, 'unlinkSync').mockImplementation(file => {
+      if (String(file).includes('index.md.recovery.')) throw new Error('cleanup failed');
+      unlink(file);
+    });
+    try {
+      expect(assign('decision', 'obs_store_one')).toMatchObject({
+        ok: true, value: { anchor_id: 'ADR-001', cleanupWarnings: [expect.stringContaining('cleanup failed')] },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(rowsOf(paths.ledger).map(row => row.anchor_id)).toEqual(['ADR-001']);
+    expect(assign('decision', 'obs_store_one')).toMatchObject({ ok: false, error: { kind: 'already-promoted' } });
+    expect(fs.readdirSync(paths.curationDir).filter(name => name.includes('.recovery.'))).toHaveLength(1);
+  });
+
+  it('retains the old copy and reports where it is if restoration fails', () => {
+    seedAssignment(true);
+    const body = path.join(paths.curationDir, 'decisions.md');
+    const oldBody = fs.readFileSync(body);
+    const index = path.join(paths.curationDir, 'index.md');
+    const rename = fsCalls.renameSync;
+    const spy = vi.spyOn(fsCalls, 'renameSync').mockImplementation((from, to) => {
+      if (to === index) throw new Error('cannot publish the index');
+      if (to === body && fs.readFileSync(from).equals(oldBody)) throw new Error('cannot restore the body');
+      rename(from, to);
+    });
+    try {
+      expect(() => assign('decision', 'obs_store_one')).toThrow(/cannot publish the index.*cannot restore the body/s);
+    } finally {
+      spy.mockRestore();
+    }
+    const extras = fs.readdirSync(paths.curationDir).filter(name => ![...outputNames, path.basename(paths.log)].includes(name));
+    expect(extras).toHaveLength(1);
+    expect(fs.readFileSync(path.join(paths.curationDir, extras[0]))).toEqual(oldBody);
+    expect(fs.readFileSync(paths.ledger, 'utf8')).toBe('');
+  });
+
+  it.skipIf(process.platform === 'win32').each([true, false])('restores the prior mode, time, and link with hard links: %s', hardLinks => {
+    seedAssignment(true);
+    const body = path.join(paths.curationDir, 'decisions.md');
+    const pitfall = path.join(paths.curationDir, 'pitfalls.md');
+    fs.chmodSync(body, 0o640);
+    fs.utimesSync(body, 1_700_000_000, 1_700_000_000);
+    fs.unlinkSync(pitfall);
+    fs.symlinkSync('absent.md', pitfall);
+    const info = fs.statSync(body);
+    const snapshot = snapshotTree(paths.curationDir);
+    const link = hardLinks ? undefined : vi.spyOn(fsCalls, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error('no hard links'), { code: 'ENOTSUP' });
+    });
+    const rename = fsCalls.renameSync;
+    const spy = vi.spyOn(fsCalls, 'renameSync').mockImplementation((from, to) => {
+      if (to === path.join(paths.curationDir, 'index.md')) throw new Error('index held');
+      rename(from, to);
+    });
+    try {
+      expect(() => assign('decision', 'obs_store_one')).toThrow('index held');
+    } finally {
+      spy.mockRestore();
+      link?.mockRestore();
+    }
+    expect(snapshotTree(paths.curationDir)).toEqual(snapshot);
+    if (hardLinks) expect(fs.statSync(body).ino).toBe(info.ino);
+    expect(fs.statSync(body)).toMatchObject({ mode: info.mode, uid: info.uid, gid: info.gid, mtimeMs: info.mtimeMs });
+  });
+
+  it('issues one number if an earlier run stopped with new rendered files and an old ledger', () => {
+    seedAssignment(true);
+    const oldLedger = fs.readFileSync(paths.ledger);
+    expect(assign('decision', 'obs_store_one').ok).toBe(true);
+    const published = snapshotTree(paths.curationDir);
+    fs.writeFileSync(paths.ledger, oldLedger);
+    expectOneNumber();
+    expect(snapshotTree(paths.curationDir)).toEqual(published);
+  });
 
   it('mints the number after the highest of its type, inactive entries included, and projects the v2 row stamped today', () => {
     const logRow = makeV2LogRow({ id: 'obs_new_one' });

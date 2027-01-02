@@ -21,8 +21,9 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
 
+import { retryWindowsFileOperation, type FileRetryOptions } from '../../core/fs-retry.js';
 import { DEFAULT_ENTRY_CAP, MAX_WALK_DEPTH, type BackupSession } from './install-backup.js';
-import { directoryState, unlinkLinkAt, type LinkReport } from './linked-folder.js';
+import { checkInstallEntries, directoryState, pinInstallEntry, unlinkLinkAt, type LinkReport } from './linked-folder.js';
 
 /** How a swap ended: the new folder replaced the old one, or its files were written into the old one. */
 export type FolderSwapOutcome = 'swapped' | 'merged';
@@ -40,9 +41,56 @@ export interface FolderSwapOptions {
   readonly links: Pick<LinkReport, 'replacedLinks'>;
   /** Write the files of `staged` into `target`, which stays in place. Called only when the swap is skipped. */
   readonly mergeInto: () => Promise<void>;
+  readonly retry?: FileRetryOptions;
 }
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+export class FolderRestoreError extends Error {
+  constructor(cause: unknown, readonly restoreError: string, readonly recoveryPath: string) {
+    super(`${errorMessage(cause)}; the previous folder could not be put back (${restoreError}) and is kept at ${recoveryPath}`, { cause });
+  }
+}
+
+type Check = () => Promise<void>;
+
+/** The three folder installs share one move, promotion and recovery sequence. */
+export async function promoteStagedFolder(options: {
+  target: string;
+  staged: string;
+  aside: string;
+  checkParents: Check;
+  checkStageParent: Check;
+  checkTarget?: Check;
+  retry?: FileRetryOptions;
+}): Promise<void> {
+  const { target, staged, aside, checkParents, checkStageParent, checkTarget, retry } = options;
+  const move = (from: string, to: string, ...checks: Check[]) => retryWindowsFileOperation(() => fs.rename(from, to), {
+    ...retry,
+    beforeAttempt: checkInstallEntries(checkParents, ...checks, async () => { await pinInstallEntry(to, 'absent'); }),
+  });
+  const checkStage = await pinInstallEntry(staged, 'directory');
+  if (!checkTarget) return move(staged, target, checkStageParent, checkStage);
+
+  await move(target, aside, checkTarget);
+  // A rename can change the inode. Compare the aside with itself, never with the old path.
+  let checkAside: Check;
+  try {
+    checkAside = await pinInstallEntry(aside, 'directory', 'link', 'file', 'other');
+  } catch (err) {
+    throw new FolderRestoreError(err, 'could not identify the previous folder', aside);
+  }
+  try {
+    await move(staged, target, checkStageParent, checkStage, checkAside);
+  } catch (err) {
+    try {
+      await move(aside, target, checkAside);
+    } catch (restoreErr) {
+      throw new FolderRestoreError(err, errorMessage(restoreErr), aside);
+    }
+    throw err;
+  }
+}
 
 /**
  * Remove a folder that was displaced from `stoodAt`: scan it as if it still stood there, move what
@@ -115,7 +163,12 @@ async function mergeThenClear(
  * stays at `aside` and the error names the path. Throws on a failure that leaves the swap undone.
  */
 export async function swapFolderIn(options: FolderSwapOptions): Promise<FolderSwapOutcome> {
-  const { backups, target, staged, aside, links, mergeInto } = options;
+  const { backups, target, staged, aside, links, mergeInto, retry } = options;
+  const checkParents = checkInstallEntries(
+    await pinInstallEntry(path.dirname(target), 'directory', 'link'),
+    await pinInstallEntry(path.dirname(aside), 'directory', 'link'),
+  );
+  const checkStageParent = await pinInstallEntry(path.dirname(staged), 'directory', 'link');
 
   // What an earlier, interrupted swap left at the aside name is cleared first, so the rename below has a free name.
   // A file there is not a displaced folder: it moves to the backup folder, because a rename replaces it without a trace.
@@ -132,8 +185,11 @@ export async function swapFolderIn(options: FolderSwapOptions): Promise<FolderSw
     state = 'absent';
   }
 
+  const checkTarget = state === 'absent' ? undefined : await pinInstallEntry(target, state === 'real' ? 'directory' : 'link');
   if (state === 'real') {
     await backups.prepass([target]);
+    await checkParents();
+    await checkTarget?.();
     if (asideTaken || backups.keptUnder(target).length > 0) {
       await mergeThenClear(backups, target, staged, mergeInto);
       return 'merged';
@@ -143,23 +199,8 @@ export async function swapFolderIn(options: FolderSwapOptions): Promise<FolderSw
     throw new Error(`${target} is a link and was not replaced: ${aside} is in the way and could not be moved`);
   }
 
-  const displaced = state !== 'absent';
-  if (displaced) await fs.rename(target, aside);
-  try {
-    await fs.rename(staged, target);
-  } catch (err) {
-    if (displaced) {
-      try {
-        await fs.rename(aside, target);
-      } catch (restoreErr) {
-        throw new Error(
-          `${errorMessage(err)}; the previous folder could not be put back (${errorMessage(restoreErr)}) and is kept at ${aside}`,
-        );
-      }
-    }
-    throw err;
-  }
+  await promoteStagedFolder({ target, aside, staged, checkParents, checkStageParent, checkTarget, retry });
   if (state === 'link') links.replacedLinks.push(target);
-  if (displaced) await discardDisplacedFolder(backups, aside, target);
+  if (checkTarget) await discardDisplacedFolder(backups, aside, target);
   return 'swapped';
 }

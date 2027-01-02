@@ -144,7 +144,7 @@ import { copyDirectory, resolveSkillSource } from './installer.js';
 import type { BackupSession } from './install-backup.js';
 import { LANGUAGE_STAMPED_COMMANDS, stampForConverge } from './language-stamp.js';
 import { sweepLegacyDevflowFiles, type LegacySweepResult } from './legacy-sweep.js';
-import { directoryState, newLinkReport, refuseUnrealFolder, refusedFolderMessage, unlinkLinkAt, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { createInstallStaging, directoryState, newLinkReport, pinInstallEntry, refuseUnrealFolder, refusedFolderMessage, unlinkLinkAt, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import { convergeReferences, type ConvergeReferencesResult } from './reference-converge.js';
 import { installedPromptBytes, installedPromptText } from './prompt-text.js';
 import { installWorkflowFolder, readWorkflowFolder } from './workflow-folder-install.js';
@@ -554,12 +554,16 @@ async function swapInSkillDirectory(
   target: string,
   links: LinkReport,
   backups: BackupSession,
+  warnCleanup: (warning: string) => void,
 ): Promise<void> {
   const { staging, backup } = curationSwapPaths(claudeDir, Date.now());
+  await fs.mkdir(claudeDir, { recursive: true });
+  const discard = await createInstallStaging(staging, await pinInstallEntry(claudeDir, 'directory', 'link'));
+  let swapped = false;
   try {
     await copyDirectory(sourceDir, staging);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await swapFolderIn({
+    const outcome = await swapFolderIn({
       backups,
       target,
       staged: staging,
@@ -567,8 +571,9 @@ async function swapInSkillDirectory(
       links,
       mergeInto: () => copyDirectory(staging, target, undefined, links),
     });
+    swapped = outcome === 'swapped';
   } finally {
-    await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    if (!swapped) await discard().catch(err => warnCleanup(`could not remove ${staging}: ${String(err)}`));
   }
 }
 
@@ -622,6 +627,7 @@ async function convergeSkills(
   for (const axis of VARIANT_AXES) {
     for (const skill of AXIS_GATED_SKILLS[axis]) {
       const target = path.join(claudeDir, 'skills', skillFolderName(skill));
+      let cleanupWarning: string | undefined;
       try {
         if (!switches[axis]) {
           const removal = await removeSkillFolder(target, opts.backups);
@@ -640,11 +646,13 @@ async function convergeSkills(
         }
         const resolved = await resolveSkillSource(skill, devflowDir, opts.packageRoot);
         if ((await pathExists(target)) && (await treesIdentical(resolved.dir, target))) continue;
-        await swapInSkillDirectory(claudeDir, resolved.dir, target, links, opts.backups);
+        await swapInSkillDirectory(claudeDir, resolved.dir, target, links, opts.backups, warning => { cleanupWarning = warning; });
         states[axis] = 'installed';
       } catch (err) {
         warn(`${axis} variants: could not converge the ${prefixSkillName(skill)} skill (${target}) — ${String(err)}`);
         states[axis] = 'failed';
+      } finally {
+        if (cleanupWarning) warn(`${axis} variants: ${cleanupWarning}`);
       }
     }
   }
@@ -990,6 +998,7 @@ async function convergeWorkflowFolders(opts: {
         fail(`unhandled folder outcome ${String(unhandled)}`);
       }
     }
+    if (result.cleanupWarning) warn(`workflow folders: ${result.cleanupWarning}`);
   }
   return { converged: failures.length === 0, installed, unchanged, failures, stalled };
 }

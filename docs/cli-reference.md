@@ -114,6 +114,10 @@ These parts do not work on Windows, or only in part. `init` does not offer them 
 
 A project must be on a drive with a letter. The workflow commands refuse a network path such as `\\server\share`.
 
+On exFAT, Devflow cannot process the curation queue.
+
+Use separate `.claude` folders for Windows and WSL.
+
 If the path of a project has a space or a letter with an accent, curation pauses there. This is the same on macOS and Linux.
 
 In 3.39.1 and some earlier versions, `init` stopped on Windows with an `ENOENT` error and `uninstall` refused to run. Run `npx devflow-kit@beta init` to repair that install, or `npx devflow-kit@beta uninstall` to remove it. Until 3.40.0 is released, put `@beta` in each `npx devflow-kit` command on Windows.
