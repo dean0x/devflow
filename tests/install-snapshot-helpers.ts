@@ -282,6 +282,7 @@ export function normaliseText(text: string, n: Normaliser): string {
   let out = text
   for (const [from, to] of n.pairs) out = out.split(from).join(to)
   return out.replace(ISO_TIMESTAMP_RE, '<TIMESTAMP>')
+    .replace(/(\.devflow\/install-backups\/)\d{8}T\d{6}Z-[0-9a-f]{8}(?=\/|$)/g, '$1<RUN>')
 }
 
 /** Render a manifest with its version (when it is this package's) and timestamps normalised. */

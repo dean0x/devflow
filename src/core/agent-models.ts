@@ -1226,6 +1226,7 @@ export interface ReapplyOptions {
   includeAgent?: (name: string) => boolean;
   /** Asks the relay for its list. Tests inject it. */
   discoverCatalog?: typeof discoverExternalModels;
+  linkPolicy?: 'skip' | 'replace';
 }
 
 export interface LockedReapplyOptions extends ReapplyOptions {
@@ -1241,7 +1242,6 @@ export interface LockedReapplyOptions extends ReapplyOptions {
   retainedAgentSources?: ReadonlyMap<string, string>;
   /** One current listener proof for the batch, if the caller already has it. */
   currentRelayCapable?: boolean;
-  linkPolicy?: 'skip' | 'replace';
   /** Use the same locked inputs for routing keys and agent effects. */
   mapping?: AgentMappingFile;
   shippedDefaults?: Readonly<Record<string, ShippedAgentDefault>>;
@@ -1533,6 +1533,8 @@ export async function reapplyAgentMappingLocked(handle: ProxyUpdateLock, opts: L
 // ---------------------------------------------------------------------------
 
 export interface RevertOptions {
+  includeAgent?: ReapplyOptions['includeAgent'];
+  linkPolicy?: ReapplyOptions['linkPolicy'];
   /** Directory containing installed agent *.md files. */
   installDir: string;
   /** Devflow state directory. */
@@ -1554,6 +1556,8 @@ export async function revertExternalAgents(opts: RevertOptions): Promise<Reapply
     installDir: opts.installDir,
     devflowDir: opts.devflowDir,
     proxyEnabled: false,
+    includeAgent: opts.includeAgent,
+    linkPolicy: opts.linkPolicy,
     agentSourceDirs: opts.agentSourceDirs,
     onWarning: opts.onWarning,
   });

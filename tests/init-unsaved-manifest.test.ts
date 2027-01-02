@@ -13,11 +13,12 @@ import {
 } from '../src/cli/commands/init.js';
 import { atomicTempPath } from '../src/core/fs-atomic.js';
 import type { ManifestData } from '../src/core/manifest.js';
+import { getDevFlowDirectory } from '../src/targets/claude-code/claude-paths.js';
 import { makeManifest } from './helpers.js';
 
 const PRIOR = makeManifest().features;
 const DISABLED = { ...PRIOR, ambient: false, memory: false, curation: false };
-const CAPTURE = addCaptureHooks('{}', '/devflow');
+const CAPTURE = addCaptureHooks('{}', getDevFlowDirectory());
 const CAPTURE_WARNING = 'Settings were not saved. Session capture stays on until devflow init succeeds.';
 const RESET_WARNING = 'Settings were not saved, so these keep their old values until devflow init succeeds: ' +
   'Ambient mode on, Working memory on, Curation on. Session capture stays on.';
