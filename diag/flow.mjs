@@ -51,7 +51,7 @@ if (process.env.FLOW_NO_LINE) { delete settings.env?.TMPDIR; fs.writeFileSync(se
 const same = (a, b) => fs.realpathSync.native(a).toLowerCase() === fs.realpathSync.native(b).toLowerCase();
 if (WIN) sc.main = [{
   tool: 'Bash', why: 'temporary folder: /tmp is %TEMP% and TMPDIR is the line of init', show: true,
-  input: { command: 'echo "TMPDIR=[$TMPDIR]"; echo "TMP_IS=[$(cygpath -w /tmp)]"; F="$(mktemp)"; echo "MKTEMP=[$F]"; rm -- "$F"', description: 'temporary folder' },
+  input: { command: 'echo "TMPDIR=[$(env | sed -n "s/^TMPDIR=//p")]"; echo "TMP_IS=[$(cygpath -w /tmp)]"; F="$(mktemp)"; echo "MKTEMP=[$F]"; rm -- "$F"', description: 'temporary folder' },
   want: t => same(/TMP_IS=\[(.*)\]/.exec(t)[1], env.TEMP) && /TMPDIR=\[(.*)\]/.exec(t)[1] === (process.env.FLOW_NO_LINE ? '' : lineOfInit ?? 'no line'),
 }, ...sc.main];
 const made = sh(`set -e\n${sc.setup ?? ':'}`);

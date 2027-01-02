@@ -12,7 +12,7 @@ export default {
   command: '/devflow:explore x',
   setup: `echo one > c.txt; git add .; git commit -qm first
     cat > "$HOME/add-hook.js" <<'JS'
-const fs = require('fs'), home = process.argv[2].replaceAll('\\\\', '/'), dir = process.argv[3], f = home + '/.claude/settings.json', s = JSON.parse(fs.readFileSync(f, 'utf8'));
+const fs = require('fs'), home = process.argv[2], dir = process.argv[3], f = home + '/.claude/settings.json', s = JSON.parse(fs.readFileSync(f, 'utf8'));
 const command = 'python "' + dir + '/tmp.py" save "' + home + '/hook-py.txt"; & "' + dir + '/tmp.ps1" -Save "' + home + '/hook-ps.txt"';
 ((s.hooks ??= {}).PreToolUse ??= []).push({ matcher: 'Read', hooks: [{ type: 'command', shell: 'powershell', command }] });
 fs.writeFileSync(f, JSON.stringify(s, null, 2));

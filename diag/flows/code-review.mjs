@@ -1,4 +1,5 @@
 import { A, B, P, POLICY, R, S, SETTINGS, W, line } from './lib.mjs';
+const WIN = process.platform === 'win32';
 const CR = 'commands/devflow/code-review.md';
 const G = 'agents/devflow/git.md';
 const ref = n => `skills/devflow:git/references/pr/${n}.md`;
@@ -66,7 +67,12 @@ export default {
     R('knowledge rules', v => `${v.root}/.devflow/features/names/KNOWLEDGE.md`, /KB-AP-1/),
     [A('Review', 'Review-security', v => `Review security. Load Skill(skill="devflow:security").\nDIFF_FILE: ${v.REVIEW_DIR}/diff.patch`, { set: line(/agentId: (\w+)/, 'id1') }),
       A('Review', 'Review-compliance', v => `Review compliance.\nDIFF_FILE: ${v.REVIEW_DIR}/diff.patch`, { set: line(/agentId: (\w+)/, 'id2') })],
-    P('collect by agent id', CR, /run `(\(cd '\{worktree\}' && node "\$HOME\/\.devflow\/scripts\/plan-files\.cjs" collect[^`]+)`/, /^security: saved\ncompliance: (saved|no copy)\nexit=0$/, { map: v => ({ worktree: v.root, pairs: `'security=${v.id1}' 'compliance=${v.id2}'` }) }),
+    P('collect by agent id', CR, /run `(\(cd '\{worktree\}' && node "\$HOME\/\.devflow\/scripts\/plan-files\.cjs" collect[^`]+)`/, WIN ? /^(plan-files: [^\n]+\n)?security: no copy\ncompliance: no copy\nexit=0$/ : /^security: saved\ncompliance: (saved|no copy)\nexit=0$/, { map: v => ({ worktree: v.root, pairs: `'security=${v.id1}' 'compliance=${v.id2}'` }) }),
+    // Windows makes no report copies: the command writes each report itself and collects it in a second call.
+    ...(WIN ? [
+      ['Security', 'Compliance'].map(n => W(`${n} report as .part`, v => `${v.REVIEW_DIR}/${n.toLowerCase()}.md.part`, REPORT(n))),
+      P('collect the two written reports', CR, /run `(\(cd '\{worktree\}' && node "\$HOME\/\.devflow\/scripts\/plan-files\.cjs" collect[^`]+)`/, /^security: saved\ncompliance: saved\nexit=0$/, { map: v => ({ worktree: v.root, pairs: "'security=@written' 'compliance=@written'" }) }),
+    ] : []),
     W('report as .part', v => `${v.REVIEW_DIR}/review-summary.md.part`, '# Code Review Summary\n\n| Severity | n |\n|---|---|\n| High | 0 |\n\n<!-- end of review summary -->\n'),
     P('collect a written report', CR, /run `(\(cd '\{worktree\}' && node "\$HOME\/\.devflow\/scripts\/plan-files\.cjs" collect[^`]+)`/, /^review-summary: saved( \(format fault\))?\nexit=0$/, { map: v => ({ worktree: v.root, pairs: "'review-summary=@written'" }) }),
     A('Synthesize', 'Synthesize-review', v => `Mode: review\nREVIEW_BASE_DIR: ${v.REVIEW_DIR}`),

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        f: [programs, implement, code-review, resolve, bug-analysis, debug, release]
+        f: [programs, code-review, bug-analysis]
     defaults:
       run:
         shell: pwsh

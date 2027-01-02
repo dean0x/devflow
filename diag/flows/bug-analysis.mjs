@@ -21,7 +21,7 @@ const range = v => `${v.base_sha}...${v.head_sha}`;
 const staticStatus = 'semgrep: completed\nsnyk: completed\ncodeql: completed';
 const staticReport = '# Static findings\n\n' + staticStatus + '\n\n| Tool | File | Line | Level | Rule | Message |\n|---|---|---|---|---|---|\n| semgrep | api/names.ts | 1 | error | fixture | Synthetic marker, not a bug |\n| snyk | api/names.ts | 1 | warning | fixture | Synthetic marker, not a bug |\n| codeql | api/names.ts | 1 | warning | fixture | Synthetic marker, not a bug |\n';
 const sarif = (message, level = 'warning') => JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'fixture' } }, results: [{ ruleId: 'fixture', level, message: { text: message }, locations: [{ physicalLocation: { artifactLocation: { uri: 'api/names.ts' }, region: { startLine: 1 } } }] }] }] });
-const mkScanner = (name, body) => `cat > "../bin/${name}" <<'MOCK'\n#!/bin/bash\n${body}\nMOCK\nchmod +x "../bin/${name}"`;
+const mkScanner = (name, body) => `BIN="$(dirname "$(command -v gh)")"\ncat > "$BIN/${name}" <<'MOCK'\n#!/bin/bash\n${body}\nMOCK\nchmod +x "$BIN/${name}"`;
 const collect = (list, written = false) => P(`collect ${list.join(', ')}${written ? ' from Write' : ''}`, C, /`(\(cd '\{worktree\}' && node "\$HOME\/\.devflow\/scripts\/plan-files\.cjs" collect[^`]+)`/,
   list.map(n => `${n}: ${written || !win ? 'saved' : 'no copy'}\n`).join('') + 'exit=0', {
     map: v => ({ worktree: v.root, pairs: list.map(n => `'${n}=${written ? '@written' : v[n]}'`).join(' ') }),
