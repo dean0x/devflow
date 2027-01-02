@@ -590,6 +590,48 @@ describe('the folder install under a failed swap, a hostile name and a stale tre
     });
   }
 
+  it('installs the new workflow after two short file holds', async () => {
+    await install(ON);
+    const files = await builtFiles(COMPLIANCE_OFF);
+    let holds = 2;
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(from) === folderDir() && holds-- > 0) {
+        throw Object.assign(new Error('file held'), { code: 'EBUSY' });
+      }
+      return realRename(from, to);
+    });
+
+    const result = await installWorkflowFolder({
+      claudeDir, name: NAME, files, links: { refusedFolders: [] }, backups: await backupsOf(),
+      retry: { platform: 'win32', delay: async () => {} },
+    });
+
+    expect(result.outcome).toBe('installed');
+    expect(await fileMap(folderDir())).toEqual(Object.fromEntries(files.map(file => [file.file, file.bytes.toString()])));
+    expect(await leftovers()).toEqual([]);
+  });
+
+  it('keeps the replacement folder if it appears after a file hold', async () => {
+    await install(ON);
+    const files = await builtFiles(COMPLIANCE_OFF);
+    vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('file held'), { code: 'EPERM' }));
+    const delay = async () => {
+      await realRename(folderDir(), path.join(claudeDir, 'previous'));
+      await fs.mkdir(folderDir());
+      await fs.writeFile(path.join(folderDir(), 'keep.md'), 'replacement bytes');
+    };
+
+    const result = await installWorkflowFolder({
+      claudeDir, name: NAME, files, links: { refusedFolders: [] }, backups: await backupsOf(),
+      retry: { platform: 'win32', delay },
+    });
+
+    expect(result.outcome).toBe('failed');
+    expect(result.reason).toContain('changed');
+    expect(await fileMap(folderDir())).toEqual({ 'keep.md': 'replacement bytes' });
+    expect(await leftovers()).toEqual([]);
+  });
+
   describe('a swap that fails (S3, T3)', () => {
     it('puts the previous folder back byte for byte, leaves no staging folder, and says nothing is left to recover', async () => {
       await install(ON);

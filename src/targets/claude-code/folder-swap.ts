@@ -21,8 +21,9 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
 
+import { retryWindowsFileOperation, type FileRetryOptions } from '../../core/fs-retry.js';
 import { DEFAULT_ENTRY_CAP, MAX_WALK_DEPTH, type BackupSession } from './install-backup.js';
-import { directoryState, unlinkLinkAt, type LinkReport } from './linked-folder.js';
+import { checkInstallEntries, directoryState, pinInstallEntry, unlinkLinkAt, type LinkReport } from './linked-folder.js';
 
 /** How a swap ended: the new folder replaced the old one, or its files were written into the old one. */
 export type FolderSwapOutcome = 'swapped' | 'merged';
@@ -40,6 +41,7 @@ export interface FolderSwapOptions {
   readonly links: Pick<LinkReport, 'replacedLinks'>;
   /** Write the files of `staged` into `target`, which stays in place. Called only when the swap is skipped. */
   readonly mergeInto: () => Promise<void>;
+  readonly retry?: FileRetryOptions;
 }
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -115,7 +117,11 @@ async function mergeThenClear(
  * stays at `aside` and the error names the path. Throws on a failure that leaves the swap undone.
  */
 export async function swapFolderIn(options: FolderSwapOptions): Promise<FolderSwapOutcome> {
-  const { backups, target, staged, aside, links, mergeInto } = options;
+  const { backups, target, staged, aside, links, mergeInto, retry } = options;
+  const checkTargetParent = await pinInstallEntry(path.dirname(target), 'directory');
+  const checkAsideParent = await pinInstallEntry(path.dirname(aside), 'directory', 'link');
+  const checkStagedParent = await pinInstallEntry(path.dirname(staged), 'directory', 'link');
+  const checkStaged = await pinInstallEntry(staged, 'directory');
 
   // What an earlier, interrupted swap left at the aside name is cleared first, so the rename below has a free name.
   // A file there is not a displaced folder: it moves to the backup folder, because a rename replaces it without a trace.
@@ -132,8 +138,11 @@ export async function swapFolderIn(options: FolderSwapOptions): Promise<FolderSw
     state = 'absent';
   }
 
+  const checkTarget = await pinInstallEntry(target, state === 'real' ? 'directory' : state);
   if (state === 'real') {
     await backups.prepass([target]);
+    await checkTargetParent();
+    await checkTarget();
     if (asideTaken || backups.keptUnder(target).length > 0) {
       await mergeThenClear(backups, target, staged, mergeInto);
       return 'merged';
@@ -144,12 +153,27 @@ export async function swapFolderIn(options: FolderSwapOptions): Promise<FolderSw
   }
 
   const displaced = state !== 'absent';
-  if (displaced) await fs.rename(target, aside);
+  if (displaced) {
+    const checkEmptyAside = await pinInstallEntry(aside, 'absent');
+    await retryWindowsFileOperation(() => fs.rename(target, aside), {
+      ...retry,
+      beforeAttempt: checkInstallEntries(checkTargetParent, checkAsideParent, checkTarget, checkEmptyAside),
+    });
+  }
   try {
-    await fs.rename(staged, target);
+    await retryWindowsFileOperation(() => fs.rename(staged, target), {
+      ...retry,
+      beforeAttempt: checkInstallEntries(checkTargetParent, checkStagedParent, checkStaged, async () => {
+        await pinInstallEntry(target, 'absent');
+      }),
+    });
   } catch (err) {
     if (displaced) {
       try {
+        await checkTargetParent();
+        await checkAsideParent();
+        await checkTarget(aside);
+        await pinInstallEntry(target, 'absent');
         await fs.rename(aside, target);
       } catch (restoreErr) {
         throw new Error(

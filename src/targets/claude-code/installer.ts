@@ -4,6 +4,7 @@ import type { PluginDefinition } from '../../core/plugins.js';
 import { AXIS_GATED_SKILLS, DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
 import { skillsDir, agentSourceDirs, rulesDir, commandSourceDirs, scriptsDir, compiledSkillRefsDir, skillRefsSourceDir, type AgentSourceDirs, type CommandSourceDirs } from '../../core/assets.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
+import { retryWindowsFileOperation } from '../../core/fs-retry.js';
 import { installTokenmeterState } from '../../core/tokenmeter-bin.js';
 import {
   ALL_SWITCHES_ON,
@@ -22,7 +23,7 @@ import { copyPromptFile, installedPromptText } from './prompt-text.js';
 import { complianceOffCopyExclusions, removeComplianceOffFiles } from './compliance-off-files.js';
 import { discardDisplacedFolder } from './folder-swap.js';
 import { carryAgentOverrides, readAppliedExternalAgents } from '../../core/agent-models.js';
-import { clearLinkForWrite, directoryState, inspectDirectory, isUnrealFolder, refuseUnrealFolder, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { checkInstallEntries, clearLinkForWrite, directoryState, inspectDirectory, isUnrealFolder, pinInstallEntry, refuseUnrealFolder, removeInstallStaging, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import { DEFAULT_ENTRY_CAP, escapeName, type BackupSession, type BackupSnapshot, type EntryKind, type PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
@@ -911,38 +912,46 @@ function subtreesTouchedBy(referencesTarget: string, unit: OverlayUnit): Converg
   return CONVERGED_SUBTREES.filter(subtree => tops.has(subtree));
 }
 
-/**
- * Build one unit's complete replacement tree under a `.tmp` sibling.
- *
- * Returns the staging directory on success, or the rendered cause when the unit must be
- * abandoned. Throws — and only throws — when a manifest entry is ABSENT from the
- * generated tree: that is a build artifact that was never produced, not an I/O
- * degradation, and shipping an installer that silently omits the mechanics the agent is
- * told to load would move the failure to every user's first spawn.
- *
- * Builds under a `.tmp` sibling, pre-cleaning an orphan from a prior crashed run.
- * Every other failure is isolated to its unit: a copy that fails aborts this unit
- * and no other.
- */
+async function pinReferenceParents(root: string, entry: string): Promise<() => Promise<void>> {
+  if (!isContainedIn(root, entry)) throw new Error(`${entry} is outside the references folder`);
+  const rel = path.relative(root, path.dirname(entry));
+  const parts = rel === '' ? [] : rel.split(path.sep);
+  if (parts.length > MAX_REFERENCE_SWEEP_DEPTH) throw new Error(`${entry} is too deep in the references folder`);
+  const checks = [await pinInstallEntry(root, 'directory')];
+  let parent = root;
+  for (const part of parts) {
+    parent = path.join(parent, part);
+    checks.push(await pinInstallEntry(parent, 'directory'));
+  }
+  return checkInstallEntries(...checks);
+}
+
+async function removeReferenceStaging(referencesTarget: string, staging: string): Promise<void> {
+  const parent = await pinReferenceParents(referencesTarget, staging);
+  await removeInstallStaging(staging, parent);
+}
+
+/** Build a complete replacement tree. Only a missing build artifact can throw. */
 async function buildUnitStagingTree(
   unit: OverlayUnit,
   sourceRoot: string,
   referencesTarget: string,
   warn: (msg: string) => void,
-): Promise<{ ok: true; stagingDir: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; stagingDir: string; discard: () => Promise<void> } | { ok: false; error: string }> {
   const stagingDir = stagingDirFor(referencesTarget, unit);
   const subdir = unitSubdir(unit);
   const sourceDir = underRoot(sourceRoot, subdir);
   const wanted = new Map(unit.files.map(relPath => [relPath.split('/').slice(-1)[0], relPath]));
   const landed = new Set<string>();
 
-  const discard = async (): Promise<void> => {
-    await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
-  };
-
+  let discard: () => Promise<void>;
   try {
-    await fs.rm(stagingDir, { recursive: true, force: true });
-    await fs.mkdir(stagingDir, { recursive: true });
+    await fs.mkdir(path.dirname(stagingDir), { recursive: true });
+    const checkParent = await pinReferenceParents(referencesTarget, stagingDir);
+    await removeInstallStaging(stagingDir, checkParent);
+    await fs.mkdir(stagingDir);
+    const checkStaging = await pinInstallEntry(stagingDir, 'directory');
+    discard = () => removeInstallStaging(stagingDir, checkParent, checkStaging);
   } catch (err) {
     return { ok: false, error: String(err) };
   }
@@ -951,7 +960,7 @@ async function buildUnitStagingTree(
   try {
     entries = await fs.readdir(sourceDir, { withFileTypes: true });
   } catch (err) {
-    await discard();
+    await discard().catch(() => undefined);
     return { ok: false, error: String(err) };
   }
 
@@ -975,14 +984,14 @@ async function buildUnitStagingTree(
       await fs.copyFile(path.join(sourceDir, entry.name), path.join(stagingDir, entry.name));
       landed.add(entry.name);
     } catch (err) {
-      await discard();
+      await discard().catch(() => undefined);
       return { ok: false, error: String(err) };
     }
   }
 
   for (const [basename, relPath] of wanted) {
     if (landed.has(basename)) continue;
-    await discard();
+    await discard().catch(() => undefined);
     throw new Error(
       `Generated skill reference not found for declared reference "${relPath}": ` +
       `${underRoot(sourceRoot, relPath)}. ` +
@@ -990,7 +999,7 @@ async function buildUnitStagingTree(
     );
   }
 
-  return { ok: true, stagingDir };
+  return { ok: true, stagingDir, discard };
 }
 
 /**
@@ -1076,8 +1085,10 @@ export type UnitPromotion =
 async function restoreDisplacedUnit(
   backup: string,
   target: string,
+  check: () => Promise<void>,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
+    await check();
     await fs.rename(backup, target);
     return { ok: true };
   } catch (err) {
@@ -1129,19 +1140,28 @@ async function renameDocumentsInto(
   files: readonly string[],
   destDir: string,
   stagingDir: string,
+  referencesTarget: string,
   record: RecordPromotionState,
 ): Promise<void> {
   await fs.mkdir(destDir, { recursive: true });
+  const checkStageParent = await pinReferenceParents(referencesTarget, stagingDir);
+  const checkStage = await pinInstallEntry(stagingDir, 'directory');
   for (const [index, relPath] of files.entries()) {
     const basename = relPath.split('/').slice(-1)[0];
-    await fs.rename(path.join(stagingDir, basename), path.join(destDir, basename));
+    const source = path.join(stagingDir, basename);
+    const destination = path.join(destDir, basename);
+    const checkParent = await pinReferenceParents(referencesTarget, destination);
+    const checkSource = await pinInstallEntry(source, 'file');
+    const checkDestination = await pinInstallEntry(destination, 'file', 'link', 'absent');
+    await retryWindowsFileOperation(() => fs.rename(source, destination), {
+      beforeAttempt: checkInstallEntries(checkStageParent, checkStage, checkParent, checkSource, checkDestination),
+    });
     record({
       kind: 'partially-refreshed',
       refreshed: files.slice(0, index + 1),
       stale: files.slice(index + 1),
     });
   }
-  await fs.rm(stagingDir, { recursive: true, force: true });
 }
 
 /**
@@ -1163,7 +1183,7 @@ async function promoteCrossCuttingUnit(
   stagingDir: string,
   record: RecordPromotionState,
 ): Promise<void> {
-  await renameDocumentsInto(unit.files, underRoot(referencesTarget, unit.dir), stagingDir, record);
+  await renameDocumentsInto(unit.files, underRoot(referencesTarget, unit.dir), stagingDir, referencesTarget, record);
 }
 
 /**
@@ -1213,28 +1233,37 @@ async function promoteDirectoryUnit(
   // folder standing.
   await discardDisplacedFolder(backups, backup, target);
 
-  if ((await directoryState(target)) === 'real'
+  const state = await directoryState(target);
+  if (state === 'real'
     && (unitStaysInPlace(backups, target) || (await directoryState(backup)) !== 'absent')) {
-    await renameDocumentsInto(unit.files, target, stagingDir, record);
+    await renameDocumentsInto(unit.files, target, stagingDir, referencesTarget, record);
     return;
   }
 
-  let displaced = false;
-  try {
-    await fs.rename(target, backup);
-    displaced = true;
-  } catch (err) {
-    // Nothing installed yet — a first install has no unit to displace, so a failure
-    // from here on leaves the unit ABSENT rather than stale.
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  const targetParent = await pinReferenceParents(referencesTarget, target);
+  const backupParent = await pinReferenceParents(referencesTarget, backup);
+  const absentTarget = async () => { await pinInstallEntry(target, 'absent'); };
+  const displaced = state !== 'absent';
+  const checkTarget = displaced ? await pinInstallEntry(target, 'directory', 'file', 'link', 'other') : undefined;
+  if (checkTarget !== undefined) {
+    const checkBackup = await pinInstallEntry(backup, 'absent');
+    await retryWindowsFileOperation(() => fs.rename(target, backup), {
+      beforeAttempt: checkInstallEntries(targetParent, backupParent, checkTarget, checkBackup),
+    });
+  } else {
     record({ kind: 'not-installed', absent: unit.files });
   }
 
   try {
-    await fs.rename(stagingDir, target);
+    const stageParent = await pinReferenceParents(referencesTarget, stagingDir);
+    const checkStage = await pinInstallEntry(stagingDir, 'directory');
+    await retryWindowsFileOperation(() => fs.rename(stagingDir, target), {
+      beforeAttempt: checkInstallEntries(targetParent, stageParent, checkStage, absentTarget),
+    });
   } catch (err) {
-    if (displaced) {
-      const restored = await restoreDisplacedUnit(backup, target);
+    if (checkTarget !== undefined) {
+      const checks = checkInstallEntries(targetParent, backupParent, () => checkTarget(backup), absentTarget);
+      const restored = await restoreDisplacedUnit(backup, target, checks);
       if (!restored.ok) {
         record({ kind: 'restore-failed', recoveryPath: backup, restoreError: restored.error });
       }
@@ -1271,6 +1300,7 @@ export async function promoteUnitStagingTree(
   referencesTarget: string,
   stagingDir: string,
   backups: BackupSession,
+  discard = () => removeReferenceStaging(referencesTarget, stagingDir),
 ): Promise<UnitPromotion> {
   let state: OverlayFailureState = { kind: 'installed-unchanged' };
   const record: RecordPromotionState = next => { state = next; };
@@ -1289,9 +1319,14 @@ export async function promoteUnitStagingTree(
         throw new Error('Unknown overlay unit kind');
       }
     }
+  } catch (err) {
+    await discard().catch(() => undefined);
+    return { ok: false, error: String(err), state };
+  }
+  try {
+    if ((await directoryState(stagingDir)) !== 'absent') await discard();
     return { ok: true };
   } catch (err) {
-    await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
     return { ok: false, error: String(err), state };
   }
 }
@@ -1448,7 +1483,7 @@ async function prunePreservingRecoveryCopies(
   const swept = await sweepOrphanedReferences(
     subtreeRoot,
     new Set(manifest.filter(p => p.startsWith(prefix)).map(p => p.slice(prefix.length))),
-    referenceSweepDelegate(backups),
+    referenceSweepDelegate(backups, referencesTarget),
   );
   return {
     scanned: swept.scanned,
@@ -1613,11 +1648,11 @@ export async function overlayGeneratedReferences(opts: {
     // same one both promotion halves perform on their way out; skipping it would leave
     // the `.tmp` residue every other path is asserted not to leave.
     if (await stagedUnitIsAlreadyInstalled(unit, opts.referencesTarget, built.stagingDir, opts.backups)) {
-      await fs.rm(built.stagingDir, { recursive: true, force: true }).catch(() => undefined);
+      await built.discard().catch(() => undefined);
       unchangedRefs.push(...unit.files);
       continue;
     }
-    const promoted = await promoteUnitStagingTree(unit, opts.referencesTarget, built.stagingDir, opts.backups);
+    const promoted = await promoteUnitStagingTree(unit, opts.referencesTarget, built.stagingDir, opts.backups, built.discard);
     if (!promoted.ok) {
       overlayFailures.push({ unit: unitRef(unit), state: promoted.state, error: promoted.error });
       continue;
@@ -2325,7 +2360,7 @@ function removesOnlyDevflowFiles(backups: BackupSession): (entryPath: string) =>
  * An entry the session kept stays as it is, with no second attempt: a move that failed earlier in
  * the run, or a folder over the entry cap or one the scan could not read, and everything in it.
  */
-export function referenceSweepDelegate(backups: BackupSession): ReferenceSweepDelegate {
+export function referenceSweepDelegate(backups: BackupSession, referencesTarget: string): ReferenceSweepDelegate {
   return {
     async dispose(entry, isDirectory) {
       if (backups.isKept(entry)) return { outcome: 'kept' };
@@ -2340,7 +2375,11 @@ export function referenceSweepDelegate(backups: BackupSession): ReferenceSweepDe
         return { outcome: removal.folderRemoved ? 'removed' : 'kept' };
       }
       try {
-        await fs.unlink(entry);
+        const checkParent = await pinReferenceParents(referencesTarget, entry);
+        const checkEntry = await pinInstallEntry(entry, 'file', 'link', 'other', 'absent');
+        await retryWindowsFileOperation(() => fs.unlink(entry), {
+          beforeAttempt: checkInstallEntries(checkParent, checkEntry),
+        });
         return { outcome: 'removed' };
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { outcome: 'kept' };

@@ -3,6 +3,7 @@ import type { BigIntStats } from 'fs';
 import * as path from 'path';
 
 import { isContainedIn } from '../../core/paths.js';
+import { retryWindowsFileOperation, type FileRetryOptions } from '../../core/fs-retry.js';
 import { skillFolderName } from '../../core/plugins.js';
 import { createPathSet, type PathSet, type RetiredSet, type ShippedSet } from '../../core/path-set.js';
 import { readRegularFileBytes } from '../../core/read-file-bytes.js';
@@ -310,6 +311,7 @@ export interface BackupSessionOptions {
   readonly now: () => Date;
   readonly bytes: (size: number) => Uint8Array;
   readonly entryCap?: number;
+  readonly retry?: FileRetryOptions;
 }
 
 export interface BackupSession {
@@ -856,10 +858,33 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       fail(folder.path, 'remove', 'changed-since-scan');
       return false;
     }
+    const refuse = (code: string): never => { throw Object.assign(new Error(code), { code }); };
+    const checkIdentity = async (target: string, identity: Identity): Promise<void> => {
+      const found = await lstatBig(target);
+      if (!found.ok) refuse(found.code);
+      else if (!sameIdentity(found.stats, identity)) refuse('changed-since-scan');
+    };
+    const checkFolder = async (): Promise<void> => {
+      const ancestors = await checkAncestors(folder.path);
+      if (!ancestors.ok) refuse(ancestors.reason);
+      await checkIdentity(folder.path, folder.identity);
+    };
     for (const entry of folder.listed) {
       if (kept.has(entry.path)) continue;
       try {
-        await fs.unlink(entry.path);
+        const file = await lstatBig(entry.path);
+        if (!file.ok) {
+          if (file.code !== 'ENOENT') fail(entry.path, 'remove', file.code);
+          continue;
+        }
+        if (file.stats.isDirectory()) refuse('changed-since-scan');
+        await retryWindowsFileOperation(() => fs.unlink(entry.path), {
+          ...options.retry,
+          beforeAttempt: async () => {
+            await checkFolder();
+            await checkIdentity(entry.path, file.stats);
+          },
+        });
         removed.push(entry.path);
         if (entry.retired) retiredRemoved.push(entry.path);
       } catch (err) {
@@ -871,7 +896,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       await removeFolder(sub, removed);
     }
     try {
-      await fs.rmdir(folder.path);
+      await retryWindowsFileOperation(() => fs.rmdir(folder.path), { ...options.retry, beforeAttempt: checkFolder });
       return true;
     } catch (err) {
       const code = errnoCode(err);

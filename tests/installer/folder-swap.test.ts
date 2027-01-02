@@ -47,6 +47,7 @@ interface SwapSetup {
   readonly staged?: Readonly<Record<string, string>>;
   /** What a merge does. Without it the merge writes `MERGED_BYTES` into `SKILL.md`. */
   readonly merge?: (target: string, staged: string) => Promise<void>;
+  readonly retry?: { platform: NodeJS.Platform; delay: (ms: number) => Promise<void> };
 }
 
 /** One `swapFolderIn` over the compliance paths. The merge counts its calls. */
@@ -65,6 +66,7 @@ async function prepareSwap(setup: SwapSetup = {}): Promise<SwapRun> {
       staged: at(home, STAGED),
       aside: at(home, ASIDE),
       links,
+      retry: setup.retry,
       mergeInto: async () => {
         mergeCalls += 1;
         if (setup.merge !== undefined) return setup.merge(at(home, SKILL), at(home, STAGED));
@@ -187,6 +189,63 @@ describe('a failed rename of the staged folder', () => {
     expect(error?.message).toContain(`is kept at ${at(home, ASIDE)}`);
     expect(await read(at(home, `${ASIDE}/SKILL.md`)), 'the old folder keeps its bytes at the aside').toBe('an old SKILL.md\n');
     expect(await exists(at(home, SKILL))).toBe(false);
+  });
+});
+
+describe('a short file hold during a folder swap', () => {
+  it.each(['EPERM', 'EBUSY', 'EACCES'])('installs after two %s errors on Windows', async code => {
+    await put(home, `${SKILL}/SKILL.md`, 'old bytes');
+    const delay = vi.fn(async (_ms: number) => {});
+    const run = await prepareSwap({ retry: { platform: 'win32', delay } });
+    const realRename = fs.rename.bind(fs);
+    let holds = 2;
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (from === at(home, SKILL) && holds-- > 0) throw Object.assign(new Error('file held'), { code });
+      return realRename(from, to);
+    });
+
+    await expect(run.swap()).resolves.toBe('swapped');
+    expect(delay.mock.calls).toEqual([[100], [100]]);
+    expect(await read(at(home, `${SKILL}/SKILL.md`))).toBe(STAGED_BYTES);
+  });
+
+  it.each([
+    { platform: 'win32', code: 'EPERM', tries: 5 },
+    { platform: 'darwin', code: 'EPERM', tries: 1 },
+    { platform: 'win32', code: 'EXDEV', tries: 1 },
+  ] as const)('puts the old folder back after $tries promotion attempt(s) on $platform ($code)', async ({ platform, code, tries }) => {
+    await put(home, `${SKILL}/SKILL.md`, 'old bytes');
+    const delay = vi.fn(async (_ms: number) => {});
+    const run = await prepareSwap({ retry: { platform, delay } });
+    const errors = Array.from({ length: tries }, (_, i) => Object.assign(new Error(`failure ${i + 1}`), { code }));
+    const realRename = fs.rename.bind(fs);
+    const promote = vi.fn(async () => { throw errors.shift() ?? new Error('too many attempts'); });
+    const lastError = errors.at(-1);
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (from === at(home, STAGED)) return promote();
+      return realRename(from, to);
+    });
+
+    await expect(run.swap()).rejects.toBe(lastError);
+    expect(promote).toHaveBeenCalledTimes(tries);
+    expect(delay.mock.calls).toEqual(Array.from({ length: tries - 1 }, () => [100]));
+    expect(await read(at(home, `${SKILL}/SKILL.md`))).toBe('old bytes');
+    expect(await exists(at(home, ASIDE))).toBe(false);
+  });
+
+  it.each(['target', 'aside'] as const)('keeps a new folder at the %s path after a file hold', async changed => {
+    await put(home, `${SKILL}/SKILL.md`, 'old bytes');
+    const realRename = fs.rename.bind(fs);
+    const delay = async () => {
+      if (changed === 'target') await realRename(at(home, SKILL), at(home, 'previous'));
+      await put(home, `${changed === 'target' ? SKILL : ASIDE}/keep.md`, 'new owner bytes');
+    };
+    const run = await prepareSwap({ retry: { platform: 'win32', delay } });
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('file held'), { code: 'EBUSY' }));
+
+    await expect(run.swap()).rejects.toThrow(/changed/);
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(await read(at(home, `${changed === 'target' ? SKILL : ASIDE}/keep.md`))).toBe('new owner bytes');
   });
 });
 

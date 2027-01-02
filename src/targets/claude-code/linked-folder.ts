@@ -1,6 +1,62 @@
-import { promises as fs } from 'fs';
+import { promises as fs, type BigIntStats } from 'fs';
+import * as path from 'path';
 
 import { writeFileAtomicExclusive } from '../../core/fs-atomic.js';
+import { retryWindowsFileOperation, type FileRetryOptions } from '../../core/fs-retry.js';
+
+type InstallEntryKind = 'directory' | 'file' | 'link' | 'absent' | 'other';
+
+async function statInstallEntry(entry: string): Promise<BigIntStats | null> {
+  try {
+    return await fs.lstat(entry, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function installEntryKind(stat: BigIntStats | null): InstallEntryKind {
+  if (stat === null) return 'absent';
+  if (stat.isDirectory()) return 'directory';
+  if (stat.isFile()) return 'file';
+  return stat.isSymbolicLink() ? 'link' : 'other';
+}
+
+/** Refuse a different entry at the same path before a file operation can proceed. */
+export async function pinInstallEntry(entry: string, ...allowed: InstallEntryKind[]): Promise<(currentPath?: string) => Promise<void>> {
+  const original = await statInstallEntry(entry);
+  const kind = installEntryKind(original);
+  if (!allowed.includes(kind)) throw new Error(`${entry} changed or is not ${allowed.join(' or ')}`);
+  return async (currentPath = entry) => {
+    const current = await statInstallEntry(currentPath);
+    if (installEntryKind(current) !== kind || current?.dev !== original?.dev || current?.ino !== original?.ino) {
+      throw new Error(`${currentPath} changed before the operation could complete`);
+    }
+  };
+}
+
+export function checkInstallEntries(...checks: ReadonlyArray<() => Promise<void>>): () => Promise<void> {
+  return async () => {
+    for (const check of checks) await check();
+  };
+}
+
+export async function removeInstallStaging(
+  staging: string,
+  checkParent: () => Promise<void>,
+  checkStaging?: () => Promise<void>,
+  retry?: FileRetryOptions,
+): Promise<void> {
+  await checkParent();
+  const check = checkStaging ?? await pinInstallEntry(staging, 'directory', 'absent');
+  await retryWindowsFileOperation(() => fs.rm(staging, { recursive: true, force: true }), {
+    ...retry,
+    beforeAttempt: async () => {
+      await checkParent();
+      await check();
+    },
+  });
+}
 
 /**
  * Link checks for the folders Devflow installs into: `commands/devflow`, `agents/devflow`,
@@ -60,6 +116,12 @@ export type LinkUnlinkOutcome =
   /** A link stands there and could not be removed. It is still in place. */
   | 'stuck';
 
+async function unlinkPinnedLink(entry: string): Promise<void> {
+  const parent = await pinInstallEntry(path.dirname(entry), 'directory');
+  const link = await pinInstallEntry(entry, 'link');
+  await retryWindowsFileOperation(() => fs.unlink(entry), { beforeAttempt: checkInstallEntries(parent, link) });
+}
+
 /**
  * Remove the link at `entry` with `unlink`: the link, never what it points to.
  *
@@ -70,7 +132,7 @@ export type LinkUnlinkOutcome =
 export async function unlinkLinkAt(entry: string): Promise<LinkUnlinkOutcome> {
   if (!(await entryIsLink(entry))) return 'no-link';
   try {
-    await fs.unlink(entry);
+    await unlinkPinnedLink(entry);
     return 'unlinked';
   } catch {
     return 'stuck';
@@ -129,7 +191,7 @@ export async function clearLinkedEntry(entry: string): Promise<LinkClearance> {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'clear' : 'refused';
   }
   try {
-    await fs.unlink(entry);
+    await unlinkPinnedLink(entry);
     return 'replaced';
   } catch {
     return 'refused';
@@ -222,18 +284,24 @@ export async function writeFileReplacingLink(
     return writeFileAtomicExclusive(file, content, undefined, canCommit);
   }
   const temp = linkReplacementTempPath(file);
+  const parent = await pinInstallEntry(path.dirname(file), 'directory');
+  const stale = await pinInstallEntry(temp, 'file', 'link', 'absent');
+  // A stale temp file is removed first; the exclusive open then refuses anything placed there since.
+  await retryWindowsFileOperation(() => fs.rm(temp, { force: true }), { beforeAttempt: checkInstallEntries(parent, stale) });
+  await fs.writeFile(temp, content, { encoding: 'utf-8', flag: 'wx', mode: REPLACED_LINK_FILE_MODE });
+  const written = await pinInstallEntry(temp, 'file');
+  const discard = () => retryWindowsFileOperation(() => fs.unlink(temp), { beforeAttempt: checkInstallEntries(parent, written) });
+  let removed = false;
   try {
-    // A stale temp file is removed first; the exclusive open then refuses anything placed there since.
-    await fs.rm(temp, { force: true });
-    await fs.writeFile(temp, content, { encoding: 'utf-8', flag: 'wx', mode: REPLACED_LINK_FILE_MODE });
     await fs.chmod(temp, REPLACED_LINK_FILE_MODE);
     if (!canCommit()) {
-      await fs.unlink(temp);
+      removed = true;
+      await discard();
       return false;
     }
     await fs.rename(temp, file);
   } catch (err) {
-    await fs.rm(temp, { force: true }).catch(() => undefined);
+    if (!removed) await discard().catch(() => undefined);
     throw err;
   }
   links?.replacedLinks.push(file);

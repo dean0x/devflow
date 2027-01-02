@@ -643,6 +643,43 @@ describe('failures', () => {
 });
 
 describe('removal', () => {
+  it('removes a listed file and its folder after short holds', async () => {
+    const file = await put('commands/devflow/a.md');
+    const folder = path.dirname(file);
+    const delay = vi.fn(async (_ms: number) => {});
+    const session = open({ retry: { platform: 'win32', delay } });
+    await session.prepass([folder]);
+    const held = Object.assign(new Error('file held'), { code: 'EPERM' });
+    const unlink = vi.spyOn(fs, 'unlink').mockRejectedValueOnce(held);
+    const rmdir = vi.spyOn(fs, 'rmdir').mockRejectedValueOnce(held);
+    try {
+      await expect(session.removeListed(folder)).resolves.toMatchObject({ removed: [file], folderRemoved: true });
+      expect(delay.mock.calls).toEqual([[100], [100]]);
+      expect(await exists(folder)).toBe(false);
+    } finally {
+      unlink.mockRestore();
+      rmdir.mockRestore();
+    }
+  });
+
+  it('keeps a different file that appears during a hold', async () => {
+    const file = await put('commands/devflow/a.md', 'old bytes');
+    const folder = path.dirname(file);
+    const delay = async () => {
+      await fs.rename(file, path.join(home, 'previous'));
+      await fs.writeFile(file, 'replacement bytes');
+    };
+    const session = open({ retry: { platform: 'win32', delay } });
+    await session.prepass([folder]);
+    const unlink = vi.spyOn(fs, 'unlink').mockRejectedValueOnce(Object.assign(new Error('file held'), { code: 'EBUSY' }));
+    try {
+      await expect(session.removeListed(folder)).resolves.toMatchObject({ removed: [], folderRemoved: false });
+      expect(session.snapshot().failures).toContainEqual({ path: file, action: 'remove', reason: 'changed-since-scan' });
+      expect(await fs.readFile(file, 'utf8')).toBe('replacement bytes');
+    } finally {
+      unlink.mockRestore();
+    }
+  });
   it('leaves a file that appears after the scan, and keeps its folder', async () => {
     const a = await put('commands/devflow/a.md');
     const b = await put('commands/devflow/b.md');

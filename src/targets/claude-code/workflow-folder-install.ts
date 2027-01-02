@@ -37,6 +37,7 @@ import * as path from 'path';
 
 import { workflowFoldersSourceDir } from '../../core/assets.js';
 import type { VariantSwitches } from '../../core/curation-variants.js';
+import { retryWindowsFileOperation, type FileRetryOptions } from '../../core/fs-retry.js';
 import {
   describeBuildIdCheckError,
   describeWorkflowFolderError,
@@ -50,7 +51,7 @@ import { isContainedIn } from '../../core/paths.js';
 import { skillFolderName } from '../../core/plugins.js';
 import { discardDisplacedFolder } from './folder-swap.js';
 import { formatCappedList, type BackupSession } from './install-backup.js';
-import { directoryState, refuseUnrealFolder, type LinkReport } from './linked-folder.js';
+import { checkInstallEntries, directoryState, pinInstallEntry, refuseUnrealFolder, removeInstallStaging, type LinkReport } from './linked-folder.js';
 import { installedPromptBytes } from './prompt-text.js';
 
 /** The deepest level of a folder that is read or compared: `references/<file>` is level 1. */
@@ -221,6 +222,7 @@ export interface InstallWorkflowFolderOptions {
   links: Pick<LinkReport, 'refusedFolders'>;
   /** The backup session of the run: it moves the files of the user's out of the folder before the swap. */
   backups: BackupSession;
+  retry?: FileRetryOptions;
 }
 
 /**
@@ -235,7 +237,7 @@ export interface InstallWorkflowFolderOptions {
  * Never throws.
  */
 export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions): Promise<WorkflowFolderInstall> {
-  const { claudeDir, name, files, links, backups } = opts;
+  const { claudeDir, name, files, links, backups, retry } = opts;
   if (!path.isAbsolute(claudeDir)) {
     return { name, outcome: 'failed', reason: `claudeDir is not an absolute path ("${claudeDir}")` };
   }
@@ -252,9 +254,11 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
   if (await refuseUnrealFolder(links, skillsDir)) return { name, outcome: 'refused' };
   if (await refuseUnrealFolder(links, target)) return { name, outcome: 'refused' };
 
-  let staging: string | null = null;
+  let discardStaging: (() => Promise<void>) | undefined;
   try {
-    if ((await directoryState(target)) === 'real') {
+    const hadTarget = (await directoryState(target)) === 'real';
+    const checkTarget = await pinInstallEntry(target, hadTarget ? 'directory' : 'absent');
+    if (hadTarget) {
       // Before any rename: what devflow did not ship moves out of the folder, whichever key's files it holds.
       await backups.prepass([target]);
       const kept = backups.keptUnder(target);
@@ -268,7 +272,10 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
       if (await folderHolds(target, files)) return { name, outcome: 'unchanged' };
     }
     await fs.mkdir(claudeDir, { recursive: true });
-    staging = await fs.mkdtemp(stagingPrefixOf(claudeDir, name));
+    const checkClaude = await pinInstallEntry(claudeDir, 'directory', 'link');
+    const staging = await fs.mkdtemp(stagingPrefixOf(claudeDir, name));
+    const checkStaging = await pinInstallEntry(staging, 'directory');
+    discardStaging = () => removeInstallStaging(staging, checkClaude, checkStaging, retry);
     const staged = path.join(staging, STAGED_FOLDER);
     await fs.mkdir(staged);
     for (const { file, bytes } of files) {
@@ -276,15 +283,32 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
       await fs.mkdir(path.dirname(stagedFile), { recursive: true });
       await fs.writeFile(stagedFile, bytes);
     }
+    await checkClaude();
+    if (await refuseUnrealFolder(links, skillsDir)) return { name, outcome: 'refused' };
     await fs.mkdir(skillsDir, { recursive: true });
-    const hadTarget = (await directoryState(target)) === 'real';
+    const checkSkills = await pinInstallEntry(skillsDir, 'directory');
+    const checkParents = checkInstallEntries(checkClaude, checkSkills);
     const backup = backupOf(staging);
-    if (hadTarget) await fs.rename(target, backup);
+    if (hadTarget) {
+      const checkBackup = await pinInstallEntry(backup, 'absent');
+      await retryWindowsFileOperation(() => fs.rename(target, backup), {
+        ...retry,
+        beforeAttempt: checkInstallEntries(checkParents, checkTarget, checkBackup),
+      });
+    }
     try {
-      await fs.rename(staged, target);
+      const checkStaged = await pinInstallEntry(staged, 'directory');
+      const checkDestination = async () => { await pinInstallEntry(target, 'absent'); };
+      await retryWindowsFileOperation(() => fs.rename(staged, target), {
+        ...retry,
+        beforeAttempt: checkInstallEntries(checkParents, checkStaging, checkStaged, checkDestination),
+      });
     } catch (err) {
       if (!hadTarget) throw err;
       try {
+        await checkParents();
+        await checkTarget(backup);
+        await pinInstallEntry(target, 'absent');
         await fs.rename(backup, target);
       } catch (restoreErr) {
         return {
@@ -302,6 +326,6 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
   } catch (err) {
     return { name, outcome: 'failed', reason: errorMessage(err) };
   } finally {
-    if (staging !== null) await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    await discardStaging?.().catch(() => undefined);
   }
 }
