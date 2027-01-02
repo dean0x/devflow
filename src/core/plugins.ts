@@ -517,9 +517,7 @@ export const DELETED_PLUGIN_NAMES: readonly string[] = [
  * (compliance-install.ts) rather than the plugin registry or installViaFileCopy loop.
  *
  * Used by:
- *   - uninstall.ts: union into prefixedSkillNames for full-uninstall and enumerateDryRunExtras
- *   - uninstall.ts sweepDevflowNamespaces: union into knownNames to spare devflow:compliance
- *     from the post-selective-uninstall sweep (nothing converges after selective uninstall)
+ *   - uninstall: treat feature skills as current, but outside the plugin selection
  *   - skills.ts: union into allSkills for shadow/unshadow/list
  *   - tests: independent literal ['compliance'] (avoids EXCLUDED-as-oracle trap)
  *

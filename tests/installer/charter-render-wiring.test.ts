@@ -632,7 +632,7 @@ describe('runSelectivePhaseForScope renders the charter for the plugins that sta
     expect(await fs.readFile(charterAt(), 'utf-8')).toContain('devflow:implement');
 
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false, installedPlugins: installed,
+      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false,
     });
 
     expect(await fs.readFile(charterAt(), 'utf-8')).toBe(rendered([CORE, AMBIENT, REVIEW, BUG_ANALYSIS]));
@@ -645,7 +645,7 @@ describe('runSelectivePhaseForScope renders the charter for the plugins that sta
     await recordManifest(installed.map(p => p.name));
 
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [REVIEW], verbose: false, installedPlugins: installed,
+      claudeDir, devflowDir, selectedPlugins: [REVIEW], verbose: false,
     });
 
     expect(await fs.readFile(charterAt(), 'utf-8')).toBe(rendered([CORE, AMBIENT, IMPLEMENT]));
@@ -658,7 +658,7 @@ describe('runSelectivePhaseForScope renders the charter for the plugins that sta
     await recordManifest(['devflow-core-skills', 'devflow-ambient', 'devflow-implement', 'devflow-code-review']);
 
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false, installedPlugins: DEVFLOW_PLUGINS,
+      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false,
     });
 
     expect(await fs.readFile(charterAt(), 'utf-8')).toBe(rendered([CORE, AMBIENT, REVIEW]));
@@ -669,7 +669,7 @@ describe('runSelectivePhaseForScope renders the charter for the plugins that sta
     const charter = await snapshot(charterAt());
 
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false, installedPlugins: DEVFLOW_PLUGINS,
+      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false,
     });
 
     expect(await snapshot(charterAt())).toEqual(charter);
@@ -685,7 +685,7 @@ describe('runSelectivePhaseForScope renders the charter for the plugins that sta
     const charter = await snapshot(charterAt());
 
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false, installedPlugins: installed, scope: 'local',
+      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false, scope: 'local',
     });
 
     expect(await snapshot(charterAt())).toEqual(charter);
@@ -696,7 +696,7 @@ describe('runSelectivePhaseForScope renders the charter for the plugins that sta
     await recordManifest(['devflow-core-skills', 'devflow-ambient', 'devflow-implement', 'devflow-plan']);
 
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [PLAN], verbose: false, installedPlugins: [CORE, AMBIENT, IMPLEMENT, PLAN],
+      claudeDir, devflowDir, selectedPlugins: [PLAN], verbose: false,
     });
 
     expect(await exists(charterAt())).toBe(false);
@@ -710,7 +710,7 @@ describe('runSelectivePhaseForScope renders the charter for the plugins that sta
     const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => undefined);
 
     await expect(runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false, installedPlugins: [CORE, AMBIENT, IMPLEMENT],
+      claudeDir, devflowDir, selectedPlugins: [IMPLEMENT], verbose: false,
     })).resolves.toEqual({ replacedLinks: [], refusedFolders: [] });
 
     const charterWarnings = warn.mock.calls.filter(([message]) => message.includes('charter render:'));
