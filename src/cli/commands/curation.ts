@@ -11,7 +11,7 @@ import {
   getGlobalCurateTuningConfigPath,
 } from '../../core/project-paths.js';
 import { loadShippedAgentDefaults } from '../../core/agent-models.js';
-import { readMachineFeature, writeMachineFeature } from '../../core/feature-switch.js';
+import { damagedManifestWarning, readMachineFeature, writeMachineFeature } from '../../core/feature-switch.js';
 import { loadSettingsModule, narrowedSwitchLabel, personalConfigTrackedWarning } from '../../core/evidence-policy.js';
 import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import type { BackupSession } from '../../targets/claude-code/install-backup.js';
@@ -354,7 +354,9 @@ async function handleStatus(): Promise<void> {
   // D-FEATURES-NARROW-ONLY: the machine switch is the manifest's and reads the
   // same from every directory; a repository layer can only narrow it, and adds a
   // line only when it does. The entry counts are per-project.
-  const enabled = await readMachineFeature(getDevFlowDirectory(), 'curation');
+  const devflowDir = getDevFlowDirectory();
+  const { enabled, damaged } = await readMachineFeature(devflowDir, 'curation');
+  if (damaged) p.log.warn(damagedManifestWarning(devflowDir, 'The hooks save nothing for curation.'));
   const settingsModule = loadSettingsModule();
   const narrowed = enabled ? narrowedSwitchLabel(settingsModule, { dir: process.cwd() }, 'curation') : null;
   const stateLine = `Curation: ${enabled ? 'enabled' : 'disabled'}`

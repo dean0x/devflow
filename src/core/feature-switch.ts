@@ -1,3 +1,4 @@
+import { promises as fs } from 'fs';
 import * as path from 'path';
 import { readSettingsFile, writeFileAtomicExclusive } from './fs-atomic.js';
 import { MANIFEST_LOCK_WAIT_MS, withManifestLock } from './manifest-lock.js';
@@ -142,6 +143,7 @@ const LEGACY_KEYS: Readonly<Partial<Record<MachineFeature, string>>> = {
  * Deliberately NOT built on readManifest(): it returns null for a manifest
  * missing any of its required fields — reported as "on" here, as the hooks read
  * it — and it writes its heals back to disk, which a read-only status must not.
+ * {@link readMachineFeature} decides for a file that is missing or damaged.
  */
 export function isMachineFeatureOn(rawManifest: unknown, feature: MachineFeature): boolean {
   if (!isJsonObject(rawManifest)) return true;
@@ -215,25 +217,62 @@ function isMachineFeatureRecorded(
   return CURRENT_KEYS[feature].every((key) => features[key] === enabled);
 }
 
-/** The parsed manifest, `whenMissing` if there is no file, or undefined if it is not usable. */
-async function readRawManifest(devflowDir: string, whenMissing?: unknown): Promise<unknown> {
+type ManifestFile =
+  | { readonly state: 'missing' | 'damaged'; readonly raw?: undefined }
+  | { readonly state: 'object'; readonly raw: Record<string, unknown> };
+
+/**
+ * Read `<devflowDir>/manifest.json` as queue_read_gates does. A file that is there but is
+ * not one readable JSON object is damaged. A link with no target is damaged, not missing.
+ */
+async function readManifestFile(devflowDir: string): Promise<ManifestFile> {
+  const file = path.join(devflowDir, 'manifest.json');
   try {
-    return JSON.parse(await readSettingsFile(path.join(devflowDir, 'manifest.json')));
+    await fs.lstat(file);
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? whenMissing : undefined;
+    const { code } = error as NodeJS.ErrnoException;
+    return { state: code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'damaged' };
+  }
+  try {
+    // A pipe must not block the read.
+    if (!(await fs.stat(file)).isFile()) return { state: 'damaged' };
+    const raw: unknown = JSON.parse(await readSettingsFile(file));
+    return isJsonObject(raw) ? { state: 'object', raw } : { state: 'damaged' };
+  } catch {
+    return { state: 'damaged' };
   }
 }
 
-/** With no manifest, the hooks save nothing for curation. The other switches read as ON. */
-const MISSING_MANIFEST = { features: { curation: false } };
+/** What a `--status` reports for one machine switch. */
+export interface MachineFeatureStatus {
+  readonly enabled: boolean;
+  /** The manifest is there, but it is not one readable JSON object. */
+  readonly damaged: boolean;
+}
 
 /**
  * Read the machine-wide switch from `<devflowDir>/manifest.json` for a `--status`.
- * Read-only (no heal write). A missing manifest reads as the hooks read it
- * ({@link MISSING_MANIFEST}); an unreadable or malformed one reads as ON.
+ * Read-only (no heal write). Memory and curation follow the hooks (queue_read_gates):
+ * a missing manifest keeps curation off, and a damaged one keeps both off. No hook reads
+ * the other switches, and they stay on, as on the settings line.
  */
-export async function readMachineFeature(devflowDir: string, feature: MachineFeature): Promise<boolean> {
-  return isMachineFeatureOn(await readRawManifest(devflowDir, MISSING_MANIFEST), feature);
+export async function readMachineFeature(devflowDir: string, feature: MachineFeature): Promise<MachineFeatureStatus> {
+  const { state, raw } = await readManifestFile(devflowDir);
+  switch (state) {
+    case 'missing': return { enabled: feature !== 'curation', damaged: false };
+    case 'damaged': return { enabled: feature !== 'memory' && feature !== 'curation', damaged: true };
+    case 'object': return { enabled: isMachineFeatureOn(raw, feature), damaged: false };
+    default: {
+      const unhandled: never = state;
+      return unhandled;
+    }
+  }
+}
+
+/** The `--status` warning for a damaged manifest. `effect` says what the damage does to the feature. */
+export function damagedManifestWarning(devflowDir: string, effect: string): string {
+  return `${path.join(devflowDir, 'manifest.json')} is damaged, or Devflow cannot read it. ${effect} `
+    + 'To repair the file, run `devflow init`.';
 }
 
 /**
@@ -255,7 +294,7 @@ export function isOptInFeatureOn(rawManifest: unknown, feature: OptInMachineFeat
  * write); an absent, unreadable or malformed manifest reads as OFF.
  */
 export async function readOptInFeature(devflowDir: string, feature: OptInMachineFeature): Promise<boolean> {
-  return isOptInFeatureOn(await readRawManifest(devflowDir), feature);
+  return isOptInFeatureOn((await readManifestFile(devflowDir)).raw, feature);
 }
 
 /**
@@ -328,7 +367,7 @@ async function recordMachineFeature(
   enabled: boolean,
   stillHeld?: () => Promise<boolean>,
 ): Promise<Result<void, MachineFeatureWriteError> | typeof LOCK_LOST> {
-  const raw = await readRawManifest(devflowDir);
+  const { raw } = await readManifestFile(devflowDir);
   if (isMachineFeatureRecorded(raw, feature, enabled)) return { ok: true, value: undefined };
   const next = setMachineFeature(raw, feature, enabled, new Date().toISOString());
   if (next === null) return { ok: false, error: 'not-installed' };

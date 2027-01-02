@@ -29,7 +29,7 @@ import {
   type HookPredicate,
   type Settings,
 } from '../../targets/claude-code/hooks.js';
-import { readMachineFeature, writeMachineFeature } from '../../core/feature-switch.js';
+import { damagedManifestWarning, readMachineFeature, writeMachineFeature } from '../../core/feature-switch.js';
 import { limitHere } from '../../core/windows-limits.js';
 import { loadSettingsModule, narrowedSwitchLabel, personalConfigTrackedWarning } from '../../core/evidence-policy.js';
 
@@ -427,7 +427,8 @@ export const memoryCommand = new Command('memory')
     if (options.status) {
       if (limit !== null) p.log.info(limit);
       // D-FEATURES-NARROW-ONLY: Report the machine switch and hook count only where memory can run.
-      const enabled = limit === null && await readMachineFeature(devflowDir, 'memory');
+      const machine = await readMachineFeature(devflowDir, 'memory');
+      const enabled = limit === null && machine.enabled;
       if (limit === null) {
         const count = countMemoryHooks(settingsContent);
         const total = Object.keys(MEMORY_HOOK_CONFIG).length;
@@ -440,6 +441,9 @@ export const memoryCommand = new Command('memory')
             `Working memory: ${color.yellow(`enabled, but ${count}/${total} hooks registered`)} — ` +
             `run ${color.cyan('devflow memory --enable')} to fix`,
           );
+        }
+        if (machine.damaged) {
+          p.log.warn(damagedManifestWarning(devflowDir, 'The hooks save nothing for working memory.'));
         }
       }
       const settingsModule = loadSettingsModule();

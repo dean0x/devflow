@@ -1283,6 +1283,37 @@ describe.each(process.platform === 'win32' ? ['this system'] : ['this system', '
   }, TEST_TIMEOUT_MS);
 });
 
+describe('--status with a damaged manifest', () => {
+  it.each(['{"features":{"memory":true,"curation":true}', '[]', ''])('says what the hooks do and changes nothing: %j', body => {
+    const manifest = join(home, '.devflow', 'manifest.json');
+    mkdirSync(join(home, '.devflow'));
+    writeFileSync(manifest, body);
+    const before = tree(home);
+    const warning = `${manifest} is damaged, or Devflow cannot read it.`;
+
+    const curation = devflowOk('curation', '--status');
+    expect(curation).toContain('Curation: disabled');
+    expect(curation).toContain(`${warning} The hooks save nothing for curation.`);
+
+    const knowledge = devflowOk('knowledge', '--status');
+    const memory = devflowOk('memory', '--status');
+    // Windows has limits for both features, and the limits apply first.
+    if (process.platform !== 'win32') {
+      expect(memory).toContain('Working memory: disabled');
+      expect(memory).toContain(`${warning} The hooks save nothing for working memory.`);
+      expect(knowledge).toContain('Status: enabled');
+      expect(knowledge).toContain(`${warning} Feature knowledge stays on.`);
+    }
+    for (const out of [curation, memory, knowledge]) expect(out).not.toContain('Effective here');
+    expect(tree(home)).toEqual(before);
+  }, TEST_TIMEOUT_MS);
+
+  it('does not warn about a missing manifest', () => {
+    expect(devflowOk('curation', '--status')).not.toContain('is damaged');
+    expect(devflowOk('memory', '--status')).not.toContain('is damaged');
+  }, TEST_TIMEOUT_MS);
+});
+
 describe('waiting memory prompts', () => {
   function seedQueue() {
     const dir = join(repo, '.devflow', 'memory');

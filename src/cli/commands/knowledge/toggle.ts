@@ -13,7 +13,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getGitRoot } from '../../../core/git.js';
 import { getDevFlowDirectory } from '../../../targets/claude-code/claude-paths.js';
-import { readMachineFeature, writeMachineFeature } from '../../../core/feature-switch.js';
+import { damagedManifestWarning, readMachineFeature, writeMachineFeature } from '../../../core/feature-switch.js';
 import { loadSettingsModule, narrowedSwitchLabel, personalConfigTrackedWarning } from '../../../core/evidence-policy.js';
 import { limitHere } from '../../../core/windows-limits.js';
 import { getFeaturesDir } from '../../../core/project-paths.js';
@@ -51,9 +51,13 @@ export async function handleToggle(options: { enable?: boolean; disable?: boolea
   if (options.status) {
     p.intro(color.cyan('Feature Knowledge Status'));
     if (limit !== null) p.log.info(limit);
-    const enabled = limit === null && await readMachineFeature(devflowDir, 'knowledge');
+    const machine = await readMachineFeature(devflowDir, 'knowledge');
+    const enabled = limit === null && machine.enabled;
     const kbCount = await countKnowledgeBases(await getWorktreePath());
-    if (limit === null) p.log.info(`Status: ${enabled ? color.green('enabled') : color.yellow('disabled')}`);
+    if (limit === null) {
+      p.log.info(`Status: ${enabled ? color.green('enabled') : color.yellow('disabled')}`);
+      if (machine.damaged) p.log.warn(damagedManifestWarning(devflowDir, 'Feature knowledge stays on.'));
+    }
     const settingsModule = loadSettingsModule();
     const narrowed = enabled ? narrowedSwitchLabel(settingsModule, { dir: process.cwd() }, 'knowledge') : null;
     if (narrowed !== null) p.log.info(`Effective here: ${color.yellow(narrowed)}`);

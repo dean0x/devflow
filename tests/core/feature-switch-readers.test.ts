@@ -13,6 +13,9 @@
  *   - the shell gates, jq backend:  queue_read_gates (hooks/queue-append)
  *   - the shell gates, node backend: the same function with no jq
  *
+ * `devflow memory --status` and `devflow curation --status` must also say what the
+ * shell gates do for a manifest that is missing or damaged (readMachineFeature).
+ *
  * The expected answers come from the rule written out below, not from any reader.
  *
  *   machine:    off when either current key is a boolean false; on when either is
@@ -31,7 +34,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { isMachineFeatureOn } from '../../src/core/feature-switch.js';
+import { isMachineFeatureOn, readMachineFeature } from '../../src/core/feature-switch.js';
 import { readManifest } from '../../src/core/manifest.js';
 import { loadSettingsModule, type SettingsModule } from '../../src/core/evidence-policy.js';
 
@@ -258,6 +261,68 @@ describe('shell gates: queue_read_gates', { timeout: 120_000 }, () => {
       for (const c of backend.cases) expect(out.get(c.name), c.name).toBe(String(c.expected));
     });
   }
+
+  /** The answers of readMachineFeature for `devflow memory|curation --status`, against the hooks on the same files. */
+  const FILES: ReadonlyArray<{ name: string; content: string | null; damaged: boolean }> = [
+    { name: 'missing', content: null, damaged: false },
+    { name: 'empty', content: '', damaged: true },
+    { name: 'not-json', content: '{ not json', damaged: true },
+    { name: 'cut-off', content: '{"features":{"memory":true,"curation":true}', damaged: true },
+    { name: 'two-documents', content: '{"features":{}} {}', damaged: true },
+    { name: 'array', content: '[1]', damaged: true },
+    { name: 'null', content: 'null', damaged: true },
+    { name: 'two-marks', content: '\uFEFF\uFEFF{"features":{}}', damaged: true },
+    { name: 'one-mark', content: '\uFEFF{"features":{"memory":false}}', damaged: false },
+    { name: 'no-features', content: '{}', damaged: false },
+    { name: 'features-null', content: '{"features":null}', damaged: false },
+    { name: 'both-off', content: '{"features":{"memory":false,"curation":false}}', damaged: false },
+  ];
+
+  it.each([
+    { name: 'jq backend', prelude: '' },
+    { name: 'node backend', prelude: '_HAS_JQ=false' },
+  ])('agrees with the status reader on a missing, damaged or valid file ($name)', async ({ prelude }) => {
+    const root = fs.mkdtempSync(path.join(tmp, 'status-'));
+    const names = FILES.map(file => file.name);
+    for (const { name, content } of FILES) {
+      fs.mkdirSync(path.join(root, name));
+      if (content !== null) fs.writeFileSync(path.join(root, name, 'manifest.json'), content);
+    }
+    const damaged = new Map(FILES.map(file => [file.name, file.damaged]));
+    fs.mkdirSync(path.join(root, 'folder', 'manifest.json'), { recursive: true });
+    names.push('folder');
+    damaged.set('folder', true);
+    if (process.platform !== 'win32') {
+      fs.mkdirSync(path.join(root, 'dead-link'));
+      fs.symlinkSync(path.join(root, 'absent.json'), path.join(root, 'dead-link', 'manifest.json'));
+      names.push('dead-link');
+      damaged.set('dead-link', true);
+      if (process.getuid?.() !== 0) {
+        fs.mkdirSync(path.join(root, 'no-access'));
+        fs.writeFileSync(path.join(root, 'no-access', 'manifest.json'), '{}', { mode: 0o000 });
+        names.push('no-access');
+        damaged.set('no-access', true);
+      }
+    }
+
+    const hooks = parseLines(runShell(`
+      ${prelude}
+      for name in ${names.join(' ')}; do
+        queue_read_gates "${root}/$name/manifest.json"
+        echo "$name memory=$_QG_MEMORY,curation=$_QG_CURATION"
+      done
+    `));
+
+    expect(hooks.size).toBe(names.length);
+    for (const name of names) {
+      const memory = await readMachineFeature(path.join(root, name), 'memory');
+      const curation = await readMachineFeature(path.join(root, name), 'curation');
+      expect(`memory=${memory.enabled},curation=${curation.enabled}`, name).toBe(hooks.get(name));
+      expect([memory.damaged, curation.damaged], name).toEqual([damaged.get(name), damaged.get(name)]);
+    }
+    expect(hooks.get('not-json')).toBe('memory=false,curation=false');
+    expect(hooks.get('missing')).toBe('memory=true,curation=false');
+  });
 
   it('repository layer follows the rule', () => {
     const root = fs.mkdtempSync(path.join(tmp, 'repo-shell-'));

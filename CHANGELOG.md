@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Init sets file modes only on its own scripts.** Your files in its scripts folder keep their modes.
 - **On Windows, init reports when it cannot load the selected settings template.** It gives the command to repair the install.
 - **Curation saves nothing if Devflow cannot find or cannot read its own settings.** Working memory also saves nothing if the settings file is there but Devflow cannot read it.
+- **`devflow memory --status` and `devflow curation --status` show what the hooks do if Devflow's settings file is damaged.** They say `disabled`. With `devflow knowledge --status`, they name the file and tell you to run `devflow init`.
 - **Init stops if it cannot install one of its scripts.** It shows the system error, names the file and exits with code 1.
 - **Unified long-term memory works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns it off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
