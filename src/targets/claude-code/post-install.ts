@@ -740,7 +740,7 @@ type ManagedSettingsReadError =
   | { readonly kind: 'read-failed' | 'invalid-json' | 'invalid-settings'; readonly path: string };
 
 export type ManagedSettingsReadResult = Result<ManagedSettingsFile, ManagedSettingsReadError>;
-type ManagedWriteResult = Result<void, 'changed' | 'check-failed' | 'access-denied' | 'write-failed'>;
+type ManagedWriteResult = Result<void, 'changed' | 'check-failed' | 'access-denied' | 'write-failed' | 'read-back-failed'>;
 
 const MAX_DENY_SETTINGS_BYTES = 1024 * 1024;
 const MANAGED_ADMIN_TIMEOUT_MS = 120_000;
@@ -889,7 +889,7 @@ async function stageManagedSettings(
     }
 
     const candidate = path.join(stage, path.basename(target));
-    const mode = prior === null ? 0o666 & ~process.umask() : prior.mode & 0o7777;
+    const mode = prior === null ? 0o644 : prior.mode & 0o7777;
     if (admin) {
       managedAdmin('tee', [candidate], bytes);
       if (!managedAdmin('cat', [candidate]).equals(bytes)) return { ok: false, error: 'check-failed' };
@@ -906,8 +906,11 @@ async function stageManagedSettings(
     }
 
     if (!await managedFileMatches(target, prior)) return { ok: false, error: 'changed' };
-    if (admin) managedAdmin('mv', ['-f', candidate, parent + path.sep]);
-    else await fs.rename(candidate, target);
+    if (admin) {
+      managedAdmin('mv', ['-f', candidate, parent + path.sep]);
+      const installed = await readFileBytes(target, MAX_DENY_SETTINGS_BYTES);
+      if (!Buffer.isBuffer(installed) || !installed.equals(bytes)) return { ok: false, error: 'read-back-failed' };
+    } else await fs.rename(candidate, target);
     return { ok: true, value: undefined };
   } catch (error) {
     return { ok: false, error: isCode(error, 'EACCES') || isCode(error, 'EPERM') ? 'access-denied' : 'write-failed' };
@@ -950,6 +953,8 @@ async function changeManagedSettings(
 function reportManagedUpdate(result: ManagedWriteResult, target: string, verbose: boolean, successMessage: string): boolean {
   if (result.ok) {
     if (verbose) p.log.success(successMessage);
+  } else if (result.error === 'read-back-failed') {
+    p.log.warn(`Could not check managed settings after the update: ${target}.`);
   } else {
     p.log.warn(`Could not update managed settings. File not replaced: ${target}.`);
   }
