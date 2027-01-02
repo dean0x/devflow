@@ -26,10 +26,11 @@ function absoluteWindowsPath(file: string): boolean {
 function findGitBash(env: ReadonlyMap<string, string | undefined>, isFile: WindowsGitBashIO['isFile']): string | undefined {
   const configured = env.get(BASH_PATH);
   if (configured && absoluteWindowsPath(configured) && isFile(configured)) return configured;
-  for (const name of ['PROGRAMW6432', 'PROGRAMFILES', 'PROGRAMFILES(X86)']) {
+  for (const name of ['PROGRAMW6432', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA']) {
     const dir = env.get(name);
     if (!dir || !absoluteWindowsPath(dir)) continue;
-    const bash = win32.join(dir, 'Git', 'bin', 'bash.exe');
+    const programs = name === 'LOCALAPPDATA' ? win32.join(dir, 'Programs') : dir;
+    const bash = win32.join(programs, 'Git', 'bin', 'bash.exe');
     if (isFile(bash)) return bash;
   }
   for (const entry of (env.get('PATH') ?? '').split(win32.delimiter)) {
@@ -38,6 +39,10 @@ function findGitBash(env: ReadonlyMap<string, string | undefined>, isFile: Windo
     if (!isFile(win32.join(dir, 'git.exe'))) continue;
     const bash = win32.join(dir, '..', 'bin', 'bash.exe');
     if (isFile(bash)) return bash;
+    if (/^mingw64$/i.test(win32.basename(win32.dirname(dir))) && /^bin$/i.test(win32.basename(dir))) {
+      const gitBash = win32.join(dir, '..', '..', 'bin', 'bash.exe');
+      if (isFile(gitBash)) return gitBash;
+    }
   }
   return undefined;
 }

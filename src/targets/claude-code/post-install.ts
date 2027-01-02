@@ -1087,6 +1087,13 @@ interface WindowsTmpdirEdit {
 
 const WINDOWS_DRIVE_PATH = /^(?:\\\\\?\\)?([A-Z]):[\\/]/i;
 
+function windowsTempPathKey(file: string): string | undefined {
+  const native = file.replace(/^\/([A-Z])(?=\/)/i, '$1:');
+  if (!WINDOWS_DRIVE_PATH.test(native)) return undefined;
+  const drivePath = native.replace(WINDOWS_DRIVE_PATH, '$1:\\');
+  return path.win32.normalize(drivePath).replace(/\\$/, '').toLowerCase();
+}
+
 function isGitBashTempDefault(io: WindowsTmpdirIO, value: string): boolean {
   if (!io.env.MSYSTEM) return false;
   const { TMP, TEMP } = io.env;
@@ -1119,7 +1126,10 @@ export function configureWindowsTmpdir(settings: Record<string, unknown>, saved:
 
   const withoutOwned = () => removeWindowsTmpdir(settings, saved);
   const value = io.env.TMPDIR;
-  if (value && !isGitBashTempDefault(io, value)) {
+  const savedPath = saved === undefined ? undefined : windowsTempPathKey(saved);
+  // Claude Code can pass our setting back in either path form.
+  const inherited = value && savedPath !== undefined && windowsTempPathKey(value) === savedPath;
+  if (value && !inherited && !isGitBashTempDefault(io, value)) {
     return { settings: withoutOwned(), message: 'Init kept TMPDIR from the environment.' };
   }
   const temp = io.temp();

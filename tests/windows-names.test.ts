@@ -28,9 +28,11 @@ describe('Git Bash before init on Windows', () => {
   const home = 'C:\\Users\\Long Name';
   const configured = 'D:\\My Git\\bin\\bash.exe';
   const standard = 'D:\\Programs\\Git\\bin\\bash.exe';
+  const local = 'C:\\Users\\Long Name\\AppData\\Local\\Programs\\Git\\bin\\bash.exe';
   const portable = 'E:\\Portable Git\\bin\\bash.exe';
   const env = { USERPROFILE: home, CLAUDE_CODE_GIT_BASH_PATH: configured,
-    ProgramFiles: 'D:\\Programs', PATH: '..\\Git\\cmd;\\Git\\cmd;"E:\\Portable Git\\cmd"' };
+    ProgramFiles: 'D:\\Programs', LOCALAPPDATA: `${home}\\AppData\\Local`,
+    PATH: '..\\Git\\cmd;\\Git\\cmd;"E:\\Portable Git\\cmd"' };
   const execPath = 'C:\\Program Files\\nodejs\\node.exe';
   function probe(overrides: Partial<WindowsGitBashIO> = {}) {
     const start = vi.fn<WindowsGitBashIO['start']>(() => ({ status: 0, stdout: JSON.stringify(home) }));
@@ -45,10 +47,13 @@ describe('Git Bash before init on Windows', () => {
   }
 
   it.each([
-    { files: [configured, standard, portable], expected: configured },
-    { files: [standard, portable], expected: standard },
+    { files: [configured, standard, local, portable], expected: configured },
+    { files: [standard, local, portable], expected: standard },
+    { files: [local, 'E:\\Portable Git\\cmd\\git.exe', portable], expected: local },
     { files: ['E:\\Portable Git\\cmd\\git.exe', portable], expected: portable },
     { files: ['E:\\Portable Git\\bin\\git.exe', portable], search: 'E:\\Portable Git\\bin', expected: portable },
+    { files: ['E:\\Portable Git\\mingw64\\bin\\git.exe', portable],
+      search: '"E:\\Portable Git\\mingw64\\bin"', expected: portable },
   ])('uses Git Bash at $expected in search order', ({ files, expected, search }) => {
     const { result, start } = probe({ env: { ...env, PATH: search ?? env.PATH }, isFile: file => files.includes(file) });
     expect(result.ok).toBe(true);
@@ -60,7 +65,7 @@ describe('Git Bash before init on Windows', () => {
 
   it('does not use bare Bash or Git in relative or drive-relative PATH entries', () => {
     const { result, start } = probe({
-      env: { ...env, PATH: `..\\Git\\cmd;\\Git\\cmd;C:Git\\cmd;C:\\Windows\\System32` },
+      env: { ...env, LOCALAPPDATA: 'C:AppData', PATH: `..\\Git\\cmd;\\Git\\cmd;C:Git\\cmd;C:\\Windows\\System32` },
       isFile: file => !file.startsWith('D:'),
     });
     expect(result).toEqual({ ok: false, error: expect.stringMatching(/Git for Windows.*CLAUDE_CODE_GIT_BASH_PATH/) });

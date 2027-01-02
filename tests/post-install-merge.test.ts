@@ -74,6 +74,21 @@ describe('temporary folder in settings', () => {
     expect(result).toEqual({ settings: { env: { TMPDIR: expected } }, installed: expected });
   });
 
+  it.each([
+    { TMPDIR: expected, MSYSTEM: undefined },
+    { TMPDIR: longTemp, MSYSTEM: undefined },
+    { TMPDIR: expected, MSYSTEM: 'MINGW64' },
+    { TMPDIR: longTemp, MSYSTEM: 'MINGW64' },
+  ])('recognizes the saved TMPDIR in the environment: %j', (env) => {
+    const settings = { env: { TMPDIR: expected, KEEP: '1' } };
+    expect(configureWindowsTmpdir(settings, expected, { ...windows, env })).toEqual({ settings, installed: expected });
+
+    const changedTemp = 'D:\\New Temp';
+    expect(configureWindowsTmpdir(settings, expected, { ...windows, env, temp: () => changedTemp })).toEqual({
+      settings: { env: { TMPDIR: '/d/New Temp', KEEP: '1' } }, installed: '/d/New Temp',
+    });
+  });
+
   it.each([{ TMPDIR: '/d/Mine' }, { tmpdir: '/d/Mine' }])('keeps a TMPDIR from settings: %j', (env) => {
     const settings = { env };
     expect(configureWindowsTmpdir(settings, undefined, windows)).toEqual({ settings, message: expect.stringContaining('settings.json') });
