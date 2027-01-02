@@ -1575,7 +1575,7 @@ export const initCommand = new Command('init')
     }
     const savedSwitches = seedManifest === null ? undefined : storedFeatures;
     const questionInput = {
-      archive, askSetting, emitMessages: ask !== 'none', routingAvailable: routingLimit === null,
+      archive, askSetting, emitMessages: verbose && ask !== 'none', routingAvailable: routingLimit === null,
       routingCurrent: hasStoredSwitch(savedSwitches, 'proxy') ? seed.proxy : undefined,
       recommendedGateLevel: profile === 'recommended' ? INIT_SETTINGS.gateLevel.recommended : undefined,
       seed, manifest: seedManifest, reset: !!options.reset, storedGate,
@@ -1609,7 +1609,7 @@ export const initCommand = new Command('init')
       process.exit(0);
     }
 
-    if (ask === 'all' && canConfigureUserSettings) {
+    if (verbose && ask === 'all' && canConfigureUserSettings) {
       const activeCount = countActiveFlags(enabledFlags);
       p.log.info(`Flags: ${activeCount} active — customize any time with 'devflow flags'`);
     }
@@ -1710,7 +1710,7 @@ export const initCommand = new Command('init')
       const values = profile === 'recommended' ? 'Recommended settings' : 'default settings';
       p.log.info(`No terminal: Devflow asks nothing and uses the ${values}.`);
     }
-    const s = showDetails ? p.spinner() : {
+    const s = verbose && isTTY && process.stdout.isTTY ? p.spinner() : {
       start(_message: string) {},
       message(_message: string) {},
       stop(message?: string, code?: number) {
@@ -1896,7 +1896,7 @@ export const initCommand = new Command('init')
         rulesMap,
         isPartialInstall: !!options.plugin,
         versionCheck: { installedVersion, runningVersion, matches: versionsMatch },
-        spinner: s,
+        spinner: { ...s, stop: (message, code) => { if (verbose || code) s.stop(message, code); } },
         // With compliance off the install refuses before it writes a file when the variant
         // files are not all there.
         switches,
@@ -2589,7 +2589,7 @@ export const initCommand = new Command('init')
     }
     const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures, settingsSucceeded } = settlement.value;
 
-    if (showDetails) {
+    if (verbose) {
       if (waitedForProxyUpdate) p.log.success('Installation complete');
       else s.stop('Installation complete');
     }
@@ -2647,7 +2647,7 @@ export const initCommand = new Command('init')
 
     // Reference-overlay reporting: the overlay rewrites files inside an installed skill
     // the user may have shadowed, and reports any unit it had to leave alone.
-    logInitDetails(formatOverlaySummary(installReport), showDetails);
+    logInitDetails(formatOverlaySummary(installReport), verbose);
 
     // A link the install or the agent model reapply replaced is a change to a path the user made.
     // A folder either refused is not refreshed, and looks refreshed on disk. A path the two steps
@@ -2700,11 +2700,9 @@ export const initCommand = new Command('init')
       else if (showDetails) p.log.info(msg.text);
     }
 
-    // The posting notice (AC-30): once, when the record moves from posting (compliance on, or no
-    // record before this release) to non-posting. It follows the record write, so a record that
-    // was withheld or never reached the disk leaves the notice due for the next init.
+    // The verbose notice follows a saved change to the non-posting build.
     if (
-      trackerLifecycle.manifestWritten &&
+      verbose && trackerLifecycle.manifestWritten &&
       installRecord !== null &&
       postingNoticeDue(readInstalledVariants(existingManifest?.installedVariants), answers.compliance.enabled)
     ) {

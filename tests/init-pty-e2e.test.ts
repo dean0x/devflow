@@ -72,6 +72,14 @@ const boxText = (box: string) => box.split(/\r?\n/u)
   .map(line => line.replace(/^│/u, '').replace(/│$/u, '').trim()).join(' ').replaceAll(/ +/gu, ' ');
 
 const TIMEOUT = SUBPROCESS_TIMEOUT_MS + 2_000;
+const ROUTINE_DETAIL = [
+  /Applied \d+ migration\(s\)/u,
+  /Components installed via file copy/u,
+  /Installation complete/u,
+  /Installed \d+ generated skill reference\(s\)/u,
+  /Compliance is off on this machine, so devflow installed no step/u,
+];
+
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('init in a real terminal', () => {
   it.each(['Recommended', 'Advanced', 'Second'] as const)('records the %s questions in order', async mode => {
     const sandbox = sandboxForTest();
@@ -86,6 +94,18 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     if (mode === 'Second') expect(JSON.parse(readFileSync(path, 'utf8')).features).toEqual(previous);
     expect(result.status, result.output.slice(-3000)).toBe(0);
     expect(result.questions).toEqual(BASELINE[mode]);
+    if (mode === 'Second') {
+      const lines = result.output.split('\n').filter(line => line.replace(/^[│┌└◆▲●\s]+/u, '') !== '');
+      expect.soft(lines).not.toContain('●  Components installed via file copy');
+      expect.soft(lines.length).toBeLessThanOrEqual(6);
+      expect(result.output).toContain('Settings unchanged. To change: npx devflow-kit init --customize');
+      expect(result.output).toContain('Deny list: off. To turn it on: npx devflow-kit security --enable');
+    }
+    if (mode === 'Advanced') {
+      expect.soft(result.output).not.toMatch(/Compliance: disabled/u);
+      expect.soft(result.output).not.toMatch(/Tracker: github \(default\)/u);
+      expect.soft(result.output).not.toMatch(/Flags: \d+ active/u);
+    }
     expect(existsSync(join(sandbox.home, '.devflow', 'manifest.json'))).toBe(true);
     expect(existsSync(sandbox.claudeCalls)).toBe(false);
   }, TIMEOUT + SUBPROCESS_TIMEOUT_MS);

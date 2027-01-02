@@ -44,7 +44,7 @@ Use `--reset` to start again from the defaults. It ignores the saved Devflow cho
 
 ## Install results
 
-A new install shows the commands, languages and settings that it installed, with the gate level. A repeat install shows the version and how to change the settings with `devflow init --customize`. When all settings stay the same, it says `Settings unchanged`. If init asks about a new setting and the other settings stay the same, it says `Other settings unchanged`. On a repeat install, init shows the gate level if its recorded value changes or the stored value is invalid. Use `--verbose` for all repeat install details. Warnings and next steps appear without it.
+A new install shows the commands, languages and settings that it installed, with the gate level. A repeat install shows the version and how to change the settings with `devflow init --customize`. When all settings stay the same, it says `Settings unchanged`. If init asks about a new setting and the other settings stay the same, it says `Other settings unchanged`. On a repeat install, init shows the gate level if its recorded value changes or the stored value is invalid. Use `--verbose` for routine install details, such as the count of applied migrations. Warnings and next steps appear without it.
 
 If init cannot read or parse a Claude Code settings file, it leaves that file alone and reports what it skips. For example, an unreadable user settings file prevents changes to hooks and the status line. Init still installs files that do not need that setting file.
 

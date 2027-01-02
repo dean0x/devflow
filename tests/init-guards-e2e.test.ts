@@ -81,7 +81,7 @@ describe('D-INIT-NOT-HOME: init in a repository rooted at HOME', () => {
 
     expect(existsSync(path.join(home, '.devflow', 'manifest.json')), 'a cold first install').toBe(false);
 
-    const run = runInit(home);
+    const run = runInit(home, ['--verbose']);
     expect(run.status, run.out).toBe(0);
 
     expect(existsSync(path.join(home, '.devflow', 'manifest.json')), 'the machine install still happens').toBe(true);
@@ -89,14 +89,13 @@ describe('D-INIT-NOT-HOME: init in a repository rooted at HOME', () => {
     expect(existsSync(path.join(home, '.claudeignore'))).toBe(false);
     expect(existsSync(path.join(home, '.gitignore'))).toBe(false);
 
-    // The notice reaches piped stdout once, ahead of the migration and spinner
-    // sequence a first install runs, so nothing drawn later can overwrite it.
+    // The notice reaches piped stdout once, before the install details.
     const notice = 'This git repository is rooted at your home directory, so init writes no per-repository files here.';
     expect(run.stdout.split(notice).length - 1, run.stdout).toBe(1);
     const migrations = run.stdout.search(/Applied \d+ migration\(s\)/);
     const done = run.stdout.indexOf('Installation complete');
     expect(migrations, 'non-vacuity: the first-install migrations ran').toBeGreaterThan(-1);
-    expect(done, 'non-vacuity: the install spinner ran').toBeGreaterThan(-1);
+    expect(done, 'non-vacuity: the install completion line printed').toBeGreaterThan(-1);
     expect(run.stdout.indexOf(notice)).toBeLessThan(Math.min(migrations, done));
   }, SUBPROCESS_TIMEOUT_MS);
 

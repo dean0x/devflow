@@ -224,7 +224,7 @@ describe('devflow init installs every provider (D-INSTALL-ALL-PROVIDERS)', () =>
    * moved — so a steady-state re-init is legible precisely by their ABSENCE (QA S2).
    */
   it('a second identical init writes nothing and reports no movement', () => {
-    const first = init(['--tracker', 'jira']);
+    const first = init(['--tracker', 'jira', '--verbose']);
     expect(first.status, `init failed:\n${first.stdout}\n${first.stderr}`).toBe(0);
     // Derived from the registry, not typed: the install-set size moves whenever a
     // module joins, and a literal here would report that as an e2e regression in a

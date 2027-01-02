@@ -104,10 +104,12 @@ afterEach(async () => {
 });
 
 function runInit(...complianceFlags: string[]): string {
-  const result = spawnSync(process.execPath, managedCliArgs([CLI, ...INIT_FLAGS, ...complianceFlags]), {
+  const result = spawnSync(process.execPath, managedCliArgs([CLI, ...INIT_FLAGS, '--verbose', ...complianceFlags]), {
     cwd: home,
     env: sandboxEnv(home),
     encoding: 'utf-8',
+    timeout: E2E_BUDGET_MS,
+    killSignal: 'SIGKILL',
   });
   if (result.error) throw result.error;
   const out = `${result.stdout ?? ''}${result.stderr ?? ''}`;

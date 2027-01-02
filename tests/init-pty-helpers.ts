@@ -43,6 +43,7 @@ export function createInitSandbox() {
     mkdirSync(bin);
     writeFileSync(join(bin, 'sudo'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
     writeFileSync(join(bin, trash), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    writeFileSync(join(bin, 'jq'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
     writeFileSync(join(bin, 'claude'), '#!/bin/sh\nprintf "called\\n" >> "$DEVFLOW_TEST_CLAUDE_CALLS"\n', { mode: 0o700 });
     symlinkSync(process.execPath, join(bin, 'node'));
     for (const tool of ['git', 'which', 'sh', 'bash']) {

@@ -416,10 +416,8 @@ export function reportMigrationResult(
   for (const warn of result.warnings) {
     logger.warn(warn);
   }
-  if (result.newlyApplied.length > 0) {
+  if (verbose && result.newlyApplied.length > 0) {
     logger.success(`Applied ${result.newlyApplied.length} migration(s)`);
-  }
-  if (verbose) {
     for (const id of result.newlyApplied) logger.info(`  ✓ ${id}`);
   }
 }
