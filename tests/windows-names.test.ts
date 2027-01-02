@@ -253,6 +253,15 @@ describe('prompt text on Windows', () => {
 });
 
 describe('limits on Windows (D-WINDOWS-LIMITS)', () => {
+  it.each([
+    'On exFAT, Devflow cannot process the curation queue.',
+    'Use separate `.claude` folders for Windows and WSL.',
+  ])('documents this Windows limit: %s', note => {
+    const doc = readFileSync(join(ROOT, 'docs', 'cli-reference.md'), 'utf-8');
+    const windows = doc.split(/^## Windows\r?$/m)[1]?.split(/^## /m, 1)[0];
+    expect(windows?.split(/\r?\n/)).toContain(note);
+  });
+
   it.each(['routing', 'memory', 'knowledge'] as const)('%s says so in one line on Windows, and has no limit on macOS and Linux', part => {
     expect(limitHere(part, 'win32')).toMatch(/^[^\n]+ does not work on Windows\. [^\n]+ stays off\.$/);
     expect(limitHere(part, 'darwin')).toBeNull();
