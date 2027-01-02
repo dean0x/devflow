@@ -1133,28 +1133,48 @@ describe('settings with a byte-order mark', () => {
 
   it('previews and removes one plugin hook from marked settings on Windows', () => {
     okOnWindows('init', '--recommended', '--ambient');
-    const original = { ...JSON.parse(readFileSync(settingsPath(), 'utf8')), language: 'Spanish' };
-    writeFileSync(settingsPath(), `${mark}${JSON.stringify(original)}\n`);
+    const installed = installedHooks().find(hook => hook.event === 'UserPromptSubmit' && /\bpreamble\b/.test(hook.command));
+    expect(installed).toBeDefined();
+    const userHook = { type: 'command', command: 'echo my prompt' };
+    const ownGroup = { matcher: '', hooks: [userHook] };
+    const original = { language: 'Spanish', hooks: { UserPromptSubmit: [{
+      ...ownGroup, hooks: [{ type: 'command', command: installed?.command }, userHook],
+    }] } };
+    const bytes = Buffer.from(`${mark}${JSON.stringify(original)}\n`);
+    writeFileSync(settingsPath(), bytes);
 
     const preview = onWindows('uninstall', '--plugin', 'devflow-ambient', '--dry-run');
     expect(preview.code, preview.out).toBe(0);
     expect(preview.out).toContain('settings.json (user)');
-    expect(readMarkedSettings()).toEqual(original);
+    expect(readFileSync(settingsPath())).toEqual(bytes);
     okOnWindows('uninstall', '--plugin', 'devflow-ambient', '--yes');
     const updated = readMarkedSettings();
     expect(updated.language).toBe('Spanish');
-    expect(updated.hooks).not.toEqual(original.hooks);
+    expect(updated.hooks).toEqual({ UserPromptSubmit: [ownGroup] });
   }, TEST_TIMEOUT_MS);
 
   it('keeps saved choices in a marked manifest on Windows', () => {
-    okOnWindows('init', '--recommended', '--security', 'none');
+    writeFileSync(settingsPath(), '{"language":"Spanish"}');
+    okOnWindows('init', '--recommended', '--plugin', 'bug-analysis', '--security', 'none', '--no-ambient', '--no-curation', '--no-hud');
     const manifest = join(home, '.devflow', 'manifest.json');
-    expect(JSON.parse(readFileSync(manifest, 'utf8')).features.security).toBe('none');
+    const original = JSON.parse(readFileSync(manifest, 'utf8'));
+    expect(original.plugins).toContain('devflow-bug-analysis');
+    expect(original.plugins).not.toContain('devflow-implement');
+    expect(original.features).toMatchObject({ security: 'none', ambient: false, curation: false, hud: false });
+    const files = tree(join(home, '.claude', 'commands', 'devflow'));
+    expect(list('.claude', 'commands', 'devflow')).toContain('bug-analysis.md');
+    expect(list('.claude', 'commands', 'devflow')).not.toContain('implement.md');
+    const settings = readFileSync(settingsPath());
+    expect(JSON.parse(settings.toString('utf8'))).not.toHaveProperty('statusLine');
     writeFileSync(manifest, `${mark}${readFileSync(manifest, 'utf8')}`);
 
-    okOnWindows('init', '--recommended');
+    okOnWindows('init');
 
-    expect(JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, '')).features.security).toBe('none');
+    const updated = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, ''));
+    expect(updated.plugins).toEqual(original.plugins);
+    expect(updated.features).toEqual(original.features);
+    expect(tree(join(home, '.claude', 'commands', 'devflow'))).toEqual(files);
+    expect(readFileSync(settingsPath())).toEqual(settings);
   }, TEST_TIMEOUT_MS);
 
   it.each(['{', `${mark}${mark}{}`])('does not report success on Windows for invalid settings: %j', (text) => {
