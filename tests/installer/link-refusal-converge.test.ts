@@ -32,7 +32,7 @@ import { DEVFLOW_PLUGINS } from '../../src/core/plugins.js';
 import { convergeBehaviorRule } from '../../src/targets/claude-code/behavior-install.js';
 import { convergeComplianceArtifacts } from '../../src/targets/claude-code/compliance-install.js';
 import { convergeGatedAgents, convergePromptVariants, convergeVariantAxes } from '../../src/targets/claude-code/curation-install.js';
-import { mergeLinkReports, writeFileReplacingLink } from '../../src/targets/claude-code/linked-folder.js';
+import { mergeLinkReports, unlinkLinkAt, writeFileReplacingLink } from '../../src/targets/claude-code/linked-folder.js';
 import { convergeTrackerArtifacts } from '../../src/targets/claude-code/tracker-install.js';
 import { restampTrackerAgents } from '../../src/targets/claude-code/tracker-servers.js';
 import { assertTempHome } from '../setup/home-isolation.js';
@@ -405,6 +405,21 @@ describe('a converge replaces a linked file in a Devflow folder and never writes
 });
 
 describe('a file written over a link gets the mode of a new file, never the mode of what the link pointed to', () => {
+  it('replaces or removes only the final link under a linked parent folder', async () => {
+    const folder = path.join(tmp, 'parent');
+    const entry = path.join(folder, 'file');
+    const linked = path.join(tmp, 'linked-parent');
+    await fs.mkdir(folder);
+    await fs.symlink(folder, linked, 'dir');
+    await linkFile(entry, 'original');
+    const linkedEntry = path.join(linked, 'file');
+    expect(await writeFileReplacingLink(linkedEntry, 'new', undefined, () => false)).toBe(false);
+    expect(await fs.readdir(folder)).toEqual(['file']);
+    expect(await unlinkLinkAt(linkedEntry)).toBe('unlinked');
+    expect(await fs.readFile(outside, 'utf8')).toBe('original');
+    expect(await fs.readdir(folder)).toEqual([]);
+  });
+
   it.each([
     ['0666', 0o666],
     ['0777', 0o777],

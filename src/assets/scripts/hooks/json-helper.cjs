@@ -439,7 +439,7 @@ try {
     // type, skipping each number a tracked file cites (assignAnchor,
     // curation-store.cjs: D-LEDGER-REGISTRY, D-E4-SKIP). It never writes the log.
     // stdout: the anchor; stderr: `assign-anchor: skipped <anchor>, cited in
-    // <path>:<line>` for each number skipped
+    // <path>:<line>` for each number skipped. A cleanup warning does not undo the assignment.
     // -------------------------------------------------------------------------
     case 'assign-anchor': {
       const { store } = curation();
@@ -448,6 +448,9 @@ try {
       }
       const result = store.assignAnchor(process.cwd(), args[0], args[1]);
       if (result.ok) {
+        for (const warning of result.value.cleanupWarnings ?? []) {
+          process.stderr.write(`assign-anchor: number saved; ${store.singleLine(warning)}\n`);
+        }
         for (const skip of result.value.skipped) {
           process.stderr.write(`assign-anchor: skipped ${skip.anchor_id}, cited in ${store.singleLine(skip.file)}:${skip.line}\n`);
         }

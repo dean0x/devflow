@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { swapFolderIn, type FolderSwapOutcome } from '../../src/targets/claude-code/folder-swap.js';
 import { copyDirectory } from '../../src/targets/claude-code/installer.js';
-import { newLinkReport, type LinkReport } from '../../src/targets/claude-code/linked-folder.js';
+import { newLinkReport, pinInstallEntry, removeInstallStaging, type LinkReport } from '../../src/targets/claude-code/linked-folder.js';
 import { assertTempHome } from '../setup/home-isolation.js';
 import { at, exists, makeHome, onlyRunFolder, openSession, put, removeHome, type TestHome } from './install-backup-harness.js';
 
@@ -233,6 +233,56 @@ describe('a short file hold during a folder swap', () => {
     expect(await exists(at(home, ASIDE))).toBe(false);
   });
 
+  it('replaces a case-only skill name on a case-insensitive volume', async ctx => {
+    await put(home, `${SKILL.toUpperCase()}/SKILL.md`, 'old bytes');
+    if (!(await exists(at(home, SKILL)))) return ctx.skip();
+    const run = await prepareSwap();
+    await expect(run.swap()).resolves.toBe('swapped');
+    expect(await read(at(home, `${SKILL}/SKILL.md`))).toBe(STAGED_BYTES);
+    expect(await fs.readdir(at(home, 'skills'))).toContain(path.basename(SKILL));
+  });
+
+  it('restores after a hold even when the move to the aside gives the folder a new inode', async () => {
+    await put(home, `${SKILL}/SKILL.md`, 'old bytes');
+    const delay = vi.fn(async (_ms: number) => {});
+    const run = await prepareSwap({ retry: { platform: 'win32', delay } });
+    const rename = fs.rename.bind(fs);
+    const failure = new Error('promotion failed');
+    let held = true;
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (from === at(home, SKILL)) {
+        await rename(from, at(home, 'previous'));
+        await fs.cp(at(home, 'previous'), String(to), { recursive: true });
+        return;
+      }
+      if (from === at(home, STAGED)) throw failure;
+      if (from === at(home, ASIDE) && held) {
+        held = false;
+        throw Object.assign(new Error('restore held'), { code: 'EBUSY' });
+      }
+      await rename(from, to);
+    });
+    await expect(run.swap()).rejects.toBe(failure);
+    expect(delay.mock.calls).toEqual([[100]]);
+    expect(await read(at(home, `${SKILL}/SKILL.md`))).toBe('old bytes');
+    expect(await exists(at(home, ASIDE))).toBe(false);
+  });
+
+  it('keeps a new destination and the recovery copy if the destination changes during restore', async () => {
+    await put(home, `${SKILL}/SKILL.md`, 'old bytes');
+    const delay = async () => { await put(home, `${SKILL}/keep.md`, 'another install'); };
+    const run = await prepareSwap({ retry: { platform: 'win32', delay } });
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (from === at(home, STAGED)) throw new Error('promotion failed');
+      if (from === at(home, ASIDE)) throw Object.assign(new Error('restore held'), { code: 'EBUSY' });
+      return rename(from, to);
+    });
+    await expect(run.swap()).rejects.toThrow(/could not be put back.*changed/);
+    expect(await read(at(home, `${SKILL}/keep.md`))).toBe('another install');
+    expect(await read(at(home, `${ASIDE}/SKILL.md`))).toBe('old bytes');
+  });
+
   it.each(['target', 'aside'] as const)('keeps a new folder at the %s path after a file hold', async changed => {
     await put(home, `${SKILL}/SKILL.md`, 'old bytes');
     const realRename = fs.rename.bind(fs);
@@ -246,6 +296,38 @@ describe('a short file hold during a folder swap', () => {
     await expect(run.swap()).rejects.toThrow(/changed/);
     expect(rename).toHaveBeenCalledTimes(1);
     expect(await read(at(home, `${changed === 'target' ? SKILL : ASIDE}/keep.md`))).toBe('new owner bytes');
+  });
+});
+
+describe('temporary folder removal', () => {
+  it.each(['released', 'persistent', 'replaced'])('checks each Windows file hold: %s', async fault => {
+    await put(home, `${STAGED}/SKILL.md`, 'temporary bytes');
+    const staged = at(home, STAGED);
+    const parent = await pinInstallEntry(home.claudeDir, 'directory');
+    const realRemove = fs.rm.bind(fs);
+    let attempts = 0;
+    const failure = Object.assign(new Error('folder held'), { code: 'EACCES' });
+    vi.spyOn(fs, 'rm').mockImplementation(async (entry, options) => {
+      attempts++;
+      if (fault === 'released' && attempts === 5) return realRemove(entry, options);
+      throw failure;
+    });
+    const delay = vi.fn(async (_ms: number) => {
+      if (fault !== 'replaced') return;
+      await fs.rename(staged, at(home, 'prior'));
+      await put(home, `${STAGED}/keep.md`, 'new bytes');
+    });
+    const removal = removeInstallStaging(staged, parent, undefined, { platform: 'win32', delay });
+    if (fault === 'replaced') {
+      await expect(removal).rejects.toThrow(/changed/);
+      expect(attempts).toBe(1);
+      expect(await read(path.join(staged, 'keep.md'))).toBe('new bytes');
+      return;
+    }
+    if (fault === 'released') await expect(removal).resolves.toBeUndefined();
+    else await expect(removal).rejects.toBe(failure);
+    expect(delay.mock.calls).toEqual([[100], [100], [100], [100]]);
+    expect(await exists(staged)).toBe(fault === 'persistent');
   });
 });
 

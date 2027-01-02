@@ -449,6 +449,7 @@ export interface Citation {
 export interface AssignAnswer {
   anchor_id: string;
   skipped: Array<{ anchor_id: string } & Citation>;
+  cleanupWarnings?: string[];
 }
 
 /** What refresh-anchor answers: each anchor once, in the order given, with what happened to it. */

@@ -37,7 +37,7 @@ import * as path from 'path';
 
 import { workflowFoldersSourceDir } from '../../core/assets.js';
 import type { VariantSwitches } from '../../core/curation-variants.js';
-import { retryWindowsFileOperation, type FileRetryOptions } from '../../core/fs-retry.js';
+import type { FileRetryOptions } from '../../core/fs-retry.js';
 import {
   describeBuildIdCheckError,
   describeWorkflowFolderError,
@@ -49,7 +49,7 @@ import {
 } from '../../core/mds-variants.js';
 import { isContainedIn } from '../../core/paths.js';
 import { skillFolderName } from '../../core/plugins.js';
-import { discardDisplacedFolder } from './folder-swap.js';
+import { discardDisplacedFolder, FolderRestoreError, promoteStagedFolder } from './folder-swap.js';
 import { formatCappedList, type BackupSession } from './install-backup.js';
 import { checkInstallEntries, directoryState, pinInstallEntry, refuseUnrealFolder, removeInstallStaging, type LinkReport } from './linked-folder.js';
 import { installedPromptBytes } from './prompt-text.js';
@@ -257,7 +257,7 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
   let discardStaging: (() => Promise<void>) | undefined;
   try {
     const hadTarget = (await directoryState(target)) === 'real';
-    const checkTarget = await pinInstallEntry(target, hadTarget ? 'directory' : 'absent');
+    const checkTarget = hadTarget ? await pinInstallEntry(target, 'directory') : undefined;
     if (hadTarget) {
       // Before any rename: what devflow did not ship moves out of the folder, whichever key's files it holds.
       await backups.prepass([target]);
@@ -289,41 +289,12 @@ export async function installWorkflowFolder(opts: InstallWorkflowFolderOptions):
     const checkSkills = await pinInstallEntry(skillsDir, 'directory');
     const checkParents = checkInstallEntries(checkClaude, checkSkills);
     const backup = backupOf(staging);
-    if (hadTarget) {
-      const checkBackup = await pinInstallEntry(backup, 'absent');
-      await retryWindowsFileOperation(() => fs.rename(target, backup), {
-        ...retry,
-        beforeAttempt: checkInstallEntries(checkParents, checkTarget, checkBackup),
-      });
-    }
-    try {
-      const checkStaged = await pinInstallEntry(staged, 'directory');
-      const checkDestination = async () => { await pinInstallEntry(target, 'absent'); };
-      await retryWindowsFileOperation(() => fs.rename(staged, target), {
-        ...retry,
-        beforeAttempt: checkInstallEntries(checkParents, checkStaging, checkStaged, checkDestination),
-      });
-    } catch (err) {
-      if (!hadTarget) throw err;
-      try {
-        await checkParents();
-        await checkTarget(backup);
-        await pinInstallEntry(target, 'absent');
-        await fs.rename(backup, target);
-      } catch (restoreErr) {
-        return {
-          name,
-          outcome: 'failed',
-          reason: `${errorMessage(err)}; the previous folder could not be put back (${errorMessage(restoreErr)}) and is kept at ${backup}`,
-          recoveryPath: backup,
-        };
-      }
-      throw err;
-    }
+    await promoteStagedFolder({ target, staged, aside: backup, checkParents, checkStageParent: checkStaging, checkTarget, retry });
     // The displaced folder is scanned again, because a file can arrive after the first scan.
     if (hadTarget) await discardDisplacedFolder(backups, backup, target);
     return { name, outcome: 'installed' };
   } catch (err) {
+    if (err instanceof FolderRestoreError) return { name, outcome: 'failed', reason: err.message, recoveryPath: err.recoveryPath };
     return { name, outcome: 'failed', reason: errorMessage(err) };
   } finally {
     await discardStaging?.().catch(() => undefined);

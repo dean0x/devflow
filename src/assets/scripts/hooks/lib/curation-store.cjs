@@ -535,19 +535,18 @@ function fileInfo(file) {
   return fs.lstatSync(file, { throwIfNoEntry: false });
 }
 
-function removeAfterFailure(file, errors, retry) {
+function removeAfterFailure(file, errors, retry, check) {
   try {
-    removeIfPresent(file, retry);
+    removeIfPresent(file, retry, check);
   } catch (err) {
     errors.push(new Error(`could not remove ${file}: ${err.message}`, { cause: err }));
   }
 }
 
-function throwFileFailures(errors, prefix = '') {
-  if (errors.length === 0) return;
-  if (errors.length === 1 && prefix === '') throw errors[0];
+function throwFileFailures(errors) {
+  if (errors.length === 1) throw errors[0];
   const first = errors[0];
-  const error = new AggregateError(errors, prefix + errors.map(err => err?.message ?? String(err)).join('; '), { cause: first });
+  const error = new AggregateError(errors, errors.map(err => err?.message ?? String(err)).join('; '), { cause: first });
   if (first?.code !== undefined) error.code = first.code;
   throw error;
 }
@@ -560,7 +559,8 @@ function writeExclusive(tmp, content, { retry, prior, restoreTimes = false, repl
     fd = open();
   } catch (err) {
     if (err?.code !== 'EEXIST' || !replaceStale) throw err;
-    removeIfPresent(tmp, retry);
+    const stale = fileInfo(tmp);
+    removeIfPresent(tmp, retry, () => requireSameFile(tmp, stale));
     fd = open();
   }
   const errors = [];
@@ -586,15 +586,7 @@ function writeExclusive(tmp, content, { retry, prior, restoreTimes = false, repl
 
 /** Atomically replace a file via its PID-scoped sibling. */
 function writeFileAtomic(file, content, retry) {
-  const tmp = file + '.tmp.' + process.pid;
-  writeExclusive(tmp, content, { retry, prior: fileInfo(file) });
-  try {
-    retryWindowsFileOperation(() => fs.renameSync(tmp, file), retry);
-  } catch (err) {
-    const errors = [err];
-    removeAfterFailure(tmp, errors, retry);
-    throwFileFailures(errors);
-  }
+  publishFiles([{ path: file, content }], retry);
 }
 
 function jsonlContent(rows) {
@@ -2831,7 +2823,7 @@ function mintAnchor(ledgerRows, type, citedAnchors) {
  * @param {string} obsId - an observation id
  * @param {{ now?: number, timeoutMs?: number, citedAnchors?: ReadonlyMap<string, { file: string, line: number }> }} [opts]
  *   now: epoch ms (default Date.now()); citedAnchors: default collectCitedAnchorIds(root)
- * @returns {{ ok: true, value: { anchor_id: string, skipped: Array<{ anchor_id: string, file: string, line: number }> } }
+ * @returns {{ ok: true, value: { anchor_id: string, skipped: Array<{ anchor_id: string, file: string, line: number }>, cleanupWarnings?: string[] } }
  *   | { ok: false, error: { kind: string, message: string } }}
  *   Error kinds: not-in-log, duplicate-log-id, already-promoted, v1-observation,
  *   type-mismatch, cited-numbers-exhausted, and withDecisionsLock's
@@ -2851,6 +2843,7 @@ function assignAnchor(root, type, obsId, { now = Date.now(), timeoutMs, citedAnc
 function requireSameFile(file, expected, current = fileInfo(file)) {
   if (expected === undefined ? current === undefined : current !== undefined &&
     expected.dev === current.dev && expected.ino === current.ino && expected.mode === current.mode &&
+    expected.uid === current.uid && expected.gid === current.gid &&
     expected.size === current.size && expected.mtimeMs === current.mtimeMs) return;
   throw new Error(`${file} changed during the write`);
 }
@@ -2859,6 +2852,8 @@ function requireSameFile(file, expected, current = fileInfo(file)) {
 function savePriorFile(entry, prior, suffix) {
   if (prior === undefined) return;
   const backup = entry.file + suffix;
+  if (!prior.isFile() && !prior.isSymbolicLink()) throw new Error(`${entry.file} is not a regular file`);
+  // link(2) can follow a symbolic link on macOS. Recreate the link itself instead.
   if (prior.isSymbolicLink()) {
     const target = fs.readlinkSync(entry.file);
     requireSameFile(entry.file, prior);
@@ -2871,7 +2866,15 @@ function savePriorFile(entry, prior, suffix) {
     }
     return;
   }
-  if (!prior.isFile()) throw new Error(`${entry.file} is not a regular file`);
+  // A second name preserves the exact inode and permissions. Fall back to bytes on volumes without hard links.
+  try {
+    retryWindowsFileOperation(() => fs.linkSync(entry.file, backup), undefined, () => requireSameFile(entry.file, prior));
+    entry.backup = backup;
+    requireSameFile(backup, prior);
+    return;
+  } catch (err) {
+    if (entry.backup || !NO_HARD_LINK_CODES.includes(err?.code)) throw err;
+  }
   const fd = fs.openSync(entry.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
   let bytes;
   try {
@@ -2884,52 +2887,67 @@ function savePriorFile(entry, prior, suffix) {
   entry.backup = backup;
 }
 
-/** Stage every file, then replace the bodies and index before the ledger commits the number. */
-function publishAssignment(files) {
+/** Undo only completed renames. Keep the recovery copy if its restore fails. */
+function restorePublished(entry, errors, retry) {
+  const check = () => requireSameFile(entry.file, entry.next);
+  try {
+    if (entry.backup === undefined) {
+      removeIfPresent(entry.file, retry, check);
+    } else {
+      retryWindowsFileOperation(() => fs.renameSync(entry.backup, entry.file), retry, () => {
+        requireSameFile(entry.backup, entry.saved);
+        check();
+      });
+    }
+  } catch (err) {
+    const recovery = entry.backup === undefined ? '' : `; old copy kept at ${entry.backup}`;
+    errors.push(new Error(`could not restore ${entry.file}: ${err.message}${recovery}`, { cause: err }));
+  }
+}
+
+/** Stage all files. The last rename commits the set, so the last file never needs a recovery copy. */
+function publishFiles(files, retry) {
   const entries = [];
   const errors = [];
-  const suffix = '.recovery.' + crypto.randomUUID();
-  let committed = false;
+  const suffix = files.length > 1 ? '.recovery.' + crypto.randomUUID() : undefined;
   try {
     for (const { path: file, content } of files) {
       const entry = { file, prior: fileInfo(file) };
       entries.push(entry);
-      savePriorFile(entry, entry.prior, suffix);
+      if (entries.length < files.length) {
+        savePriorFile(entry, entry.prior, suffix);
+        if (entry.backup) entry.saved = fs.lstatSync(entry.backup);
+      }
       const tmp = file + '.tmp.' + process.pid;
-      writeExclusive(tmp, content, { prior: entry.prior });
+      writeExclusive(tmp, content, { prior: entry.prior, retry });
       entry.tmp = tmp;
       entry.next = fs.lstatSync(tmp);
     }
     for (const entry of entries) {
-      retryWindowsFileOperation(() => fs.renameSync(entry.tmp, entry.file), undefined,
-        () => requireSameFile(entry.file, entry.prior));
-      entry.tmp = undefined;
+      retryWindowsFileOperation(() => fs.renameSync(entry.tmp, entry.file), retry, () => {
+        requireSameFile(entry.tmp, entry.next);
+        requireSameFile(entry.file, entry.prior);
+      });
+      entry.published = true;
+      if (entry !== entries.at(-1)) entry.next = fs.lstatSync(entry.file);
     }
-    committed = true;
   } catch (err) {
     errors.push(err);
     for (const entry of entries.slice().reverse()) {
-      if (entry.next === undefined || entry.tmp !== undefined) continue;
-      const check = () => requireSameFile(entry.file, entry.next);
-      try {
-        if (entry.backup !== undefined) {
-          retryWindowsFileOperation(() => fs.renameSync(entry.backup, entry.file), undefined, check);
-          entry.backup = undefined;
-        } else if (fileInfo(entry.file) !== undefined) {
-          removeIfPresent(entry.file, undefined, check);
-        }
-      } catch (restoreError) {
-        const recovery = entry.backup === undefined ? '' : `; old copy kept at ${entry.backup}`;
-        errors.push(new Error(`could not restore ${entry.file}: ${restoreError.message}${recovery}`, { cause: restoreError }));
-        entry.backup = undefined;
-      }
+      if (entry.published) restorePublished(entry, errors, retry);
     }
   }
-  for (const { tmp, backup } of entries) {
-    if (tmp !== undefined) removeAfterFailure(tmp, errors);
-    if (backup !== undefined) removeAfterFailure(backup, errors);
+  const committed = errors.length === 0;
+  for (const entry of entries) {
+    if (entry.published && !committed) continue;
+    if (entry.tmp && !entry.published) removeAfterFailure(entry.tmp, errors, retry,
+      entry.next && (() => requireSameFile(entry.tmp, entry.next)));
+    if (entry.backup) removeAfterFailure(entry.backup, errors, retry,
+      entry.saved && (() => requireSameFile(entry.backup, entry.saved)));
   }
-  throwFileFailures(errors, committed ? 'number saved; ' : '');
+  if (!committed) throwFileFailures(errors);
+  // After the commit, cleanup cannot make this number available again. Report a warning, not a failed assignment.
+  return errors.map(error => error.message);
 }
 
 /** assignAnchor's locked body. */
@@ -2970,11 +2988,12 @@ function assignUnderLock(root, type, obsId, { now, cited }) {
   ensurePreV2Backup(root, { logRows: log.rows, ledgerRows: ledger.rows });
   quarantineRejected(ledgerPath, ledger.rejected, { now });
   const ledgerRows = [...ledger.rows, row];
-  publishAssignment([
+  const cleanupWarnings = publishFiles([
     ...renderedFiles(root, ledgerRows),
     { path: ledgerPath, content: jsonlContent(ledgerRows) },
   ]);
-  return minted;
+  if (cleanupWarnings.length === 0) return minted;
+  return { ok: true, value: { ...minted.value, cleanupWarnings } };
 }
 
 // ---------------------------------------------------------------------------

@@ -343,6 +343,26 @@ describe('atomic writers', () => {
     expect(fs.readdirSync(tmp)).toEqual(['out.txt']);
   });
 
+  it.each(['target', 'temporary file'])('does not publish or delete a changed %s after a hold', which => {
+    const target = path.join(tmp, 'out.txt');
+    const stage = `${target}.tmp.${process.pid}`;
+    const changed = which === 'target' ? target : stage;
+    fs.writeFileSync(target, 'old');
+    const wait = () => fs.writeFileSync(changed, 'new external bytes');
+    const spy = vi.spyOn(fsCalls, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('held'), { code: 'EBUSY' });
+    });
+    try {
+      expect(() => store.writeFileAtomic(target, 'new', { platform: 'win32', wait })).toThrow(/changed during the write/);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.readFileSync(changed, 'utf8')).toBe('new external bytes');
+    if (changed === stage) expect(fs.readFileSync(target, 'utf8')).toBe('old');
+    else expect(fs.existsSync(stage)).toBe(false);
+  });
+
   it.each([true, false])('retries temp removal and reports a persistent failure: %s', releases => {
     const target = path.join(tmp, 'out.txt');
     fs.writeFileSync(target, 'old');

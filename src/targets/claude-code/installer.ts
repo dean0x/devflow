@@ -21,9 +21,9 @@ import { generatedReferenceManifest, installedReferenceManifest, PR_HOST_DESTINA
 import { sweepOrphanedReferences, MAX_REFERENCE_SWEEP_DEPTH, type ReferenceSweepDelegate } from '../../core/reference-sweep.js';
 import { copyPromptFile, installedPromptText } from './prompt-text.js';
 import { complianceOffCopyExclusions, removeComplianceOffFiles } from './compliance-off-files.js';
-import { discardDisplacedFolder } from './folder-swap.js';
+import { discardDisplacedFolder, FolderRestoreError, promoteStagedFolder } from './folder-swap.js';
 import { carryAgentOverrides, readAppliedExternalAgents } from '../../core/agent-models.js';
-import { checkInstallEntries, clearLinkForWrite, directoryState, inspectDirectory, isUnrealFolder, pinInstallEntry, refuseUnrealFolder, removeInstallStaging, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { checkInstallEntries, clearLinkForWrite, createInstallStaging, directoryState, inspectDirectory, isUnrealFolder, pinInstallEntry, refuseUnrealFolder, removeInstallStaging, unlinkLinkAt, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import { DEFAULT_ENTRY_CAP, escapeName, type BackupSession, type BackupSnapshot, type EntryKind, type PrepassTarget } from './install-backup.js';
 import { installWorkflowFolder, readWorkflowFolder, type WorkflowFolderFile, type WorkflowFolderRead } from './workflow-folder-install.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
@@ -949,9 +949,7 @@ async function buildUnitStagingTree(
     await fs.mkdir(path.dirname(stagingDir), { recursive: true });
     const checkParent = await pinReferenceParents(referencesTarget, stagingDir);
     await removeInstallStaging(stagingDir, checkParent);
-    await fs.mkdir(stagingDir);
-    const checkStaging = await pinInstallEntry(stagingDir, 'directory');
-    discard = () => removeInstallStaging(stagingDir, checkParent, checkStaging);
+    discard = await createInstallStaging(stagingDir, checkParent);
   } catch (err) {
     return { ok: false, error: String(err) };
   }
@@ -1072,29 +1070,6 @@ async function stagedUnitIsAlreadyInstalled(
 export type UnitPromotion =
   | { readonly ok: true }
   | { readonly ok: false; readonly error: string; readonly state: OverlayFailureState };
-
-/**
- * Put a displaced unit back, and say whether it actually went back.
- *
- * A swallowed rename error would make a failed recovery indistinguishable from a
- * successful one: the install would report the previously installed files as unchanged
- * over a directory that no longer exists, and the prune would then delete the
- * backup holding the only copy. What this returns is what the failure state is built
- * from.
- */
-async function restoreDisplacedUnit(
-  backup: string,
-  target: string,
-  check: () => Promise<void>,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  try {
-    await check();
-    await fs.rename(backup, target);
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String(err) };
-  }
-}
 
 /**
  * How a promotion half records what its last completed step left on disk.
@@ -1240,38 +1215,22 @@ async function promoteDirectoryUnit(
     return;
   }
 
-  const targetParent = await pinReferenceParents(referencesTarget, target);
-  const backupParent = await pinReferenceParents(referencesTarget, backup);
-  const absentTarget = async () => { await pinInstallEntry(target, 'absent'); };
-  const displaced = state !== 'absent';
-  const checkTarget = displaced ? await pinInstallEntry(target, 'directory', 'file', 'link', 'other') : undefined;
-  if (checkTarget !== undefined) {
-    const checkBackup = await pinInstallEntry(backup, 'absent');
-    await retryWindowsFileOperation(() => fs.rename(target, backup), {
-      beforeAttempt: checkInstallEntries(targetParent, backupParent, checkTarget, checkBackup),
-    });
-  } else {
-    record({ kind: 'not-installed', absent: unit.files });
-  }
-
+  const checkParents = checkInstallEntries(
+    await pinReferenceParents(referencesTarget, target),
+    await pinReferenceParents(referencesTarget, backup),
+  );
+  const checkStageParent = await pinReferenceParents(referencesTarget, stagingDir);
+  const checkTarget = state === 'absent' ? undefined : await pinInstallEntry(target, 'directory', 'file', 'link', 'other');
+  if (!checkTarget) record({ kind: 'not-installed', absent: unit.files });
   try {
-    const stageParent = await pinReferenceParents(referencesTarget, stagingDir);
-    const checkStage = await pinInstallEntry(stagingDir, 'directory');
-    await retryWindowsFileOperation(() => fs.rename(stagingDir, target), {
-      beforeAttempt: checkInstallEntries(targetParent, stageParent, checkStage, absentTarget),
-    });
+    await promoteStagedFolder({ target, aside: backup, staged: stagingDir, checkParents, checkStageParent, checkTarget });
   } catch (err) {
-    if (checkTarget !== undefined) {
-      const checks = checkInstallEntries(targetParent, backupParent, () => checkTarget(backup), absentTarget);
-      const restored = await restoreDisplacedUnit(backup, target, checks);
-      if (!restored.ok) {
-        record({ kind: 'restore-failed', recoveryPath: backup, restoreError: restored.error });
-      }
+    if (err instanceof FolderRestoreError) {
+      record({ kind: 'restore-failed', recoveryPath: backup, restoreError: err.restoreError });
     }
     throw err;
   }
-
-  if (displaced) await discardDisplacedFolder(backups, backup, target).catch(() => undefined);
+  if (checkTarget) await discardDisplacedFolder(backups, backup, target).catch(() => undefined);
 }
 
 /**

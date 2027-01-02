@@ -1287,6 +1287,25 @@ describe('assignAnchor (D-LEDGER-REGISTRY)', () => {
     expectOneNumber();
   });
 
+  it('returns the saved number with a warning when only recovery cleanup fails', () => {
+    seedAssignment(true);
+    const unlink = fsCalls.unlinkSync;
+    const spy = vi.spyOn(fsCalls, 'unlinkSync').mockImplementation(file => {
+      if (String(file).includes('index.md.recovery.')) throw new Error('cleanup failed');
+      unlink(file);
+    });
+    try {
+      expect(assign('decision', 'obs_store_one')).toMatchObject({
+        ok: true, value: { anchor_id: 'ADR-001', cleanupWarnings: [expect.stringContaining('cleanup failed')] },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(rowsOf(paths.ledger).map(row => row.anchor_id)).toEqual(['ADR-001']);
+    expect(assign('decision', 'obs_store_one')).toMatchObject({ ok: false, error: { kind: 'already-promoted' } });
+    expect(fs.readdirSync(paths.curationDir).filter(name => name.includes('.recovery.'))).toHaveLength(1);
+  });
+
   it('retains the old copy and reports where it is if restoration fails', () => {
     seedAssignment(true);
     const body = path.join(paths.curationDir, 'decisions.md');
@@ -1309,7 +1328,7 @@ describe('assignAnchor (D-LEDGER-REGISTRY)', () => {
     expect(fs.readFileSync(paths.ledger, 'utf8')).toBe('');
   });
 
-  it.skipIf(process.platform === 'win32')('restores the prior mode, time, and link without reading through it', () => {
+  it.skipIf(process.platform === 'win32').each([true, false])('restores the prior mode, time, and link with hard links: %s', hardLinks => {
     seedAssignment(true);
     const body = path.join(paths.curationDir, 'decisions.md');
     const pitfall = path.join(paths.curationDir, 'pitfalls.md');
@@ -1319,6 +1338,9 @@ describe('assignAnchor (D-LEDGER-REGISTRY)', () => {
     fs.symlinkSync('absent.md', pitfall);
     const info = fs.statSync(body);
     const snapshot = snapshotTree(paths.curationDir);
+    const link = hardLinks ? undefined : vi.spyOn(fsCalls, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error('no hard links'), { code: 'ENOTSUP' });
+    });
     const rename = fsCalls.renameSync;
     const spy = vi.spyOn(fsCalls, 'renameSync').mockImplementation((from, to) => {
       if (to === path.join(paths.curationDir, 'index.md')) throw new Error('index held');
@@ -1328,8 +1350,10 @@ describe('assignAnchor (D-LEDGER-REGISTRY)', () => {
       expect(() => assign('decision', 'obs_store_one')).toThrow('index held');
     } finally {
       spy.mockRestore();
+      link?.mockRestore();
     }
     expect(snapshotTree(paths.curationDir)).toEqual(snapshot);
+    if (hardLinks) expect(fs.statSync(body).ino).toBe(info.ino);
     expect(fs.statSync(body)).toMatchObject({ mode: info.mode, uid: info.uid, gid: info.gid, mtimeMs: info.mtimeMs });
   });
 

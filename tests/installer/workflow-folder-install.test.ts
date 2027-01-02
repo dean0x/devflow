@@ -597,6 +597,19 @@ describe('the folder install under a failed swap, a hostile name and a stale tre
     });
   }
 
+  it.skipIf(process.platform === 'win32')('updates a workflow under a linked Claude directory', async () => {
+    await install(ON);
+    const files = await builtFiles(COMPLIANCE_OFF);
+    const linked = path.join(tmp, 'linked-config');
+    await fs.symlink(claudeDir, linked);
+    const result = await installWorkflowFolder({
+      claudeDir: linked, name: NAME, files, links: { refusedFolders: [] }, backups: await backupsOf({ claude: linked }),
+    });
+    expect(result.outcome).toBe('installed');
+    expect(await fileMap(folderDir())).toEqual(Object.fromEntries(files.map(file => [file.file, file.bytes.toString()])));
+    expect(await leftovers()).toEqual([]);
+  });
+
   it('installs the new workflow after two short file holds', async () => {
     await install(ON);
     const files = await builtFiles(COMPLIANCE_OFF);

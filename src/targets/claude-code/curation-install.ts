@@ -144,7 +144,7 @@ import { copyDirectory, resolveSkillSource } from './installer.js';
 import type { BackupSession } from './install-backup.js';
 import { LANGUAGE_STAMPED_COMMANDS, stampForConverge } from './language-stamp.js';
 import { sweepLegacyDevflowFiles, type LegacySweepResult } from './legacy-sweep.js';
-import { directoryState, newLinkReport, refuseUnrealFolder, refusedFolderMessage, unlinkLinkAt, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
+import { createInstallStaging, directoryState, newLinkReport, pinInstallEntry, refuseUnrealFolder, refusedFolderMessage, unlinkLinkAt, warnLinkReport, writeFileReplacingLink, type LinkReport } from './linked-folder.js';
 import { convergeReferences, type ConvergeReferencesResult } from './reference-converge.js';
 import { installedPromptBytes, installedPromptText } from './prompt-text.js';
 import { installWorkflowFolder, readWorkflowFolder } from './workflow-folder-install.js';
@@ -556,10 +556,13 @@ async function swapInSkillDirectory(
   backups: BackupSession,
 ): Promise<void> {
   const { staging, backup } = curationSwapPaths(claudeDir, Date.now());
+  await fs.mkdir(claudeDir, { recursive: true });
+  const discard = await createInstallStaging(staging, await pinInstallEntry(claudeDir, 'directory', 'link'));
+  let swapped = false;
   try {
     await copyDirectory(sourceDir, staging);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await swapFolderIn({
+    const outcome = await swapFolderIn({
       backups,
       target,
       staged: staging,
@@ -567,8 +570,9 @@ async function swapInSkillDirectory(
       links,
       mergeInto: () => copyDirectory(staging, target, undefined, links),
     });
+    swapped = outcome === 'swapped';
   } finally {
-    await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    if (!swapped) await discard().catch(() => undefined);
   }
 }
 

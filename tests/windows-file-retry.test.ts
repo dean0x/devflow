@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
+import { sandboxEnv } from './helpers.js';
 import { swapFolderIn } from '../src/targets/claude-code/folder-swap.js';
 import { makeHome, openSession, put, removeHome } from './installer/install-backup-harness.js';
 import { makeV2LogRow, runJsonHelper, seedCurationTree, snapshotTree } from './decisions/curation-fixtures.js';
@@ -25,7 +26,7 @@ async function withFileHeld<T>(file: string, run: (release: () => Promise<void>)
   const child = spawn('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(HOLD_SCRIPT, 'utf16le').toString('base64'),
   ], {
-    env: { ...process.env, DEVFLOW_TEST_HELD_FILE: file },
+    env: sandboxEnv(path.dirname(file), { DEVFLOW_TEST_HELD_FILE: file }),
     timeout: 12_000,
     windowsHide: true,
   });

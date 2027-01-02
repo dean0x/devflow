@@ -437,14 +437,20 @@ describe('version badge', () => {
   it('checks for updates from the Windows system folder', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     vi.stubEnv('SystemRoot', 'C:/Windows');
+    vi.stubEnv('PATH', 'relative;C:\\Program Files\\nodejs;;D:\\tools');
+    vi.stubEnv('NODE_OPTIONS', '--trace-warnings');
     npmLatest.version = '3.1.0';
 
     await refreshLatestVersion(devflowDir);
 
     expect(npmCalls).toEqual([[
       'C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', 'npm.cmd view devflow-kit version --json'],
-      { cwd: 'C:\\Windows\\System32', windowsHide: true, timeout: 5000, killSignal: 'SIGKILL' },
+      {
+        cwd: 'C:\\Windows\\System32', windowsHide: true, timeout: 5000, killSignal: 'SIGKILL',
+        env: expect.objectContaining({ SystemRoot: 'C:/Windows', PATH: 'C:\\Program Files\\nodejs;D:\\tools' }),
+      },
     ]]);
+    expect(npmCalls[0][2]).not.toHaveProperty('env.NODE_OPTIONS');
     expect(stripAnsi(await renderBadge())).toContain('Devflow v3.1.0');
   });
 
