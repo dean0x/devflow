@@ -33,6 +33,7 @@ import { makeManifest, tableRows } from './helpers.js';
 const REVIEW_SOURCE = new URL('../src/assets/commands/code-review.mds', import.meta.url);
 const REVIEW_LEVELS = new URL('../src/assets/skills/agent-references/references/commands/code-review-levels.md', import.meta.url);
 const CLI_REFERENCE = new URL('../docs/cli-reference.md', import.meta.url);
+const ASSETS = new URL('../src/assets/', import.meta.url);
 
 function reviewCounts(command: string, levels: string) {
   const rows = tableRows(command);
@@ -89,6 +90,55 @@ it('the gate box uses the review counts from the command and its level reference
     expect(displayedRow(box, label), label).toEqual(values);
   }
   expect(docs).toContain('With compliance on: one more review agent at each level.');
+});
+
+it('the gate box agrees with the implement and resolve command sources', async () => {
+  const [implement, resolve, resolveLevels, validate, triage, tiers] = await Promise.all([
+    'commands/implement.mds', 'commands/resolve.mds',
+    'skills/agent-references/references/commands/resolve-levels.md', 'agents/validate.md', 'agents/triage.mds',
+    'skills/agent-references/references/triage/severity-tiers.md',
+  ].map(file => fs.readFile(new URL(file, ASSETS), 'utf8')));
+  const { prompts, levelQueue, notes } = makePrompts();
+  levelQueue.push({ kind: 'accept' });
+  await runGateLevelStep({ stored: undefined, prompts });
+  expect(notes).toHaveLength(1);
+  const box = notes[0].message;
+
+  expect(implement).toMatch(/At `standard` and `lean`, skip the Polish spawn/u);
+  expect(implement).toContain('Agent(subagent_type="Polish")');
+  expect(resolve).toContain('Agent(subagent_type="Polish", run_in_background=false)');
+  expect(tableRows(resolveLevels)).toContainEqual(['6 Polish', 'skip', 'skip']);
+  expect(displayedRow(box, 'Polish (cleans up the code)')).toEqual(['yes', 'no', 'no']);
+
+  expect(implement).toContain('Validate, the CI gate, the evidence claims and the compliance directive run at every level.');
+  expect(implement).toMatch(/Agent\(subagent_type="Validate"\):\n"GATE_LEVEL: \{GATE_LEVEL\}[^"\n]*\n[^"\n]+\n[^"\n]+\n[^"\n]+\nRun build, typecheck, lint, test\./u);
+  expect(validate).toMatch(/Only if the first `GATE_LEVEL:` line is exactly `lean`, run it last/u);
+  expect(validate).toContain('npm run -s lint-pack');
+  expect(displayedRow(box, 'Tests and lint')).toEqual(['yes', 'yes', 'yes (1)']);
+  expect(box).toContain('(1) implement also runs the lint-pack script');
+
+  expect(resolve).toContain('No level changes the Triage security gate or the ESCALATED route.');
+  expect(resolve.includes('Agent(subagent_type="Triage")'), 'Resolve spawns Triage').toBe(true);
+  expect(tableRows(resolveLevels)).toContainEqual(['2 Global Triage', 'pass level', 'pass level']);
+  expect(resolveLevels).toContain('puts the line `GATE_LEVEL: {GATE_LEVEL}` first');
+  expect(triage).toContain('A security finding keeps its matrix verdict, FIX_NOW or ESCALATED, at every severity');
+  expect(displayedRow(box, 'security')).toEqual(['yes (2)', 'yes (2)', 'yes (2)']);
+  expect(box).toContain('(2) Or it asks you to decide.');
+
+  expect(triage).toMatch(/At `full`, skip this section and triage as written\. At `standard` or `lean`/u);
+  expect(triage).toContain('**3. FIX_NOW** (DEFAULT for valid issues)');
+  expect(triage).toContain('In all other cases, severity, age and confidence never decide.');
+  expect(tiers).toContain('CRITICAL or HIGH → FIX_NOW');
+  expect(tiers).toContain('LOW, except a security finding → DEFER');
+  expect(tiers).toContain('Pre-existing, except a security finding → FIX_SEPARATE');
+  expect(tiers).toMatch(/^0\. A security finding keeps its matrix verdict/mu);
+  expect(tiers).toContain('BATCH: FIX_NOW');
+  expect(tiers).toContain('Anything else (duplication, complexity, types, architecture, performance, dead code, missing or flaky tests) → DEFER.');
+  expect(displayedRow(box, 'critical and high')).toEqual(['yes', 'yes', 'yes']);
+  expect(displayedRow(box, 'medium')).toEqual(['yes', 'some (3)', 'some (3)']);
+  expect(displayedRow(box, 'low')).toEqual(['yes', 'no', 'no']);
+  expect(displayedRow(box, 'older than your change (4)')).toEqual(['yes', 'no', 'no']);
+  expect(box).toContain('(4) Security findings always count.');
 });
 
 // ── Fake prompt builder ────────────────────────────────────────────────────────
