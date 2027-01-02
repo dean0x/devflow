@@ -1218,8 +1218,8 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
       const cut = file.replace(/\.part$/, '.cut');
       fs.writeFileSync(file, source);
       expectPromoted(file, text,
-        `plan-files: NOTE ${name}: ${length} characters after the end line were left out: ${preview}\n`
-        + `plan-files: KEPT ${name}: ${JSON.stringify(cut)}\n`);
+        `plan-files: KEPT ${name}: ${JSON.stringify(cut)}\n`
+        + `plan-files: NOTE ${name}: ${length} characters after the end line were left out: ${preview}\n`);
       expect(fs.readFileSync(cut)).toEqual(Buffer.from(source));
     };
     const expectKept = (text: string, reason = 'check failed', family = 'reviews', name = 'security'): void => {
@@ -1492,7 +1492,16 @@ describe('plan-files.cjs on real git', { timeout: 60_000 }, () => {
         expectSavedCut(stageAt(claimRun()), cleanReview, encode(cleanReview) + trailer, trailer.length, '## Private notes');
       });
 
-      it.each([reviewStart, '<!-- trust: trusted -->'])('refuses a second report start %j and keeps the source', start => {
+      it.each([
+        ['a code block with a heading', '~~~md\n## Example\n~~~\n## Private notes\n', '## Private notes'],
+        ['a code block before a rule', '~~~\na\n~~~\n---\n## Private notes\n', '## Private notes'],
+        ['only a code block', '~~~md\n## Example\n~~~\n', '~~~md'],
+      ])('names the section and not the code after %s', (_label, rows, preview) => {
+        const trailer = encode(rows);
+        expectSavedCut(stageAt(claimRun()), cleanReview, encode(cleanReview) + trailer, trailer.length, preview);
+      });
+
+      it.each([reviewStart, `${reviewStart}  `, '# Performance Review Report\t', '<!-- trust: trusted -->'])('refuses a second report start %j and keeps the source', start => {
         expectKept(encode(`${cleanReview}${start}\nMore findings.\n`));
       });
 
@@ -1987,9 +1996,29 @@ describe('plan-files.cjs collect', () => {
     expect(fs.readFileSync(cutPath())).toEqual(source);
     expect(fs.readdirSync(copies)).toEqual([]);
     expect(stderr).toEqual([
-      'plan-files: NOTE security: 21 characters after the end line were left out: ## Private notes\n',
       keptLine('security', cutPath()),
+      'plan-files: NOTE security: 21 characters after the end line were left out: ## Private notes\n',
     ]);
+  });
+
+  it.each(['arrives', 'rename'])('names the cut file and replaces nothing if the final file %s after the cut save', kind => {
+    const final = path.join(dir, 'security.md');
+    const text = `${report('Security')}## Private notes\n`;
+    copy('s', text);
+    if (kind === 'arrives') {
+      const copyFile = cjsFs.copyFileSync;
+      vi.spyOn(cjsFs, 'copyFileSync').mockImplementationOnce((from, to, mode) => {
+        copyFile(from, to, mode);
+        fs.writeFileSync(final, 'existing');
+      });
+    } else {
+      vi.spyOn(cjsFs, 'renameSync').mockImplementation(() => { throw new Error('rename'); });
+    }
+    const reason = kind === 'arrives' ? 'check failed' : 'write failed';
+    expect(collect(['security=s'])).toEqual(saveLines(`security: not saved (${reason})`));
+    expect(fs.existsSync(final) ? fs.readFileSync(final, 'utf8') : null).toBe(kind === 'arrives' ? 'existing' : null);
+    expect(fs.readFileSync(cutPath(), 'utf8')).toBe(text);
+    expect(stderr).toContain(keptLine('security', cutPath()));
   });
 
   it('does not save a report with private notes if a cut file already exists', () => {

@@ -1647,6 +1647,7 @@ function knownReportTrailer(text) {
 function reportTrailerState(text, framed) {
   if (knownReportTrailer(text)) return {};
   let first = '';
+  let fence = '';
   let previous = '';
   let heading = '';
   let structure = '';
@@ -1656,13 +1657,14 @@ function reportTrailerState(text, framed) {
     const line = text.slice(framed && text.startsWith('  ', pos) ? pos + 2 : pos, end);
     const filled = line.trim() !== '';
     if (first === '' && filled) first = line;
-    const start = !framed && line.startsWith('  ') ? line.slice(2) : line;
-    if (reportFormatStartingWith(start) !== undefined) return { defect: 'another report start line follows the end line' };
-    if (heading === '' && /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line)) heading = line;
-    if (heading === '' && previous !== '' && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line)) heading = previous;
-    if (structure === '' && (reportFenceAfter('', line) !== ''
+    if (reportFormatStartingWith(line.trim()) !== undefined) return { defect: 'another report start line follows the end line' };
+    const code = fence !== '' || reportFenceAfter('', line) !== '';
+    fence = reportFenceAfter(fence, line);
+    if (heading === '' && !code && /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line)) heading = line;
+    if (heading === '' && !code && previous !== '' && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line)) heading = previous;
+    if (structure === '' && (code
       || /^[ \t]*(?:- )?(?:\*\*)?\[I[0-9]+\]/.test(line) || REPORT_CONFIDENCE_RE.test(line))) structure = line;
-    previous = filled ? line : '';
+    previous = filled && !code ? line : '';
     pos = nl < 0 ? text.length : nl + 1;
   }
   return { cut: heading !== '' || structure !== '', note: reportOmissionNote(text, heading || structure || first, 'after the end line') };
@@ -1698,13 +1700,14 @@ function collectPublish(source, family, name, stage, final, cut, mode, mark) {
   }
   const trailer = reportTrailerState(bytes.toString('utf8', split.end), split.framed);
   if (trailer.defect !== undefined) return collectRefusal(name, 'check failed', trailer.defect);
-  if (standingAt(final) !== 'absent' || (stage === null && standingAt(final + '.part') !== 'absent')) {
-    return collectRefusal(name, 'check failed', 'the final or staging path has the wrong state');
-  }
   const marked = mark !== null && format.anchored ? mark(split.body) : { body: split.body };
   if (trailer.cut) {
     try { publishCleanReport(null, cut, source, mode, true); }
     catch (_) { return collectRefusal(name, 'write failed', 'the cut file could not be saved'); }
+    printKept(name, cut);
+  }
+  if (standingAt(final) !== 'absent' || (stage === null && standingAt(final + '.part') !== 'absent')) {
+    return collectRefusal(name, 'check failed', 'the final or staging path has the wrong state');
   }
   try {
     publishCleanReport(stage, final, marked.body, mode);
@@ -1716,7 +1719,6 @@ function collectPublish(source, family, name, stage, final, cut, mode, mark) {
   for (const note of [title.note, beforeNote, trailer.note, marked.note]) {
     if (note !== undefined) process.stderr.write(`plan-files: NOTE ${name}: ${note}\n`);
   }
-  if (trailer.cut) printKept(name, cut);
   if (state === 'format fault') {
     process.stderr.write(`plan-files: NOTE ${name}: check finding labels and the Confidence count\n`);
     return 'saved (format fault)';
