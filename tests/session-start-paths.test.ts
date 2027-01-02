@@ -392,6 +392,18 @@ describe('session-start directives for folder names', { timeout: 60_000 }, () =>
     }
   });
 
+  it('leaves the queue unchanged when the project folder is unavailable', () => {
+    const { home, root, cwd, queue } = setupCase('First Last');
+    const command = directiveRoot(directive(hook(home, cwd), CURATE));
+    const otherQueue = seedQueue(cwd);
+    const env = { ...home.env, GIT_CEILING_DIRECTORIES: root };
+    const result = runFromDirective(home, cwd, command, `printf 'reached\\n' && ${CLAIM}`, env);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe('');
+    expect(fs.readFileSync(queue.pending, 'utf8')).toBe(TURN);
+    expect(fs.readFileSync(otherQueue.pending, 'utf8')).toBe(TURN);
+  });
+
   it('stops before any queue work when Node.js is unavailable', () => {
     const { home, cwd, queue } = setupCase('First Last');
     const command = directiveRoot(directive(hook(home, cwd), CURATE));

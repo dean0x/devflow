@@ -15,11 +15,11 @@
 // Without a flag, stdout on success is exactly two lines, each ended by "\n":
 //   WORKTREE=<absolute path>
 //   LEDGER=<absolute path>
-// With a flag, stdout is one line with only the selected path.
+// With a flag, stdout is one line with only the confirmed path.
 // WORKTREE is git's toplevel for <dir>. LEDGER is the main worktree when <dir> is in
 // a linked worktree and the main worktree holds a `.devflow/` folder that is not the
-// home directory; otherwise it is the toplevel. When git does not know the ledger
-// root, LEDGER is the toplevel. Outside a git repository both lines name the absolute
+// home directory; otherwise it is the toplevel. Without a flag, an unconfirmed ledger
+// root falls back to the toplevel. Outside a git repository both lines name the absolute
 // form of <dir>.
 //
 // Fail closed: on any failure stdout stays empty, stderr holds one reason line and the
@@ -143,12 +143,15 @@ function main(argv, deps) {
     }
     const toplevel = settings.gitToplevel(exec, dir);
     if (toplevel.kind === 'unknown') return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not answer');
-    let worktree = settings.gitSpelling(dir);
+    if (args.selection !== 'both' && toplevel.kind !== 'root') {
+      return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not confirm the checkout root');
+    }
+    const worktree = toplevel.kind === 'root' ? toplevel.root : settings.gitSpelling(dir);
     let ledger = worktree;
-    if (toplevel.kind === 'root') {
-      worktree = toplevel.root;
-      const found = settings.ledgerRootOf(toplevel.root, { exec });
-      ledger = found.kind === 'root' ? found.root : toplevel.root;
+    if (toplevel.kind === 'root' && args.selection !== '--worktree') {
+      const found = settings.ledgerRootOf(worktree, { exec });
+      if (found.kind === 'root') ledger = found.root;
+      else if (args.selection === '--ledger') return fail(EXIT_CODES.INTERNAL_ERROR, 'git did not confirm the ledger root');
     }
     if (CONTROL_RE.test(worktree) || CONTROL_RE.test(ledger)) {
       return fail(EXIT_CODES.INPUT_UNUSABLE, 'a root path holds a control character');

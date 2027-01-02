@@ -237,6 +237,10 @@ describe('resolve-root.cjs on real git', { timeout: 60_000 }, () => {
       expectClosed(runResolver({ home, args: [flag, path.join(base, 'missing')], script: ROOT_SCRIPT }), 2);
     });
 
+    it.each(['--ledger', '--worktree'])('prints no root with %s outside a checkout', flag => {
+      expectClosed(runResolver({ home, args: [flag], cwd: outside, script: ROOT_SCRIPT }), 4);
+    });
+
     it('fails when git is not installed on the path', () => {
       const emptyBin = path.join(base, 'empty-bin');
       fs.mkdirSync(emptyBin, { recursive: true });
@@ -286,12 +290,28 @@ describe('resolve-root.cjs main() with an injected exec', () => {
 
   const toplevel = (stdout: string, exit = 0): ScriptedCall => ({ tool: 'git', args: ARGV.toplevel, stdout, exit });
 
+  const withoutCommonDir = (): ScriptedCall[] => [
+    toplevel(`${linked}\n`),
+    { tool: 'git', args: COMMON_DIR_ARGV, exit: 128 },
+  ];
+
+  it('prints no ledger root without confirmation', () => {
+    quiet();
+    const { exec } = scriptedExec(withoutCommonDir());
+    expect(rootScript.main([...argv(linked), '--ledger'], { exec })).toEqual({ code: 4, line: '' });
+  });
+
+  it('prints the checkout root with just one Git call', () => {
+    quiet();
+    const { exec, recorded } = scriptedExec(withoutCommonDir());
+    const checkout = linked.replaceAll('\\', '/').replace(/^[a-z]:/, drive => drive.toUpperCase());
+    expect(rootScript.main([...argv(linked), '--worktree'], { exec })).toEqual({ code: 0, line: checkout });
+    expect(recorded.map(call => call.args)).toEqual([ARGV.toplevel]);
+  });
+
   it('reads the toplevel when git cannot name the ledger root', () => {
     const errors = quiet();
-    const { exec, recorded } = scriptedExec([
-      toplevel(`${linked}\n`),
-      { tool: 'git', args: COMMON_DIR_ARGV, exit: 128, stderr: 'fatal: not a git repository\n' },
-    ]);
+    const { exec, recorded } = scriptedExec(withoutCommonDir());
     expect(rootScript.main(argv(linked), { exec })).toEqual({
       code: 0,
       line: `WORKTREE=${linked}\nLEDGER=${linked}`,
