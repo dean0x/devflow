@@ -430,37 +430,45 @@ describe('a curation-variant converge keeps the installed stamp', () => {
 
 describe('uninstall --plugin re-stamps the remaining selection', () => {
   const installedAll = [CORE, REVIEW, TYPESCRIPT, GO];
+  const record = (plugins: PluginDefinition[]) => fs.writeFile(path.join(devflowDir, 'manifest.json'),
+    JSON.stringify({ version: '3.5.0', plugins: plugins.map(({ name }) => name),
+      features: { ambient: false }, installedAt: 'then', updatedAt: 'then',
+    }));
 
   it('removing a language plugin drops only its focus from the stamp', async () => {
     await install({ plugins: installedAll, isPartialInstall: false });
     expect(stampOf(await readInstalledReview())).toBe('Installed language focuses: typescript, go');
 
+    await record(installedAll);
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [TYPESCRIPT], verbose: false, installedPlugins: installedAll,
+      claudeDir, devflowDir, selectedPlugins: [TYPESCRIPT], verbose: false,
     });
     expect(stampOf(await readInstalledReview())).toBe('Installed language focuses: go');
   });
 
   it('removing the last language plugin stamps (none)', async () => {
     await install({ plugins: [CORE, REVIEW, GO], isPartialInstall: false });
+    await record([CORE, REVIEW, GO]);
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [GO], verbose: false, installedPlugins: [CORE, REVIEW, GO],
+      claudeDir, devflowDir, selectedPlugins: [GO], verbose: false,
     });
     expect(stampOf(await readInstalledReview())).toBe('Installed language focuses: (none)');
   });
 
   it('removing a plugin that is not a language plugin leaves the list as it was', async () => {
     await install({ plugins: installedAll, isPartialInstall: false });
+    await record(installedAll);
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [plugin('devflow-explore')], verbose: false, installedPlugins: [...installedAll, plugin('devflow-explore')],
+      claudeDir, devflowDir, selectedPlugins: [plugin('devflow-explore')], verbose: false,
     });
     expect(stampOf(await readInstalledReview())).toBe('Installed language focuses: typescript, go');
   });
 
   it('removing the code-review plugin itself removes the file and does not re-create it', async () => {
     await install({ plugins: installedAll, isPartialInstall: false });
+    await record(installedAll);
     await runSelectivePhaseForScope({
-      claudeDir, devflowDir, selectedPlugins: [REVIEW], verbose: false, installedPlugins: installedAll,
+      claudeDir, devflowDir, selectedPlugins: [REVIEW], verbose: false,
     });
     await expect(fs.access(installedReview())).rejects.toThrow();
   });

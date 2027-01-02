@@ -862,10 +862,13 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       const childPath = path.join(dirPath, entry.name);
       const childLogical = logicalRel === '' ? entry.name : `${logicalRel}/${entry.name}`;
       const kind = kindOf(entry);
+      if (include !== undefined && !include(toPosix(path.relative(scanRoot, childPath)), kind)) {
+        if (reportEntries) folder.left.push(childPath);
+        continue;
+      }
       record(childPath, kind, 'keep');
-      const selected = include === undefined || include(toPosix(path.relative(scanRoot, childPath)), kind);
       const verdict = classify(childLogical, kind, sets);
-      if (!selected || (keep && (verdict === 'unknown' || verdict === 'sidecar' || kind === 'special'))) {
+      if (keep && (verdict === 'unknown' || verdict === 'sidecar' || kind === 'special')) {
         if (reportEntries) folder.left.push(childPath);
         continue;
       }

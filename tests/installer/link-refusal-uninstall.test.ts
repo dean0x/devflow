@@ -28,10 +28,8 @@ import {
   formatUninstallOutro,
   formatUninstallRefusedSummary,
   refreshRetainedCommandsAndAgents,
-  removeSelectedPlugins,
   runFullPhaseForScope,
   runSelectivePhaseForScope,
-  sweepDevflowNamespaces,
   uninstallCommand,
 } from '../../src/cli/commands/uninstall.js';
 import { formatRefusedFoldersSummary } from '../../src/cli/commands/install-report.js';
@@ -145,47 +143,12 @@ describe('uninstall --plugin refuses a linked Devflow folder and removes nothing
     expect(await snapshot(outside), 'no byte, mode, file or folder at the target changed').toEqual(before);
     expect(await isLink(folderPath(row)), 'the link is left in place').toBe(true);
     expect(await fs.readlink(folderPath(row))).toBe(outside);
-    expect(report.refusedFolders, 'the refusal is reported once').toEqual([folderPath(row)]);
-    expect(report.replacedLinks).toEqual([]);
+    expect(report?.refusedFolders, 'the refusal is reported once').toEqual([folderPath(row)]);
+    expect(report?.replacedLinks).toEqual([]);
     const printed = warned.filter(line => line.includes(folderPath(row)));
     expect(printed, 'the printed summary names the link once').toHaveLength(1);
     expect(printed[0]).toContain('Devflow removed and changed nothing there');
   });
-
-  it.each(FOLDER_ROWS)('a linked $name reached by removeSelectedPlugins with no guard given: the target keeps every byte and mode', async (row) => {
-    const before = await linkFolder(row);
-
-    await removeSelectedPlugins(claudeDir, [row.plugin()], false);
-
-    expect(await snapshot(outside)).toEqual(before);
-    expect(await isLink(folderPath(row))).toBe(true);
-  });
-
-  it.each(FOLDER_ROWS.filter(row => row.segments[0] !== 'rules' && row.segments[0] !== 'skills'))(
-    'a linked $name reached by sweepDevflowNamespaces with no guard given: the stray file stays',
-    async (row) => {
-      const before = await linkFolder(row);
-
-      await sweepDevflowNamespaces(claudeDir, false);
-
-      expect(await snapshot(outside)).toEqual(before);
-      expect(await isLink(folderPath(row))).toBe(true);
-    },
-  );
-
-  it.each(FOLDER_ROWS.filter(row => row.segments[0] === 'commands' || row.segments[0] === 'agents'))(
-    'a linked $name reached by sweepDevflowNamespaces with a guard that passes everything: the stray file stays, and the refusal is reported',
-    async (row) => {
-      const before = await linkFolder(row);
-      const links = { replacedLinks: [] as string[], refusedFolders: [] as string[] };
-
-      await sweepDevflowNamespaces(claudeDir, false, async () => true, links);
-
-      expect(await snapshot(outside)).toEqual(before);
-      expect(await isLink(folderPath(row))).toBe(true);
-      expect(links.refusedFolders).toEqual([folderPath(row)]);
-    },
-  );
 
   it('a linked orphan skill folder is left in place, reported, and its target keeps every byte and mode', async () => {
     const orphan = path.join(claudeDir, 'skills', prefixSkillName('retired-skill'));
@@ -201,7 +164,7 @@ describe('uninstall --plugin refuses a linked Devflow folder and removes nothing
 
     expect(await snapshot(outside)).toEqual(before);
     expect(await isLink(orphan), 'the link is left in place').toBe(true);
-    expect(report.refusedFolders).toEqual([orphan]);
+    expect(report?.refusedFolders).toEqual([orphan]);
   });
 
   it('a not-a-folder entry where a Devflow folder belongs is refused and reported, and its bytes stay', async () => {
@@ -214,7 +177,7 @@ describe('uninstall --plugin refuses a linked Devflow folder and removes nothing
     const report = await selective(BUG_ANALYSIS());
 
     expect(await snapshot(entry)).toEqual(before);
-    expect(report.refusedFolders).toEqual([entry]);
+    expect(report?.refusedFolders).toEqual([entry]);
   });
 
   it('a link in agents/devflow does not stop the other folders: a real commands/devflow is still cleaned', async () => {
@@ -228,7 +191,7 @@ describe('uninstall --plugin refuses a linked Devflow folder and removes nothing
 
     expect(await snapshot(outside)).toEqual(before);
     expect(await exists(path.join(commands, 'bug-analysis.md')), 'non-vacuity: the real folder was cleaned').toBe(false);
-    expect(report.refusedFolders).toEqual([folderPath(agents)]);
+    expect(report?.refusedFolders).toEqual([folderPath(agents)]);
   });
 });
 
@@ -252,13 +215,13 @@ describe('uninstall --plugin removes a link to a file as a link and leaves its t
 
     expect(await snapshot(target), 'the file the link led to').toEqual(before);
     expect(await exists(entry), 'the link was removed').toBe(false);
-    expect(report.refusedFolders).toEqual([]);
+    expect(report?.refusedFolders).toEqual([]);
     expect(warned).toEqual([]);
   });
 });
 
 describe('uninstall --plugin over real folders', () => {
-  it('removes the files the plugin owns and the stray command, and reports no link', async () => {
+  it('removes selected files and keeps an own command', async () => {
     const rows = [FOLDER_ROWS[0], FOLDER_ROWS[1]];
     for (const row of rows) {
       await fs.mkdir(folderPath(row), { recursive: true });
@@ -275,7 +238,7 @@ describe('uninstall --plugin over real folders', () => {
     for (const row of rows) {
       for (const name of row.owned) expect(await exists(path.join(folderPath(row), name)), `${name} of the plugin`).toBe(false);
     }
-    expect(await exists(stray), 'the stray command left the registry').toBe(false);
+    expect(await fs.readFile(stray, 'utf8')).toBe(STRAY_BYTES);
     expect(await fs.readFile(kept, 'utf-8'), 'a command of a plugin that stays').toBe(OWNED_BYTES);
     expect(report).toEqual({ replacedLinks: [], refusedFolders: [] });
     expect(warned).toEqual([]);

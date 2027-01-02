@@ -32,7 +32,8 @@ type Options = {
   readonly manifest: ManifestData | null;
   readonly preview: boolean;
   readonly mayRead: UninstallGuard;
-  readonly include?: (folder: string) => PrepassTarget['include'];
+  /** Select exact paths relative to the Claude directory, with `/` separators. */
+  readonly include?: (relative: string) => boolean;
   readonly skipAgents?: boolean;
   readonly workflowFolders?: readonly WorkflowFolder[];
 };
@@ -43,6 +44,7 @@ export type UninstallPlan = {
   readonly remove: (guard: UninstallGuard, wipe?: boolean) => Promise<void>;
   readonly lines: () => readonly string[];
   readonly removesAgent: (name: string) => boolean;
+  readonly retiredAgentsRemoved: () => readonly string[];
 };
 
 type Result = { readonly ok: true; readonly plan: UninstallPlan } | { readonly ok: false; readonly reason: string };
@@ -86,11 +88,12 @@ async function savedAgentHashes(opts: Options): Promise<(file: string, digest: s
 
 /** Plan one scope without a write. The same plan applies in preview mode. */
 export async function planUninstall(opts: Options, report: (line: string, level?: 'info' | 'error') => void): Promise<Result> {
-  const { claudeDir, devflowDir, mayRead, preview } = opts;
+  const { claudeDir, devflowDir, mayRead, preview, include } = opts;
+  const workflowFolders = opts.workflowFolders ?? WORKFLOW_FOLDERS;
   const notes = new Map<string, string>();
   const { agentsDir } = getInstallTarget(claudeDir);
   const shipped = await loadShippedSet({
-    devflowDir, packageRoot: opts.packageRoot, workflowFolders: opts.workflowFolders ?? WORKFLOW_FOLDERS,
+    devflowDir, packageRoot: opts.packageRoot, workflowFolders,
     mayReadShadow: mayRead,
     onUnreadableShadow: folder => notes.set(folder, left(folder, 'could not read the shadow')),
   });
@@ -102,7 +105,8 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const folders: PrepassTarget[] = [];
   const whole: string[] = [];
   const links: string[] = [];
-  const addFolder = async (folder: string, legacy = false, bare?: string): Promise<void> => {
+  const flatWorkflowCommands = new Set(workflowFolders.map(({ name }) => `commands/devflow/${name}.md`));
+  const addFolder = async (folder: string, legacy = false, bare?: string, namespace?: string): Promise<void> => {
     if (!await mayRead(folder)) return;
     const stat = await fs.lstat(folder).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') notes.set(folder, left(folder, 'could not read it'));
@@ -122,11 +126,18 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     } else if (legacy) {
       whole.push(folder);
     } else {
-      folders.push({ folder, include: opts.include?.(folder) });
+      folders.push({ folder, include: namespace === undefined || include === undefined ? undefined : (rel, kind) => {
+        const logical = `${namespace}/${rel}`;
+        const verdict = session.classify(logical, kind);
+        if (logical === 'rules/devflow/commands.md') return include(logical);
+        return verdict !== 'junk' && (include(logical) || flatWorkflowCommands.has(logical) || verdict !== 'shipped');
+      } });
     }
   };
   for (const kind of ['commands', 'agents', 'rules']) {
-    if (kind !== 'agents' || !opts.skipAgents) await addFolder(path.join(claudeDir, kind, 'devflow'));
+    if (kind !== 'agents' || !opts.skipAgents) {
+      await addFolder(path.join(claudeDir, kind, 'devflow'), false, undefined, `${kind}/devflow`);
+    }
   }
   const skills = path.join(claudeDir, 'skills');
   if (await mayRead(skills)) {
@@ -149,11 +160,17 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     if (names.length > DEFAULT_ENTRY_CAP) notes.set(skills, left(skills, 'too many entries'));
     else for (const name of names.sort()) {
       const folder = path.join(skills, name);
-      const current = shipped.shipped.holds(`skills/${name}`);
-      if (current) await addFolder(folder);
-      else if (opts.include === undefined && (name === 'devflow' || retiredSkills.has(name))) await addFolder(folder, true);
-      else if (opts.include === undefined && bareSkills.has(name)) await addFolder(folder, false, name);
-      else if (skillNameOfFolder(name) !== null) notes.set(folder, own(folder));
+      const logical = `skills/${name}`;
+      const prefixed = skillNameOfFolder(name) !== null;
+      if (shipped.shipped.holds(logical)) {
+        if (include === undefined || include(logical)) await addFolder(folder);
+      } else if ((prefixed || include === undefined) && (name === 'devflow' || retiredSkills.has(name))) {
+        await addFolder(folder, true);
+      } else if (include === undefined && bareSkills.has(name)) {
+        await addFolder(folder, false, name);
+      } else if (prefixed && await mayRead(folder)) {
+        notes.set(folder, own(folder));
+      }
     }
   }
 
@@ -239,10 +256,13 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   function lines(keptOnly = false): string[] {
     const result = new Map(notes);
     const snap = session.snapshot();
+    for (const { folder } of snap.capHits) result.set(folder, left(folder, 'too many entries'));
+    const selectedRoots = new Set(include === undefined ? [] : folders.map(({ folder }) => folder));
     for (const entry of snap.records ?? []) {
       if (result.has(entry.path)) continue;
-      if (entry.action === 'keep') result.set(entry.path, own(entry.path));
-      else if (entry.action === 'failed') result.set(entry.path, left(entry.path, 'could not check or remove it'));
+      if (entry.action === 'keep') {
+        if (!selectedRoots.has(entry.path)) result.set(entry.path, own(entry.path));
+      } else if (entry.action === 'failed') result.set(entry.path, left(entry.path, 'could not check or remove it'));
       else if (!keptOnly) result.set(entry.path, entry.action === 'copy-remove'
         ? `${escapeName(entry.path)} (${whole.includes(entry.path) ? `moves to ${BACKUPS}` : `a copy goes to ${BACKUPS}: it differs from this version`})`
         : escapeName(entry.path));
@@ -253,5 +273,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   return { ok: true, plan: {
     mayRead, copy: copies, remove, lines,
     removesAgent: name => agents.has(path.join(agentsDir, `${name}.md`)),
+    retiredAgentsRemoved: () => session.snapshot().retiredRemoved
+      .filter(file => path.dirname(file) === agentsDir).map(file => path.basename(file, '.md')),
   } };
 }

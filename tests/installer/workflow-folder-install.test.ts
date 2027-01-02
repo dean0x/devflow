@@ -19,7 +19,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { computeAssetsToRemove, formatDryRunPlan, removeSelectedPlugins, sweepDevflowNamespaces } from '../../src/cli/commands/uninstall.js';
+import { computeAssetsToRemove, runSelectivePhaseForScope } from '../../src/cli/commands/uninstall.js';
 import { getPackageRoot } from '../../src/core/paths.js';
 import { planUninstall } from '../../src/targets/claude-code/uninstall-plan.js';
 import { workflowFolderShadowRefusal } from '../../src/cli/commands/skills.js';
@@ -55,7 +55,6 @@ const OTHER: PluginDefinition = { ...OWNER, name: 'devflow-other', commands: [] 
  * registered command, so a file of that name is an orphan with or without the set.
  */
 const PLAN_FOLDER: WorkflowFolder = { ...FIXTURE_FOLDER, name: 'plan' };
-const PLAN_SET = workflowFolderNames([PLAN_FOLDER]);
 const PLAN_OWNER: PluginDefinition = { ...OWNER, name: 'devflow-plan-fixture', commands: ['/plan'] };
 
 let tmp: string;
@@ -511,6 +510,8 @@ describe('a link at the folder is never followed', () => {
 
 describe('the uninstall knows the folder', () => {
   const mayRead = async () => true;
+  const remove = (selectedPlugins: PluginDefinition[], workflowFolders: readonly WorkflowFolder[]) =>
+    runSelectivePhaseForScope({ claudeDir, devflowDir, selectedPlugins, workflowFolders, verbose: false });
   async function plan(preview: boolean, workflowFolders: readonly WorkflowFolder[]) {
     const result = await planUninstall({ scope: 'user', claudeDir, devflowDir, backupDevflowDir: devflowDir,
       packageRoot: getPackageRoot(), hashes: new Set(), manifest: null, preview, mayRead, workflowFolders,
@@ -528,18 +529,16 @@ describe('the uninstall knows the folder', () => {
     expect(await exists(folderDir())).toBe(false);
   });
 
-  it('the namespace sweep removes a stale command file of a folder workflow only when it knows the folder', async () => {
+  it('a selective uninstall removes a stale command file of a folder workflow only when it knows the folder', async () => {
     // `plan` is a registered command: the file is an orphan only through the folder set.
     const stale = path.join(claudeDir, 'commands', 'devflow', 'plan.md');
     await fs.mkdir(path.dirname(stale), { recursive: true });
     await fs.writeFile(stale, 'the old command\n', 'utf-8');
 
-    const without = await sweepDevflowNamespaces(claudeDir, false, undefined, undefined, new Set());
-    expect(without.commands.removed, 'an empty set leaves the registered command alone').not.toContain('plan');
+    await remove([OTHER], []);
     expect(await exists(stale)).toBe(true);
 
-    const withFolder = await sweepDevflowNamespaces(claudeDir, false, undefined, undefined, PLAN_SET);
-    expect(withFolder.commands.removed).toContain('plan');
+    await remove([OTHER], [PLAN_FOLDER]);
     expect(await exists(stale)).toBe(false);
   });
 
@@ -549,14 +548,13 @@ describe('the uninstall knows the folder', () => {
     expect(await plan(true, [])).toContain(`${folderDir()} (kept: devflow did not install it)`);
   });
 
-  it('a selective uninstall of the owning plugin removes the folder as a skill, never as a command, and plans it', async () => {
+  it('a selective uninstall of the owning plugin removes the folder as a skill, never as a command', async () => {
     const assets = computeAssetsToRemove([OWNER], [OWNER, OTHER], FOLDER_SET);
     expect(assets.skills).toContain(NAME);
     expect(assets.commands).not.toContain('/flow');
-    expect(formatDryRunPlan(assets)).toContain(NAME);
 
     await install(ON);
-    await removeSelectedPlugins(claudeDir, [OWNER], false, [OWNER, OTHER], undefined, undefined, FOLDER_SET);
+    await remove([OWNER], [FIXTURE_FOLDER]);
     expect(await exists(folderDir())).toBe(false);
   });
 
@@ -565,12 +563,9 @@ describe('the uninstall knows the folder', () => {
     expect(computeAssetsToRemove([OTHER], [OWNER, OTHER], FOLDER_SET).skills).not.toContain(NAME);
     expect(computeAssetsToRemove([OWNER], [OWNER, { ...OTHER, commands: ['/flow'] }], FOLDER_SET).skills).not.toContain(NAME);
 
-    await removeSelectedPlugins(claudeDir, [OTHER], false, [OWNER, OTHER], undefined, undefined, FOLDER_SET);
+    await remove([OTHER], [FIXTURE_FOLDER]);
     expect(await exists(folderDir())).toBe(true);
 
-    const sweeps = await sweepDevflowNamespaces(claudeDir, false, undefined, undefined, FOLDER_SET);
-    expect(sweeps.skills.removed).not.toContain(NAME);
-    expect(await exists(folderDir())).toBe(true);
   });
 });
 
