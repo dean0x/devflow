@@ -41,7 +41,7 @@ import {
   getAllSkillNames,
   skillFolderName,
 } from '../../core/plugins.js';
-import { probeRegularFile } from '../../core/read-file-bytes.js';
+import { digestRegularFile } from '../../core/read-file-bytes.js';
 import { validateSkillShadow } from './installer.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
 
@@ -143,8 +143,7 @@ async function listFiles(root: string, shadow?: LoadShippedSetOptions): Promise<
         if (entry.isFile() && shadow?.onUnreadableShadow !== undefined) {
           const file = path.join(next.dir, entry.name);
           if (await shadow.mayReadShadow?.(file) === false) continue;
-          const fault = await probeRegularFile(file);
-          if (fault !== null) return { ok: false, reason: `could not read ${file}` };
+          if (!(await digestRegularFile(file)).ok) return { ok: false, reason: `could not read ${file}` };
         }
         files.push(rel);
       }
@@ -217,8 +216,8 @@ export async function loadShippedSet(options: LoadShippedSetOptions): Promise<Lo
     for (const name of [...getAllRuleNames(), ...FEATURE_OWNED_RULES]) {
       const file = path.join(options.devflowDir, 'rules', `${name}.md`);
       if (await options.mayReadShadow?.(file) === false) continue;
-      const fault = await probeRegularFile(file);
-      if (fault !== null && fault !== 'ENOENT' && fault !== 'ENOTDIR') options.onUnreadableShadow(file);
+      const result = await digestRegularFile(file);
+      if (!result.ok && result.code !== 'ENOENT' && result.code !== 'ENOTDIR') options.onUnreadableShadow(file);
     }
   }
   return {

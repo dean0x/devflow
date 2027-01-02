@@ -88,7 +88,7 @@ Find the files in `~/.devflow/install-backups/<UTC stamp>-<8 hex>/`.
 File copies are in `copies/` inside that folder.
 Delete the run folder to remove that backup.
 If a copy fails, uninstall stops before it changes the install.
-If you confirm a full wipe, uninstall deletes the listed files with no copy.
+If you confirm a full wipe, uninstall deletes files in `~/.devflow/` with no copy, even files not listed in the prompt.
 
 An interactive run asks before it removes the data of the current project.
 The files that you share through Git always stay.

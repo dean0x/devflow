@@ -10,7 +10,7 @@ import { WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.j
 import { createPathSet } from '../../core/path-set.js';
 import { getPackageRoot } from '../../core/paths.js';
 import { skillFolderName, skillNameOfFolder } from '../../core/plugins.js';
-import { probeRegularFile, readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { digestRegularFile, readRegularFileBytes } from '../../core/read-file-bytes.js';
 import { RETIRED_SHIPPED, retiredPathSet } from '../../core/retired-shipped-names.js';
 import { createBackupSession, DEFAULT_ENTRY_CAP, escapeName, MAX_INSTALL_COPY_BYTES, MAX_INSTALL_FILE_BYTES, MAX_WALK_DEPTH, type PrepassTarget } from './install-backup.js';
 import { getInstallTarget } from './install-targets.js';
@@ -42,7 +42,7 @@ type Options = {
 export type UninstallPlan = {
   readonly mayRead: UninstallGuard;
   readonly saveCopies: (guard?: UninstallGuard) => Promise<boolean>;
-  readonly remove: (guard: UninstallGuard, wipe?: boolean) => Promise<void>;
+  readonly remove: (guard: UninstallGuard, wipe?: boolean) => Promise<boolean>;
   readonly lines: () => readonly string[];
   readonly backupRun: () => string | null;
   readonly wipePaths: readonly string[];
@@ -130,6 +130,16 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const { claudeDir, devflowDir, mayRead, preview, previewFilter, include } = opts;
   const workflowFolders = opts.workflowFolders ?? WORKFLOW_FOLDERS;
   const notes = new Map<string, string>();
+  let failed: string | undefined;
+  const cannotRemove = (file: string) => {
+    failed = file;
+    notes.set(file, `${escapeName(file)} (failed: could not remove it)`);
+  };
+  const dangling = async (file: string) => fs.stat(file).then(() => false, (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return false;
+    notes.set(file, left(file, 'its target is absent'));
+    return true;
+  });
   const { agentsDir } = getInstallTarget(claudeDir);
   const shipped = await loadShippedSet({
     devflowDir, packageRoot: opts.packageRoot, workflowFolders,
@@ -146,9 +156,9 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const links: string[] = [];
   const flatWorkflowCommands = new Set(workflowFolders.map(({ name }) => `commands/devflow/${name}.md`));
   const addFolder = async (folder: string, legacy = false, bare?: string, namespace?: string): Promise<void> => {
-    if (!await mayRead(folder)) return;
+    if (!await mayRead(folder, () => { failed = folder; })) return;
     const stat = await fs.lstat(folder).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') notes.set(folder, left(folder, 'could not read it'));
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') failed = folder;
       return null;
     });
     if (stat === null) return;
@@ -177,7 +187,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     await addFolder(path.join(claudeDir, kind, 'devflow'), false, undefined, `${kind}/devflow`);
   }
   const skills = path.join(claudeDir, 'skills');
-  if (await mayRead(skills)) {
+  if (await mayRead(skills, () => { failed = skills; })) {
     let names: string[] = [];
     try {
       const dir = await fs.opendir(skills);
@@ -191,7 +201,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
         await dir.close();
       }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') notes.set(skills, left(skills, 'could not read it'));
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failed = skills;
       names = [];
     }
     if (names.length > DEFAULT_ENTRY_CAP) notes.set(skills, left(skills, 'too many entries'));
@@ -211,7 +221,10 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     }
   }
 
-  await session.prepass(folders);
+  const scanned = await session.prepass(folders);
+  failed ??= scanned.failures.find(({ reason }) => reason !== 'linked-ancestor')?.path;
+  if (failed !== undefined) return { ok: false, reason: `Could not check ${failed}` };
+  const listedLinks = new Set(session.snapshot().records?.filter(entry => entry.kind === 'link' && entry.action === 'remove').map(entry => entry.path));
   const expected = await savedAgentHashes(opts);
   const checked = new Map<string, { digest: string; copy: boolean }>();
   const agents = new Set<string>();
@@ -256,7 +269,11 @@ export async function planUninstall(opts: Options, report: (line: string, level?
         const result = await read(file);
         if (!result.ok) return false;
         detail = hashBytes(result.bytes);
-      } else if (stat.isFile() && await probeRegularFile(file) !== null) return false;
+      } else if (stat.isFile()) {
+        const result = await digestRegularFile(file);
+        if (!result.ok) return false;
+        detail = result.digest;
+      }
       entries.push(JSON.stringify([file, String(stat.mode), String(stat.size), String(stat.mtimeNs), detail]));
       if (!stat.isDirectory()) return true;
       const dir = await fs.opendir(file);
@@ -311,37 +328,35 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     return true;
   };
 
-  const remove = async (guard: UninstallGuard, wipe = false): Promise<void> => {
+  const remove = async (guard: UninstallGuard, wipe = false): Promise<boolean> => {
+    const mayRemove = async (file: string) => await guard(file, () => cannotRemove(file)) &&
+      (!listedLinks.has(file) || !await dangling(file));
     for (const folder of links) {
-      if (!await guard(folder)) {
-        notes.set(folder, left(folder, 'could not remove it'));
-        continue;
-      }
-      const result = await session.removeExact(folder, true);
-      if (result.status === 'kept') notes.set(folder, left(folder, 'could not remove it'));
+      if (await mayRemove(folder) && !await dangling(folder)) await session.removeExact(folder, true);
     }
     for (const { folder } of folders) {
       await session.removeListed(folder, async file => {
         const wanted = checked.get(file);
         const result = await read(file);
         if (!result.ok || hashBytes(result.bytes) !== wanted?.digest) {
+          if (!result.ok && result.code !== 'changed-since-scan' && result.code !== 'ENOENT') cannotRemove(file);
           if (!notes.has(file)) notes.set(file, left(file, 'it changed during uninstall'));
           return false;
         }
         return wipe || !wanted.copy || savedCopies.has(file);
-      }, guard);
+      }, mayRemove);
     }
     for (const folder of whole) {
-      if (!await guard(folder)) continue;
+      if (!await mayRemove(folder)) continue;
       const name = path.basename(folder);
-      if (bareSkills.has(name) && (!await guard(path.join(folder, 'SKILL.md')) ||
+      if (bareSkills.has(name) && (!await mayRemove(path.join(folder, 'SKILL.md')) ||
           await judgeBareLegacySkill(folder, name) !== 'devflow')) {
         notes.set(folder, left(folder, 'it changed during uninstall'));
         continue;
       }
-      const result = await session.moveWhole(folder);
-      if (result.status === 'kept') notes.set(folder, left(folder, 'could not move it'));
+      if ((await session.moveWhole(folder)).status === 'kept') cannotRemove(folder);
     }
+    for (const { path, action } of session.snapshot().failures) if (action === 'remove') cannotRemove(path);
     if (!preview) {
       const snap = session.snapshot();
       const saved = [...snap.copied, ...(wipe ? [] : snap.moved)];
@@ -351,6 +366,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
       }
       for (const line of lines(true)) report(line);
     }
+    return failed === undefined;
   };
 
   function lines(keptOnly = false): string[] {

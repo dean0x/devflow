@@ -14,6 +14,7 @@ import type { WorkflowFolder } from '../../core/mds-variants.js';
 import { machineSwitches } from '../../core/curation-variants.js';
 import { readManifest, readManifestPlugins, removeManifestPlugins, type ManifestData } from '../../core/manifest.js';
 import { saveUninstallCopy } from '../../core/uninstall-copy.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from '../../core/read-file-bytes.js';
 import { mdFileName } from '../../core/orphan-sweep.js';
 import { removeAmbientHook } from './ambient.js';
 import { removeMemoryHooks } from './memory.js';
@@ -1279,8 +1280,14 @@ async function prepareScopes(
   for (const paths of scopes) {
     const links = selectedPlugins === undefined ? undefined : newLinkReport();
     const mayRead = scopeChangeGuard(paths.scope, paths, links);
-    const manifest = await mayRead(path.join(paths.devflowDir, 'manifest.json'))
-      ? await readManifest(paths.devflowDir, { heal: false }).catch(() => null) : null;
+    let fault: string | undefined;
+    const manifestPath = path.join(paths.devflowDir, 'manifest.json');
+    const manifest = await mayRead(manifestPath, code => { fault = code; })
+      ? await readManifest(paths.devflowDir, { heal: false, onReadError: code => { fault = code; } }) : null;
+    if (fault !== undefined) {
+      p.log.error(`Could not read ${escapeName(manifestPath)} (${fault}). Nothing was removed.`);
+      return null;
+    }
     inputs.push({ ...paths, mayRead, manifest, links });
   }
   const plans = new Map<UninstallScope, PreparedScope>();
@@ -1417,7 +1424,10 @@ export async function runDryRunPhase(opts: {
     if (prepared === undefined) return false;
     const { assets, selective } = prepared;
     if (!await assets.saveCopies(prepared.deferred ? assets.mayRead : undefined)) return false;
-    await assets.remove(assets.mayRead);
+    if (!await assets.remove(assets.mayRead)) {
+      for (const line of assets.lines().filter(line => line.includes(' (failed:'))) p.log.error(line);
+      return false;
+    }
     extras.push(...assets.lines());
     if (selective === null) extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, prepared));
     else logLinkReport(selective.links);
@@ -1616,7 +1626,7 @@ export async function runSelectivePhaseForScope(opts: {
       onWarning: msg => { if (verbose) p.log.warn(msg); },
     });
   }
-  await assets.remove(mayChange);
+  if (!await assets.remove(mayChange)) return null;
 
   // Commands of older releases can still call an agent that we just removed.
   const retiredAgents = assets.retiredAgentsRemoved();
@@ -1707,14 +1717,13 @@ async function removeScopeSettings(
 ): Promise<boolean> {
   const { settingsPath } = getInstallTarget(paths.claudeDir);
   if (!await mayChange(settingsPath)) return true;
-  let original: string;
-  try {
-    original = await fs.readFile(settingsPath, 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+  const read = await readRegularFileBytes(settingsPath, MAX_PREFLIGHT_FILE_BYTES);
+  if (!read.ok) {
+    if (read.code === 'ENOENT') return true;
     p.log.warn(`Could not read settings.json (${scope}).`);
     return false;
   }
+  const original = read.bytes.toString('utf8');
   try {
     const { devflowDir } = paths;
     const state = mode === 'full' && await mayChange(path.join(devflowDir, 'proxy.json')) && await proxyJsonExists(devflowDir)
@@ -1736,7 +1745,7 @@ async function removeScopeSettings(
   }
 }
 
-type FullUninstallOutcome = 'complete' | 'deferred' | 'failed';
+type FullUninstallOutcome = 'complete' | 'deferred' | 'failed' | 'incomplete';
 
 /**
  * FULL PHASE (per scope): revert agent model overrides, remove all Devflow
@@ -1788,12 +1797,12 @@ export async function runFullPhaseForScope(opts: {
     removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'full', stillHeld: handle?.stillHeld, mayChange });
 
   /** @D-PROVIDER-CLEANUP-OWNER A deferred uninstall must not touch the live writer's inputs or outputs. */
-  const assetGuard = (handle?: ProxyUpdateLock, defer = false): ChangeGuard => async target => {
-    if (!(await mayChange(target))) return false;
+  const assetGuard = (handle?: ProxyUpdateLock, defer = false): ChangeGuard => async (target, onError) => {
+    if (!(await mayChange(target, onError))) return false;
     if (handle !== undefined && !handle.stillHeld()) return false;
     return !defer || allowedWhileDeferred(target);
   };
-  const remove = async (handle?: ProxyUpdateLock, defer = false, wipe = false): Promise<void> => {
+  const remove = async (handle?: ProxyUpdateLock, defer = false, wipe = false): Promise<boolean> => {
     const guard = assetGuard(handle, defer);
     // Revert only surviving agents in real folders.
     if (!defer && await guard(agentsInstallDir) && !(await isUnrealFolder(agentsInstallDir))) {
@@ -1808,7 +1817,7 @@ export async function runFullPhaseForScope(opts: {
         if (result.failed.length > 0 && !verbose) p.log.warn('Cannot reapply the saved agent mapping.');
       }
     }
-    await assets.remove(guard, wipe);
+    if (!await assets.remove(guard, wipe)) return false;
     if (await guard(devflowScriptsDir)) {
       try {
         await fs.rm(devflowScriptsDir, { recursive: true, force: true });
@@ -1820,6 +1829,7 @@ export async function runFullPhaseForScope(opts: {
     } else {
       await removeDevFlowInstallArtifacts(devflowDir, verbose, guard, defer ? undefined : handle);
     }
+    return true;
   };
 
   const deferRemoval = async (
@@ -1863,8 +1873,9 @@ export async function runFullPhaseForScope(opts: {
     if (archive.kind === 'ready' && !await removeArchiveInstall(archive, handle.stillHeld)) return 'failed';
     const cleanup = cleanupProviderState(handle, devflowDir, 'uninstall');
     if (cleanup !== 'done') return deferRemoval(handle, cleanup, true);
-    await remove(handle, false, wipe);
+    const removed = await remove(handle, false, wipe);
     if (!handle.stillHeld()) return deferRemoval(undefined, 'busy', true);
+    if (!removed) return 'incomplete';
     if (copyDir !== null) p.log.info(`Your choices are saved in ${copyDir}. To come back to them, run \`devflow init\`.`);
     return 'complete';
   };
@@ -1872,7 +1883,7 @@ export async function runFullPhaseForScope(opts: {
   if (scope === 'local') {
     if (opts.localAssets === undefined && !await assets.saveCopies()) return 'failed';
     if (!await removeSettings()) return 'failed';
-    await remove();
+    if (!await remove()) return 'incomplete';
     p.log.info('Local project data (memory, curation, features, docs) preserved');
     return 'complete';
   }
@@ -1916,7 +1927,7 @@ export async function runFullPhaseForScope(opts: {
     for (const file of assets.wipePaths) p.log.info(`  ${escapeName(file)}`);
   }
   const answer = await confirm({
-    message: `Remove entire ${devflowDir}? (includes the items listed above, plus logs and install metadata)`,
+    message: `Remove entire ${devflowDir}? This deletes everything in this folder, even items not listed above.`,
     initialValue: false,
   });
 
@@ -2448,9 +2459,9 @@ export async function runCleanupPhase(opts: {
   // 4. Security deny list
 
   // Detect what's installed
-  let userSettingsJsonForSecurity: string | null = null;
   const userSettingsPathForSecurity = path.join(getClaudeDirectory(), 'settings.json');
-  try { userSettingsJsonForSecurity = await fs.readFile(userSettingsPathForSecurity, 'utf-8'); } catch { /* absent */ }
+  const userSettings = await readRegularFileBytes(userSettingsPathForSecurity, MAX_PREFLIGHT_FILE_BYTES);
+  const userSettingsJsonForSecurity = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
 
   let managedExistsForSecurity = false;
   let managedContentForSecurity: string | null = null;
@@ -2541,10 +2552,10 @@ async function removeConfirmedUserDenyList(settingsPath: string, preview: string
   const { devflowDir } = getInstallationPaths();
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
   const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
-    const current = await fs.readFile(settingsPath, 'utf-8');
+    const current = await readRegularFileBytes(settingsPath, MAX_PREFLIGHT_FILE_BYTES);
     const marker = peekDoctorMarker(devflowDir);
     if (marker === 'unknown') return 'unknown';
-    if (current !== preview || marker !== 'free') return 'refused';
+    if (!current.ok || current.bytes.toString('utf8') !== preview || marker !== 'free') return 'refused';
     const { json, removed } = stripUserDenyList(preview, DEVFLOW_HISTORICAL_DENY);
     if (!handle.stillHeld()) return 'refused';
     await writeSettingsFileAtomic(settingsPath, json);

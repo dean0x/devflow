@@ -2269,6 +2269,55 @@ describe('full uninstall with a routing check', () => {
     }
   });
 
+  it.each(['settings.json', 'manifest.json'])('refuses a non-file %s before reading it', async name => {
+    const file = path.join(name === 'settings.json' ? claudeDir : devflowDir, name);
+    await fs.mkdir(file);
+    const read = vi.spyOn(fs, 'readFile');
+    for (const args of [['--dry-run'], ['--yes']]) {
+      expect(await runCommand(false, ['--scope', 'user', ...args])).toBe(1);
+      expect(read.mock.calls.map(([target]) => target)).not.toContain(file);
+      await fs.access(agent);
+    }
+  });
+
+  it.each(['file', 'folder', 'plugin'])('reports a failed %s removal and completes on retry', async kind => {
+    const file = path.join(claudeDir, 'commands', 'devflow', 'bug-analysis.md');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, 'command');
+    const target = kind === 'folder' ? path.dirname(file) : file;
+    const method = kind === 'folder' ? 'rmdir' : 'unlink';
+    const remove = fs[method].bind(fs);
+    const fault = vi.spyOn(fs, method).mockImplementation((entry, ...args) => entry === target
+      ? Promise.reject(Object.assign(new Error(), { code: 'EACCES' })) : remove(entry, ...args));
+    const log = vi.spyOn(clack.log, 'info');
+    const args = ['--scope', 'user', '--yes', ...(kind === 'plugin' ? ['--plugin', 'bug-analysis'] : [])];
+    expect(await runCommand(false, args)).toBe(1);
+    expect(log.mock.calls.flat().join('\n')).toContain(`${target} (failed:`);
+    if (kind !== 'plugin') await expect(fs.access(agent)).rejects.toMatchObject({ code: 'ENOENT' });
+    fault.mockRestore();
+    expect(await runCommand(false, args)).toBe(0);
+    await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([false, true])('keeps a listed skill link only if its target is absent (target exists: %s)', async exists => {
+    const target = path.join(home, 'skill-target');
+    const link = path.join(claudeDir, 'skills', skillFolderName('qa'));
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    if (exists) await fs.mkdir(target);
+    await fs.symlink(target, link, 'junction');
+    const original = await fs.readlink(link);
+    const log = vi.spyOn(clack.log, 'info');
+    expect(await runCommand(false, ['--dry-run'])).toBe(0);
+    expect(await runCommand(false)).toBe(0);
+    if (exists) {
+      await expect(fs.lstat(link)).rejects.toMatchObject({ code: 'ENOENT' });
+      await fs.access(target);
+    } else {
+      expect(log.mock.calls.flat().filter(line => line.includes(`${link} (kept: its target is absent)`))).toHaveLength(2);
+      await expect(fs.readlink(link)).resolves.toBe(original);
+    }
+  });
+
   it('does not preview a full removal when the settings file needs repair', async () => {
     await fs.writeFile(path.join(claudeDir, 'settings.json'), '{');
     const info = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
@@ -2500,7 +2549,7 @@ describe('full uninstall with a routing check', () => {
     await fs.mkdir(localState);
     await fs.writeFile(listed, 'local edit');
     for (const manifest of paths) await fs.writeFile(manifest, old);
-    const read = vi.spyOn(fs, 'readFile');
+    const read = vi.spyOn(fs, 'open');
     const log = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
     try {
       expect(await runCommand(false, ['--dry-run'], repo)).toBe(0);
@@ -3115,6 +3164,7 @@ describe('uninstall and the install backups', () => {
     expect(asked).toHaveLength(1);
     const [first] = asked;
     expect(first.message).toContain(`Remove entire ${devflowDir}?`);
+    expect(first.message).toContain('everything in this folder, even items not listed above');
     expect(first.printed).toContain(`User-authored content in ${devflowDir}:`);
     expect(first.printed).toContain(`install backups (${backupRoot})`);
     expect(first.printed).toContain(`skill shadows (${path.join(devflowDir, 'skills')})`);
@@ -3182,7 +3232,7 @@ describe('uninstall and the install backups', () => {
     await fs.writeFile(shadow, 'my rule shadow');
     await seedBackups();
     return {
-      legacy, shadow, changed: path.join(claudeDir, ...INSTALLED[0]),
+      legacy, shadow, changed: path.join(claudeDir, ...INSTALLED[0]), oldSkill: path.join(legacy, 'SKILL.md'), backup: backupFile,
       newLegacy: path.join(legacy, 'new.md'), newBackup: path.join(path.dirname(backupFile), 'new.md'),
     };
   }
@@ -3197,23 +3247,25 @@ describe('uninstall and the install backups', () => {
   it.each([
     ['an edit to a changed file', 'changed'], ['a new file in an old skill', 'newLegacy'],
     ['an edit to a shadow', 'shadow'], ['a new file in the backup folder', 'newBackup'],
+    ['an edit to an old skill file', 'oldSkill'], ['an edit to a backup', 'backup'],
   ] as const)('keeps the files after %s during the wipe question', async (_change, key) => {
     const files = await seedWipe();
     const file = files[key];
-    const bytes = key === 'changed' ? '# later edit!!\n' : 'later edit';
+    const before = await exists(file) ? await fs.stat(file) : null;
+    const bytes = before === null ? 'later edit' : 'x'.repeat(before.size);
     const time = new Date('2027-01-01T00:00:00Z');
-    if (key === 'changed') await fs.utimes(file, time, time);
+    if (before !== null) await fs.utimes(file, time, time);
     const { outcome, asked, out } = await run({ isTTY: true, answer: true, whileWaiting: async () => {
       await fs.writeFile(file, bytes);
-      if (key === 'changed') await fs.utimes(file, time, time);
+      if (before !== null) await fs.utimes(file, time, time);
     } });
 
     expect(asked).toHaveLength(1);
     expect(outcome).toBe('complete');
-    await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(BACKUP_BYTES);
+    await expect(fs.readFile(backupFile, 'utf8')).resolves.toBe(key === 'backup' ? bytes : BACKUP_BYTES);
     expect(out).toContain('files changed while the question waited');
     expect(await exists(path.join(devflowDir, 'manifest.json'))).toBe(false);
-    if (key === 'newLegacy') await expectSaved(file, bytes);
+    if (key === 'newLegacy' || key === 'oldSkill') await expectSaved(file, bytes);
     else await expect(fs.readFile(file, 'utf8')).resolves.toBe(bytes);
     if (key === 'changed') expect(out).toContain(`${file} (kept: it changed during uninstall)`);
     else await expectSaved(files.changed, '# devflow file\n');
@@ -3246,6 +3298,17 @@ describe('uninstall and the install backups', () => {
       await expectSaved(changed, '# devflow file\n');
       await expectSaved(path.join(legacy, 'SKILL.md'), 'old skill');
     }
+  });
+
+  it.each(['shadow', 'backup'] as const)('keeps an oversized %s when the user confirms the wipe', async kind => {
+    const file = (await seedWipe())[kind];
+    const size = 64 * 1024 * 1024 + 1;
+    await fs.truncate(file, size);
+    const { out, outcome } = await run({ isTTY: true, answer: true });
+    expect(outcome).toBe('complete');
+    expect(out).toContain('could not check every file');
+    if (kind === 'shadow') expect(out).toContain(`${file} (kept: could not read the shadow)`);
+    expect((await fs.stat(file)).size).toBe(size);
   });
 
   it('keeps the backup folder when the wipe inventory exceeds its entry limit', async () => {
