@@ -362,6 +362,7 @@ describe('full archive uninstall', () => {
     installBundle();
     const first = makeProject('one');
     const second = makeProject('two', 'no');
+    writeFileSync(join(second, 'devflow-archive-cleanup'), 'pending\n');
     mkdirSync(join(archiveDir, 'consent.lock'));
     utimesSync(join(archiveDir, 'consent.lock'), new Date(0), new Date(0));
     const confirm = vi.fn<ConfirmPrompt>().mockImplementation(async () => {
@@ -380,6 +381,7 @@ describe('full archive uninstall', () => {
       expect(existsSync(join(key, 'archive-store'))).toBe(true);
       expect(existsSync(join(key, 'devflow-archive-code'))).toBe(false);
     }
+    expect(existsSync(join(second, 'devflow-archive-cleanup'))).toBe(false);
     expect(text).not.toContain('devflow archive --purge');
     expect(text).toContain('claude mcp remove archive -s local');
     expect(existsSync(consentPath())).toBe(true);
