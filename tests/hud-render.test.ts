@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type ExecFileOptions } from 'node:child_process';
 import { sandboxEnv } from './helpers.js';
 import { render } from '../src/hud/render.js';
 import {
@@ -18,9 +18,12 @@ import type { GatherContext, HudConfig, ComponentId, StdinData } from '../src/hu
 // The version badge asks npm for the latest devflow-kit version. Every npm call gets this
 // fixed answer, so a new release on the registry can not change the rendered output.
 // The default is older than any checkout, so the badge stays hidden unless a test sets it.
-const { DEFAULT_NPM_LATEST, npmLatest, npmCalls } = vi.hoisted(() => {
+const { DEFAULT_NPM_LATEST, npmLatest, npmCalls, npmUserConfigs } = vi.hoisted(() => {
   const version = '0.0.0';
-  return { DEFAULT_NPM_LATEST: version, npmLatest: { version } as { version: string | null }, npmCalls: [] as unknown[][] };
+  return {
+    DEFAULT_NPM_LATEST: version, npmLatest: { version } as { version: string | null },
+    npmCalls: [] as unknown[][], npmUserConfigs: [] as Array<string | undefined>,
+  };
 });
 
 /** The processes that a draw starts and does not wait for. None of them runs. */
@@ -32,6 +35,8 @@ vi.mock('node:child_process', async (importOriginal) => {
     const callback = rest[rest.length - 1];
     if (file === 'npm' || /(?:^|[\\/])(?:npm\.cmd|cmd\.exe)$/i.test(file)) {
       npmCalls.push([file, ...rest.slice(0, -1)]);
+      const options = rest[1] as ExecFileOptions | undefined;
+      npmUserConfigs.push((options?.env ?? process.env).NPM_CONFIG_USERCONFIG);
       const failure = npmLatest.version === null ? new Error('no registry') : null;
       if (typeof callback === 'function') callback(failure, JSON.stringify(npmLatest.version), '');
       return undefined;
@@ -48,6 +53,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 afterEach(() => {
   npmLatest.version = DEFAULT_NPM_LATEST;
   npmCalls.length = 0;
+  npmUserConfigs.length = 0;
   spawned.length = 0;
 });
 
@@ -434,23 +440,19 @@ describe('version badge', () => {
     expect(stripAnsi(await renderBadge())).toBe('\u2726 Devflow v3.1.0 \u00B7 update: npx devflow-kit@latest init');
   });
 
-  it('checks for updates from the Windows system folder', async () => {
+  it('checks for updates from the Windows system folder with the custom npm user config', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     vi.stubEnv('SystemRoot', 'C:/Windows');
-    vi.stubEnv('PATH', 'relative;C:\\Program Files\\nodejs;;D:\\tools');
-    vi.stubEnv('NODE_OPTIONS', '--trace-warnings');
+    vi.stubEnv('NPM_CONFIG_USERCONFIG', 'custom.npmrc');
     npmLatest.version = '3.1.0';
 
     await refreshLatestVersion(devflowDir);
 
     expect(npmCalls).toEqual([[
       'C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', 'npm.cmd view devflow-kit version --json'],
-      {
-        cwd: 'C:\\Windows\\System32', windowsHide: true, timeout: 5000, killSignal: 'SIGKILL',
-        env: expect.objectContaining({ SystemRoot: 'C:/Windows', PATH: 'C:\\Program Files\\nodejs;D:\\tools' }),
-      },
+      expect.objectContaining({ cwd: 'C:\\Windows\\System32', windowsHide: true, timeout: 5000, killSignal: 'SIGKILL' }),
     ]]);
-    expect(npmCalls[0][2]).not.toHaveProperty('env.NODE_OPTIONS');
+    expect(npmUserConfigs).toEqual(['custom.npmrc']);
     expect(stripAnsi(await renderBadge())).toContain('Devflow v3.1.0');
   });
 
@@ -482,12 +484,13 @@ describe('version badge', () => {
     },
   );
 
-  it.runIf(process.platform === 'win32')('shows the update from npm.cmd on PATH', async () => {
+  it.runIf(process.platform === 'win32')('checks for updates with the custom npm user config', async () => {
     const bin = path.join(home, 'bin');
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'npm.cmd'), [
       '@echo off',
       'if not "%*"=="view devflow-kit version --json" exit /b 1',
+      'if not "%NPM_CONFIG_USERCONFIG%"=="custom.npmrc" exit /b 1',
       'echo "3.1.0"',
       '',
     ].join('\r\n'));
@@ -496,7 +499,7 @@ describe('version badge', () => {
 
     const result = spawnSync(process.execPath, [entry, REFRESH_VERSION_ARG], {
       cwd: home,
-      env: sandboxEnv(home, { PATH: bin, npm_config_offline: 'true' }),
+      env: sandboxEnv(home, { PATH: bin, npm_config_offline: 'true', NPM_CONFIG_USERCONFIG: 'custom.npmrc' }),
       encoding: 'utf-8',
       timeout: 15_000,
       killSignal: 'SIGKILL',

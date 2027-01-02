@@ -50,21 +50,6 @@ function getCurrentVersion(devflowDir: string): string | null {
   return null;
 }
 
-/** Give npm only its executable search path, user folders and network settings. */
-function windowsNpmEnv(root: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { SystemRoot: root };
-  for (const key of [
-    'PATHEXT', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP',
-    'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'npm_config_registry', 'npm_config_offline',
-  ]) {
-    const value = process.env[key];
-    if (value) env[key] = value;
-  }
-  const entries = (process.env.PATH ?? '').split(';');
-  env.PATH = entries.filter(entry => /^[a-z]:[\\/]/i.test(entry)).join(';');
-  return env;
-}
-
 function versionCheckCommand() {
   if (process.platform !== 'win32') {
     return { file: 'npm', args: ['view', 'devflow-kit', 'version', '--json'], options: { cwd: homedir() } };
@@ -76,7 +61,7 @@ function versionCheckCommand() {
   return {
     file: path.win32.join(cwd, 'cmd.exe'),
     args: ['/d', '/s', '/c', 'npm.cmd view devflow-kit version --json'],
-    options: { cwd, windowsHide: true, env: windowsNpmEnv(root) },
+    options: { cwd, windowsHide: true },
   };
 }
 
