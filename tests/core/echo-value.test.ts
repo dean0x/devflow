@@ -75,9 +75,4 @@ describe('neutralizeTerminalControls: the output of a program', () => {
     expect(kept).toEqual(['\t', '\n']);
     expect(neutralizeTerminalControls('a\tb\n')).toBe('a?b?');
   });
-
-  it('keeps Windows line ends but replaces a carriage return on its own', () => {
-    expect(neutralizeTerminalControls('initialized\r\nSetup\r note.\t\r\n', 'crlf'))
-      .toBe('initialized\r\nSetup? note.\t\r\n');
-  });
 });

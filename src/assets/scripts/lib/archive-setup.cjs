@@ -50,12 +50,10 @@ function resolveArchiveProject(cwd) {
     if (result.error || result.status === null) return fail('GIT_FAILED');
     if (result.status === 1 || result.status === 128) return fail('NO_PROJECT');
     if (result.status !== 0) return fail('GIT_FAILED');
-    const [rawCommon, rawAdmin, rawTop, inside, ...extra] = result.stdout.toString('utf8')
-      .replace(windows ? /\r?\n$/u : /\n$/u, '').split(windows ? /\r?\n/u : '\n');
-    if (extra.length !== 0 || inside !== 'true') return fail('NO_PROJECT');
-    const paths = [rawCommon, rawAdmin, rawTop];
-    if (windows && paths.some(value => CONTROL.test(value))) return fail('NO_PROJECT');
-    const [common, admin, top] = windows ? paths.map(value => runtime.gitPathToNative(value)) : paths;
+    const text = result.stdout.toString('utf8');
+    const paths = (windows ? text.replaceAll('\r\n', '\n') : text).replace(/\n$/u, '').split('\n');
+    if (paths.length !== 4 || paths.pop() !== 'true' || paths.some(value => CONTROL.test(value))) return fail('NO_PROJECT');
+    const [common, admin, top] = paths.map(value => runtime.gitPathToNative(value));
     if (![common, admin, top].every(plainAbsolutePath)) return fail('NO_PROJECT');
     if ((!windows && path.basename(common) !== '.git') || !fs.lstatSync(common, IF_ABSENT)?.isDirectory()) return fail('NO_PROJECT');
     const key = fs.realpathSync.native(common);

@@ -13,7 +13,7 @@ import { requireBuiltCli, sandboxEnv } from '../helpers.js';
 const version = '0.6.0-beta.1';
 const LESSONS_OFF = 'The lessons do not run on Windows yet. The archive saves your sessions.';
 const SETUP_FAILED = 'SETUP_PAUSED: The archive setup did not finish.';
-const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
+const preload = new URL('./archive-cli-preload.mjs', import.meta.url).href;
 const modulePath = fileURLToPath(new URL('../../src/assets/scripts/lib/archive-consent.cjs', import.meta.url));
 const invalid = { ok: false, error: 'INVALID_CONSENT' };
 let root: string;
@@ -62,7 +62,7 @@ function archiveSetup() {
   return loaded.value;
 }
 
-const windowsArchive = `
+const windowsArchive = (eol = '\n') => `
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const [command, ...args] = process.argv.slice(2);
@@ -75,7 +75,7 @@ if (command === 'init') {
   } else {
     const answer = existsSync(marker) ? 'already initialized' : 'initialized';
     writeFileSync(marker, JSON.stringify(args));
-    process.stdout.write(answer + '\\r\\nThe archive saves your sessions.\\r\\n');
+    process.stdout.write([answer, 'The archive saves your sessions.', ''].join(${JSON.stringify(eol)}));
   }
 } else if (command === 'doctor') {
   const setup = existsSync(fault) ? readFileSync(fault, 'utf8') : existsSync(marker) ? 'ok' : 'HOOK_MISSING';
@@ -118,7 +118,7 @@ function installEntryScripts() {
 }
 
 async function installWindowsFixture() {
-  const pkg = await resolveArchivePackage(packageFixture(version, windowsArchive));
+  const pkg = await resolveArchivePackage(packageFixture(version, windowsArchive('\r\n')));
   if (!pkg.ok) throw new Error(`Cannot find the archive: ${pkg.error}`);
   expect(installArchiveBundle(devflow, pkg.value)).toEqual({ ok: true, value: version });
   installEntryScripts();
@@ -167,9 +167,9 @@ describe.runIf(process.platform === 'win32')('archive on Windows', () => {
   it('enables the archive and reports status without lessons', () => {
     const repo = repository();
     installEntryScripts();
-    const manifest = join(packageFixture(version, windowsArchive), 'package.json');
+    const manifest = join(packageFixture(version, windowsArchive()), 'package.json');
     const enabled = archiveCli(repo, manifest, '--enable');
-    expect(enabled.stdout).toContain('initialized\r\nThe archive saves your sessions.\r\n');
+    expect(enabled.stdout).toContain('initialized\nThe archive saves your sessions.\n');
     for (const result of [enabled, archiveCli(repo, manifest, '--status')]) {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout.split(/\r?\n/u).filter(line => line === LESSONS_OFF)).toEqual([LESSONS_OFF]);
@@ -231,7 +231,7 @@ if (process.argv[2] === 'init') {
     expect(resolveArchiveProject(repo)).toEqual({ ok: false, error: 'NO_PROJECT' });
   });
 
-  it('sets up the archive without lessons and accepts a note after each answer', async () => {
+  it('accepts each setup answer with CRLF and a note on the next line', async () => {
     const repo = repository();
     await installWindowsFixture();
     const setup = archiveSetup();

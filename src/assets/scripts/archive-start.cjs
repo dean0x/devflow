@@ -96,14 +96,7 @@ function start(devflowDir, cwd, key) {
   if (!location.ok) return;
   const selected = readSelected(devflowDir);
   const resolved = setup.resolveArchiveProject(cwd);
-  if (!resolved.ok) return;
-  if (runtime.isWindows()) {
-    try {
-      if (!path.isAbsolute(key) || !fs.lstatSync(key, IF_ABSENT)?.isDirectory()) return;
-      key = fs.realpathSync.native(key);
-    } catch { return; }
-  }
-  if (resolved.value.key !== key) return;
+  if (!resolved.ok || resolved.value.key !== key) return;
   const project = resolved.value;
   if (project.root === path.dirname(devflowDir)) return;
   const entry = selected?.projects[key];
@@ -140,21 +133,19 @@ function start(devflowDir, cwd, key) {
   else setupAndRecord(devflowDir, project);
 }
 
-function matchesMachineDirectory(dir) {
-  const expected = path.resolve(homedir(), '.devflow');
-  if (!runtime.isWindows()) return path.resolve(dir) === expected;
-  try {
-    return runtime.inspectBundlePath(dir).ok && runtime.inspectBundlePath(expected).ok
-      && fs.realpathSync.native(dir) === fs.realpathSync.native(expected);
-  } catch { return false; }
+function directoryPath(dir) {
+  if (!runtime.isWindows()) return path.resolve(dir);
+  try { return path.isAbsolute(dir) && fs.lstatSync(dir).isDirectory() ? fs.realpathSync.native(dir) : undefined; }
+  catch { return undefined; }
 }
 
 // Anchor the machine directory to the same physical HOME as the installed entry.
-const [devflowDir, cwd, key] = process.argv.slice(2).map(value => runtime.gitPathToNative(value));
+const [devflowDir, cwd, key] = process.argv.slice(2, 5).map(value => runtime.gitPathToNative(value));
 if (devflowDir !== undefined && cwd !== undefined && key !== undefined) {
   let home;
   try { home = fs.realpathSync.native(homedir()); } catch { /* HOME is not usable. */ }
-  if (home !== undefined && matchesMachineDirectory(devflowDir)) {
-    start(path.join(home, '.devflow'), cwd, key);
+  const dir = directoryPath(devflowDir);
+  if (home !== undefined && dir !== undefined && dir === directoryPath(path.join(homedir(), '.devflow'))) {
+    start(path.join(home, '.devflow'), cwd, runtime.isWindows() ? directoryPath(key) : key);
   }
 }

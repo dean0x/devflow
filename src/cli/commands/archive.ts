@@ -41,9 +41,9 @@ export function loadArchiveContext(dir: string, cwd: string): ArchiveContext | u
   return { ...PROCESS_OUTPUT, dir, cwd, consent: consent.value, runtime: runtime.value, setup: setup.value };
 }
 
-function showRun(io: ArchiveOutput, run: ArchiveRun, layout: true | 'crlf' = true): number {
-  io.out(neutralizeTerminalControls(run.stdout, layout));
-  io.error(neutralizeTerminalControls(run.stderr, layout));
+function showRun(io: ArchiveOutput, run: ArchiveRun): number {
+  io.out(neutralizeTerminalControls(run.stdout, true));
+  io.error(neutralizeTerminalControls(run.stderr, true));
   return run.status;
 }
 
@@ -202,18 +202,16 @@ export async function enableArchive(ctx: ArchiveContext, options: {
       return { ...notReady(1), turnedOff: true };
     case 'ready':
     case 'failed': {
-      const layout = ctx.runtime.isWindows() ? 'crlf' : true;
-      const runStatus = result.run ? showRun(ctx, result.run, layout) : 1;
+      const runStatus = result.run ? showRun(ctx, result.run) : 1;
       const status = result.kind === 'failed'
         ? problem(ctx, `Archive setup stopped for ${echo(project.value.root)} (${echo(result.code)}).`)
         : runStatus;
       const doctor = result.run && ctx.setup.diagnoseArchiveProject(ctx.dir, project.value);
       showExecutableIssue(ctx, doctor?.executableIssue);
-      if (doctor?.lessonsOff) {
-        if (options.showLessonsNotice) ctx.out(`${LESSONS_OFF}\n`);
-        if (doctor.run.status !== 0 || doctor.archiveSetup !== 'ok') showRun(ctx, doctor.run, layout);
-      }
-      if (status !== 0 || doctor?.run.status !== 0 || doctor.archiveSetup !== 'ok' || doctor.executableIssue !== undefined) {
+      const setupReady = doctor?.run.status === 0 && doctor.archiveSetup === 'ok';
+      if (doctor?.lessonsOff && options.showLessonsNotice) ctx.out(`${LESSONS_OFF}\n`);
+      if (doctor?.lessonsOff && !setupReady) showRun(ctx, doctor.run);
+      if (status !== 0 || !setupReady || doctor.executableIssue !== undefined) {
         return notReady(status);
       }
       return { kind: 'ready', status };
