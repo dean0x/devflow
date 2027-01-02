@@ -231,11 +231,11 @@ Devflow passes each other command to the archive, for example `devflow archive r
 
 If the saved copy is damaged or cannot read the store format, Devflow uses the packaged copy if it fits. It does not change the saved version. Cleanup can change a store from format 1 to format 2. Devflow tells you before it calls Archive.
 
-If neither copy fits, the off choice stays saved. Devflow prints manual steps and exits 1. The steps warn against `archive init --stand-alone` because it stores earlier sessions as well. If cleanup does not finish, you can need to run `npx devflow-kit archive --disable` again.
+If neither copy fits, the off choice stays saved. Devflow prints manual steps and exits 1. If Devflow cannot name a compatible version, the manual command uses the latest release. Devflow also gives the format notice before manual steps that use a version which changes the format. The steps warn against `archive init --stand-alone` because it stores earlier sessions as well. If Devflow detects a change during cleanup, it tells you to run the command again instead.
 
 The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
 
-Before `--purge --project` asks for a typed yes, it shows the path and size of the Devflow store. If an active store and an older `.archive/` store both exist, purge keeps the older store. If you must delete a store by hand, delete only the Devflow store that you confirmed. Leave all stand-alone stores in place.
+Before `--purge --project` asks for a typed yes, it shows the path and size of the Devflow store. If an active store and an older `.archive/` store both exist, purge keeps the older store. If the confirmed store changes before purge, Devflow leaves it in place. This rule also applies to full uninstall. If you must delete a store by hand, delete only the Devflow store that you confirmed. Leave all stand-alone stores in place.
 
 To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops Devflow archive work. It does not stop a stand-alone Archive.
 
