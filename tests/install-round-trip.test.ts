@@ -146,8 +146,9 @@ describe('settings that cannot be read or parsed', () => {
     ['uninstall', '--yes', '--scope', 'user'], ['uninstall', '--scope', 'user', '--plugin', 'devflow-implement'],
     ['uninstall', '--yes', '--scope', 'local'],
     ['hud', '--enable'], ['hud', '--disable'], ['ambient', '--enable'], ['ambient', '--disable'],
-    ['debug', '--enable'], ['debug', '--disable'], ['memory', '--disable'], ['flags', '--enable', 'code-mode'],
-    ['proxy', '--disable'], ['security', '--enable', '--user'],
+    ['debug', '--enable'], ['debug', '--disable'], ['memory', '--enable'], ['memory', '--disable'],
+    ['flags', '--enable', 'code-mode'], ['proxy', '--enable'], ['proxy', '--disable'],
+    ['security', '--enable', '--user'], ['security', '--disable'],
   ];
 
   it.each(commands.flatMap(args => [true, false].map(unreadable => ({ label: args.join(' '), args, unreadable }))))(
