@@ -1406,6 +1406,42 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     expect(read().stdout.trim()).toBe('true false');
   });
 
+  it('on Windows, the hooks start Git from the system path only', () => {
+    const ledger = path.join(tmpDir, 'ledger');
+    fs.mkdirSync(path.join(ledger, '.devflow'), { recursive: true });
+    const git = spawnSync('git', ['init', '-q', ledger], { encoding: 'utf8', timeout: 60_000 });
+    expect(git.status, git.stderr).toBe(0);
+    fs.writeFileSync(manifestPath, '{}');
+    fs.writeFileSync(path.join(ledger, '.devflow', 'config.json'), '{"features":{"curation":false}}');
+    const preload = path.join(tmpDir, 'check-git.cjs');
+    fs.writeFileSync(preload, `
+Object.defineProperty(process, 'platform', { value: 'win32' });
+for (const key of Object.keys(process.env)) {
+  if (key.toLowerCase() === 'nodefaultcurrentdirectoryinexepath') delete process.env[key];
+}
+const cp = require('node:child_process');
+const spawn = cp.spawnSync;
+cp.spawnSync = (file, args, options) => {
+  if (file === 'git' && args.includes('ls-files')) {
+    const entry = Object.entries(options.env).find(([key]) => key.toLowerCase() === 'nodefaultcurrentdirectoryinexepath');
+    if (entry?.[1] !== '1') return { status: 1, stdout: Buffer.alloc(0) };
+  }
+  return spawn(file, args, options);
+};
+`);
+    const script = withQueueAppend(`
+      DF_LEDGER_ROOT="$2"
+      queue_read_gates "$3" "$4"
+      echo "$_QG_CURATION"
+    `, '$1');
+    const run = spawnSync('bash', ['-c', script, 'read-gates', HOOKS_DIR, ledger, manifestPath, root], {
+      env: { ...sandboxEnv(tmpDir), NODE_OPTIONS: `--require "${preload}"` },
+      encoding: 'utf8', timeout: 60_000,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.trim()).toBe('false');
+  });
+
   it('does not queue from a linked worktree when curation is off in the main checkout', () => {
     const home = path.join(tmpDir, 'home');
     const linked = path.join(tmpDir, 'linked');

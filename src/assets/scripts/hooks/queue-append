@@ -611,7 +611,12 @@ queue_read_gates() {
     # manifest too, so a false in all three layers still costs one fork.
     # jq cannot see duplicate keys, so this path is node whatever _HAS_JQ says.
     _qg_fields=$(node -e "
-      const S = require(require('path').resolve(process.argv[1], 'resolve-settings.cjs'));
+      const path = require('path');
+      if (process.platform === 'win32') {
+        try { require(path.resolve(process.argv[1], 'lib/program-path.cjs')).useSystemProgramPath(process.platform, process.env); }
+        catch { /* An older install can lack this helper. */ }
+      }
+      const S = require(path.resolve(process.argv[1], 'resolve-settings.cjs'));
       let m;
       if (process.argv[2] !== '') {
         try { m = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8').replace(/^\uFEFF/, '')); } catch (_) { m = undefined; }

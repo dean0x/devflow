@@ -12,6 +12,10 @@ const USE_PATH = /\buseSystemProgramPath\(process\.platform, process\.env\);/g;
 it('uses the system path at each entry for Git, gh or npm', () => {
   const files = new Map(walkFiles(SOURCE, file => /\.[cm]?[jt]s$/.test(file))
     .map(file => [file, readFileSync(file, 'utf8')]));
+  const queueAppend = join(SOURCE, 'assets', 'scripts', 'hooks', 'queue-append');
+  const inlinePrograms = [...readFileSync(queueAppend, 'utf8').matchAll(/\$\(node -e "\n([\s\S]*?)\n\s*" --/g)];
+  const repoFold = inlinePrograms.find(([, text]) => text?.includes('readRepoLayers'))?.[1];
+  expect(repoFold).toBeDefined();
   const parents = new Map<string, Set<string>>();
   for (const [file, text] of files) {
     for (const [, spec] of text.matchAll(DEPENDENCY)) {
@@ -41,6 +45,7 @@ it('uses the system path at each entry for Git, gh or npm', () => {
   }
 
   expect(entries.size).toBeGreaterThan(0);
+  if (repoFold !== undefined) entries.set(queueAppend, repoFold);
   expect([...entries].filter(([, text]) => [...text.matchAll(USE_PATH)].length !== 1)
     .map(([file]) => relative(ROOT, file)).sort()).toEqual([]);
 });
