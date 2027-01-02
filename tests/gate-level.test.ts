@@ -247,13 +247,19 @@ describe('the file-system functions', () => {
       expect(await readGateManifest(dir)).toEqual({ kind: 'corrupt' });
     });
 
-    it('reads a file with a leading BOM as rejected, keeping its level, because readManifest() cannot parse it', async () => {
+    it.each([
+      ['win32', 'object'],
+      ['darwin', 'rejected'],
+      ['linux', 'rejected'],
+    ] as const)('reads a manifest with one byte-order mark on %s as %s', async (platform, kind) => {
       const manifest = validManifest({ gateLevel: 'lean' });
-      await write(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(manifest))]));
-      const read = await readGateManifest(dir);
-      expect(read).toEqual({ kind: 'rejected', raw: manifest });
-      expect(machineGateLevel('raw' in read ? read.raw : null)).toBe('lean');
-      expect(await readManifest(dir)).toBeNull();
+      await write('\ufeff' + JSON.stringify(manifest));
+      expect(await readGateManifest(dir, platform)).toEqual({ kind, raw: manifest });
+    });
+
+    it('rejects a manifest with two byte-order marks on Windows', async () => {
+      await write('\ufeff\ufeff' + JSON.stringify(validManifest({ gateLevel: 'lean' })));
+      expect(await readGateManifest(dir, 'win32')).toEqual({ kind: 'corrupt' });
     });
 
     it('never throws when the file system refuses', async () => {

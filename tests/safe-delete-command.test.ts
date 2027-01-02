@@ -6,12 +6,14 @@
  * the real developer shell profile.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { log } from '@clack/prompts';
 import * as os from 'os';
 import * as path from 'path';
 import * as fsSync from 'fs';
 import { promises as fs } from 'fs';
 import {
   getSafeDeleteStatus,
+  safeDeleteCommand,
   type SafeDeleteStatus,
 } from '../src/cli/commands/safe-delete.js';
 import {
@@ -19,7 +21,6 @@ import {
   installToProfile,
   removeFromProfile,
   generateSafeDeleteBlock,
-  SAFE_DELETE_BLOCK_VERSION,
 } from '../src/core/safe-delete-install.js';
 import {
   detectShell,
@@ -56,6 +57,28 @@ describe('getSafeDeleteStatus', () => {
     // Claude Code on Windows uses no startup file that can hold the function.
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     expect(await getSafeDeleteStatus()).toEqual({ status: 'unknown', profiles: [] });
+  });
+
+  it('reports the upgrade of a Windows PowerShell profile to version 4', async () => {
+    const tmpDir = makeTmpDir();
+    try {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      vi.stubEnv('HOME', tmpDir);
+      vi.stubEnv('USERPROFILE', tmpDir);
+      vi.stubEnv('PSModulePath', '/some/modules');
+      const profilePath = path.join(tmpDir, 'Documents', 'PowerShell', 'Microsoft.PowerShell_profile.ps1');
+      await installToProfile(profilePath, '# >>> Devflow safe-delete >>>\n# v3\nfunction rm {}\n# <<< Devflow safe-delete <<<');
+      const success = vi.spyOn(log, 'success').mockImplementation(() => {});
+      vi.spyOn(log, 'info').mockImplementation(() => {});
+      vi.spyOn(log, 'warn').mockImplementation(() => {});
+
+      expect((await getSafeDeleteStatus()).status).toBe('outdated');
+      await safeDeleteCommand.parseAsync(['--enable'], { from: 'user' });
+      expect(success).toHaveBeenCalledWith(expect.stringContaining('Safe-delete upgraded to v4 in '));
+      expect((await getSafeDeleteStatus()).status).toBe('installed');
+    } finally {
+      await cleanup(tmpDir);
+    }
   });
 
   it('reads the files of a fish user apart, and is partial while only one has the block', async () => {
@@ -187,7 +210,7 @@ describe('upgrade-no-duplicate', () => {
 
       // Version stamp must be current
       const version = await getInstalledVersion(profilePath);
-      expect(version).toBe(SAFE_DELETE_BLOCK_VERSION);
+      expect(version).toBe(3);
     } finally {
       await cleanup(tmpDir);
     }
@@ -202,7 +225,7 @@ describe('upgrade-no-duplicate', () => {
       await installToProfile(profilePath, block);
       // The command's enable path checks version and no-ops if current — simulate by checking version
       const v1 = await getInstalledVersion(profilePath);
-      expect(v1).toBe(SAFE_DELETE_BLOCK_VERSION);
+      expect(v1).toBe(3);
       // Attempting a second install via installToProfile would stack, but the command
       // guards against this via the version check in the action handler.
       // Here we only verify the helper itself — the command is tested via getSafeDeleteStatus.

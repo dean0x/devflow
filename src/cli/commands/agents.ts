@@ -898,7 +898,7 @@ async function withAgentUpdate(devflowDir: string, claudeDir: string,
       .then(shippedDefaults => ({ agentNames, shippedDefaults, claudeCatalog: getClaudeModelsCached(cacheDir) }));
     return edit({ handle, listener, mapping: mapping.value, view, catalog, agentNames, getFallbackContext });
   });
-  if (!result.ok) return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result.error));
+  if (!result.ok) return Err(result.error === 'busy' ? AGENT_UPDATE_BUSY : proxyUpdateLockMessage(result));
   if (!result.value.ok) return result.value;
   if (result.value.value.refresh) {
     await showRoutingNotices(devflowDir, p.log.warn);

@@ -37,6 +37,7 @@ export function detectShell(): Shell {
   if (process.env.PSModulePath) {
     return 'powershell';
   }
+  if (process.platform === 'win32') return 'unknown';
 
   const shellPath = process.env.SHELL;
   if (!shellPath) return 'unknown';

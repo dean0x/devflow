@@ -61,6 +61,7 @@ describe('no hook or op counts citations', { timeout: 30_000 }, () => {
     // A git project whose memory and curation trees both exist: the retired scanner
     // ran here, and only when the turn named an anchor the usage file had registered.
     initGitRepo(project);
+    fs.writeFileSync(path.join(home, '.devflow', 'manifest.json'), '{}');
     fs.mkdirSync(path.join(project, '.devflow', 'memory'), { recursive: true });
     seedCurationTree(project);
     fs.writeFileSync(usageFilePath(project), USAGE_FILE_BYTES);

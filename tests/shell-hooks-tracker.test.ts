@@ -105,6 +105,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     execFileSync('git', ['init', '-q'], { cwd: tmpDir, stdio: 'pipe' });
     homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-ctx-tracker-home-'));
     fs.mkdirSync(path.join(homeDir, '.devflow', 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(homeDir, '.devflow', 'manifest.json'), '{}');
     seedSetupAgent(path.join(homeDir, '.claude'));
   });
 
@@ -634,19 +635,16 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     }
   });
 
-  it('a truncated manifest takes only curation down: Section 3 still emits (EC-09)', () => {
-    // Section 1 reads the manifest's curation switch, so garbage there turns it off.
-    // It must not take the rest of the hook down with it.
-    seedTracker(homeDir, { rawManifest: '{' });
-    fs.writeFileSync(sentinelOf(homeDir), 'jira\n');
-    fs.mkdirSync(path.join(tmpDir, '.devflow', 'curation'), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmpDir, '.devflow', 'curation', 'decisions.md'),
-      '<!-- TL;DR: 1 decision. Key: ADR-001 Test -->\n# Architectural Decisions',
-    );
+  it.each(['missing', 'cut off'])('a %s manifest hides the decisions section but not tracker setup', (state) => {
+    seedTracker(homeDir, { provider: 'jira' });
+    seedDecisionsTldr(tmpDir);
+    expect(contextOf(run().stdout)).toContain('PROJECT DECISIONS');
 
-    const { stdout, exitCode } = run();
+    if (state === 'missing') fs.unlinkSync(manifestOf(homeDir));
+    else fs.writeFileSync(manifestOf(homeDir), '{');
+    const { stdout, stderr, exitCode } = run();
     expect(exitCode).toBe(0);
+    expect(stderr).toBe('');
     const ctx = contextOf(stdout);
     expect(ctx).not.toContain('PROJECT DECISIONS');
     expect(ctx).toContain(BANNER);
@@ -2240,6 +2238,7 @@ describe('session-start-context: tracker setup directive (Section 3)', { timeout
     seedSetupAgent(path.join(hostileHome, '.claude'));
     fs.mkdirSync(path.join(hostileHome, '.devflow'), { recursive: true });
     fs.writeFileSync(path.join(hostileHome, '.devflow', '.tracker.enabled'), 'jira\n');
+    fs.writeFileSync(path.join(hostileHome, '.devflow', 'manifest.json'), '{}');
 
     const { stdout, exitCode } = run(sessionStart(cleanRoot), hostileHome);
     expect(exitCode).toBe(0);

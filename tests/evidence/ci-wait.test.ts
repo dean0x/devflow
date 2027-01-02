@@ -2540,7 +2540,7 @@ describe('source guards (ci-wait.cjs)', () => {
 
   it('requires only the node built-in it spawns through', () => {
     const requires = [...SOURCE.matchAll(/\brequire\(((?:[^()]|\([^()]*\))*)\)/g)].map(m => m[1])
-    expect(requires).toEqual(["'child_process'"])
+    expect(requires).toEqual(["'child_process'", "'./lib/program-path.cjs'"])
   })
 
   it('carries each design decision at its code site', () => {

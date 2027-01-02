@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { discoverProjectGitRoots } from '../../targets/claude-code/post-install.js';
 import { getGitRoot } from '../../core/git.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
@@ -337,7 +337,7 @@ export async function cleanQueueFiles(
 
 export const memoryCommand = new Command('memory')
   .description('Enable, disable, or clean up working memory (session context preservation)')
-  .option('--enable', 'Enable working memory in every project (a repository can opt out)')
+  .option('--enable', 'Enable working memory in every project (a repository can opt out; not available on Windows)')
   .option('--disable', 'Disable working memory in every project')
   .option('--status', 'Show current state')
   .option('--clear', 'Clean up queue files from projects')
@@ -346,7 +346,7 @@ export const memoryCommand = new Command('memory')
     if (!hasFlag) {
       p.intro(color.bgCyan(color.white(' Working Memory ')));
       p.note(
-        `${color.cyan('devflow memory --enable')}   Enable working memory (every project; a repository can opt out)\n` +
+        `${color.cyan('devflow memory --enable')}   Enable working memory (every project; a repository can opt out; not on Windows)\n` +
         `${color.cyan('devflow memory --disable')}  Disable working memory (every project)\n` +
         `${color.cyan('devflow memory --status')}   Check current state\n` +
         `${color.cyan('devflow memory --clear')}    Clean up queue files`,
@@ -424,32 +424,37 @@ export const memoryCommand = new Command('memory')
     const devflowDir = getDevFlowDirectory();
 
     let settingsContent: string;
-    try {
-      settingsContent = await fs.readFile(settingsPath, 'utf-8');
-    } catch {
-      settingsContent = '{}';
+    if (options.status) {
+      settingsContent = await readSettingsFile(settingsPath).catch(() => '{}');
+    } else {
+      const checkedSettings = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
+      if (!checkedSettings.ok) {
+        p.log.error(checkedSettings.error);
+        process.exitCode = 1;
+        return;
+      }
+      settingsContent = checkedSettings.text ?? '{}';
     }
 
     const limit = limitHere('memory');
 
     if (options.status) {
       if (limit !== null) p.log.info(limit);
-      // D-FEATURES-NARROW-ONLY: the machine switch, the manifest's, is reported
-      // first. The hook count is reported beside it because the hooks are how that
-      // switch takes effect. A repository layer can only narrow it, and says so on
-      // a line of its own — only when it does, so the output is otherwise unchanged.
-      const enabled = await readMachineFeature(devflowDir, 'memory');
-      const count = countMemoryHooks(settingsContent);
-      const total = Object.keys(MEMORY_HOOK_CONFIG).length;
-      if (enabled && count === total) {
-        p.log.info(`Working memory: ${color.green('enabled')} (${total}/${total} hooks)`);
-      } else if (!enabled) {
-        p.log.info(`Working memory: ${color.dim('disabled')}`);
-      } else {
-        p.log.info(
-          `Working memory: ${color.yellow(`enabled, but ${count}/${total} hooks registered`)} — ` +
-          `run ${color.cyan('devflow memory --enable')} to fix`,
-        );
+      // D-FEATURES-NARROW-ONLY: Report the machine switch and hook count only where memory can run.
+      const enabled = limit === null && await readMachineFeature(devflowDir, 'memory');
+      if (limit === null) {
+        const count = countMemoryHooks(settingsContent);
+        const total = Object.keys(MEMORY_HOOK_CONFIG).length;
+        if (enabled && count === total) {
+          p.log.info(`Working memory: ${color.green('enabled')} (${total}/${total} hooks)`);
+        } else if (!enabled) {
+          p.log.info(`Working memory: ${color.dim('disabled')}`);
+        } else {
+          p.log.info(
+            `Working memory: ${color.yellow(`enabled, but ${count}/${total} hooks registered`)} — ` +
+            `run ${color.cyan('devflow memory --enable')} to fix`,
+          );
+        }
       }
       const settingsModule = loadSettingsModule();
       const narrowed = enabled ? narrowedSwitchLabel(settingsModule, { dir: process.cwd() }, 'memory') : null;

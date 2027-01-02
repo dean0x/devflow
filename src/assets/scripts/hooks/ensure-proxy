@@ -29,6 +29,7 @@ SCRIPT_DIR="$(cd "$(/usr/bin/dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/hook-bootstrap" "ensure-proxy"
 
 source "$SCRIPT_DIR/json-parse" || { echo "ensure-proxy: failed to source json-parse" >&2; exit 0; }
+if [ "$_DF_WINDOWS" = "true" ]; then exit 0; fi
 
 INPUT=$(/bin/cat)
 

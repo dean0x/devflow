@@ -26,6 +26,9 @@ import { createDesignCommand } from './cli/commands/design.js';
 import { trackerCommand } from './cli/commands/tracker.js';
 import { gatesCommand } from './cli/commands/gates.js';
 import { archiveCommand, runArchiveCommand } from './cli/commands/archive.js';
+import { useSystemProgramPath } from './core/windows-limits.js';
+
+useSystemProgramPath(process.platform, process.env);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

@@ -2,6 +2,11 @@
 
 const path = require('path');
 
+/** @param {string} text */
+function isWindowsNetworkPath(text, platform = process.platform) {
+  return platform === 'win32' && /^[\\/]{2}/.test(text);
+}
+
 /**
  * Resolve a file path to an absolute path, optionally validating it
  * falls within an allowed root directory.
@@ -16,6 +21,9 @@ function safePath(filePath, allowedRoot) {
   if (filePath.includes('\0')) {
     throw new Error(`Invalid path: contains null byte`);
   }
+  if (isWindowsNetworkPath(filePath)) {
+    throw new Error('Invalid path: network path');
+  }
   const resolved = path.resolve(filePath);
   if (typeof allowedRoot === 'string') {
     const root = path.resolve(allowedRoot);
@@ -26,4 +34,4 @@ function safePath(filePath, allowedRoot) {
   return resolved;
 }
 
-module.exports = { safePath };
+module.exports = { isWindowsNetworkPath, safePath };

@@ -118,12 +118,18 @@ describe('removeManagedDenyList', () => {
     const outcome = await removeManagedDenyList(ROOT, false, managedPath, canAsk);
 
     expect(confirm).toHaveBeenCalledTimes(prompts);
+    if (prompts === 1) {
+      expect(confirm).toHaveBeenCalledWith({
+        message: `Managed settings cleanup requires admin access (${dir}). Use sudo?`,
+        initialValue: true,
+      });
+    }
     expect(outcome).toEqual({ kind: 'failed', path: managedPath });
     expect(describeManagedDenyRemoval(outcome).level).toBe('warn');
     expect(await fs.readFile(managedPath, 'utf-8')).toBe(body);
   });
 
-  it.skipIf(process.getuid?.() === 0)('a permission failure is the `failed` outcome, never a throw', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a permission failure is the `failed` outcome, never a throw', async () => {
     await fs.writeFile(managedPath, JSON.stringify({ permissions: { deny: await templateDeny() } }));
     // A read-only directory: the delete is refused with EACCES, as the real
     // root-owned system directory refuses a non-root user.

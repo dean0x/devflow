@@ -78,6 +78,14 @@ describe('composeScripts', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('copies the program path files for the scripts and status line', async () => {
+    const target = path.join(tmpDir, 'scripts');
+    await composeScripts(target);
+
+    await expect(fs.access(path.join(target, 'lib', 'program-path.cjs'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(target, 'core', 'windows-limits.js'))).resolves.toBeUndefined();
+  });
+
   it('writes a {"type":"module"} package.json to the target', async () => {
     const target = path.join(tmpDir, 'scripts');
     await composeScripts(target);

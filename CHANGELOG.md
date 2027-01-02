@@ -8,11 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **If Devflow cannot read the curation switch, it saves no prompts.**
+
+- **Devflow keeps your settings if it cannot read `settings.json` or the file is not valid JSON.** The command names the file, gives the next step and exits with code 1. On macOS and Linux, save a marked file as UTF-8 without a byte-order mark. Full uninstall and Ambient removal refuse an empty settings file before they save any copies.
+- **Init sets file modes only on its own scripts.** Your files in its scripts folder keep their modes.
+- **On Windows, init reports when it cannot load the selected settings template.** It gives the command to repair the install.
+- **Curation saves nothing if Devflow cannot find or cannot read its own settings.** Working memory also saves nothing if the settings file is there but Devflow cannot read it.
+- **Init stops if it cannot install one of its scripts.** It shows the system error, names the file and exits with code 1.
 - **The session archive works only with Claude Code sessions** — Devflow leaves the store of a stand-alone `archive` as it is. If a store holds sessions of other agents, Devflow turns the archive off for that project and keeps the store. `npx devflow-kit archive --status` shows the cause and the next step.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report that has one extra line before its title.** Before, one extra line above the title made them refuse the report. The saved file starts at the title, and a note shows what was left out.
 - **`/devflow:code-review`, `/devflow:bug-analysis` and `/devflow:research` save a complete report with an extra section after its end line.** The saved report ends at that line. A note names the extra section, and a `.md.cut` file keeps the full reply.
 - **Devflow sets up the session archive in a linked worktree only if its project lists it.** If you moved a worktree by hand, run `git worktree repair <new path>` in the main checkout. `git worktree move` needs no repair.
+- **On Windows, workflow commands can pass temporary files between steps.** Before, a run could lose its branch name, base branch, test plan or shipped issue list. Init sets a temporary folder that Git Bash and Claude Code can both use. The workflow command saves reports without copies from agent hooks.
+  - **Limit:** Git that starts outside Git Bash, for example from an MCP server or the PowerShell tool, stops with an error when it makes a signed commit or shows a diff of a file with a text converter, such as `.rtf`. You lose no data, and the commands work in Git Bash. To use them outside Git Bash too, make a folder such as `C:\Users\Name\claude-tmp`. Then set `"TMPDIR": "C:/Users/Name/claude-tmp"` in `env` of `~/.claude/settings.json`. See [Windows](docs/cli-reference.md#windows).
+- **On Windows, init checks Git Bash before it writes files.** It stops if it cannot find Git Bash, the home paths differ, or the home path has an apostrophe. Init and the hooks accept the same forms of `CLAUDE_CONFIG_DIR`.
+- On Windows, Devflow keeps the UTF-8 byte-order mark when it updates settings. Init also keeps saved choices from a manifest with that mark. Init and `hud --disable` report an error if they cannot update settings.
+- On Windows, memory hooks leave working memory off. Init keeps and reports waiting prompts unless you pass `--no-memory`. It can save long curation prompts without loss of text.
+- On Windows, installed skills use their registered names. Init leaves files that are not UTF-8 unchanged.
+- On Windows, ambient mode works from a project subfolder. `devflow debug --status` shows the log folder that the hooks use.
+- On Windows, devflow starts Git and the GitHub program from the system path only.
+- On Windows, init and uninstall report the path and error if Windows refuses an update lock.
+- On Windows, init tells you how to retry a failed settings update. Uninstall reports failure if it cannot finish a removal you confirmed.
+- On Windows, uninstall completes when the archive folder has no consent file. The safe-delete `rm` function in PowerShell 7 now obeys its options.
+
+### Changed
+
+- On Windows, init adds the deny list to user settings if you request managed settings.
 
 ---
 

@@ -91,11 +91,11 @@ fs.lstat = async (file, ...args) => {
 describe('packaged hashes', () => {
   it('includes deep regular files and the Windows form of packaged prompts', async () => {
     const root = path.join(home.home, 'package');
-    const assets = path.join(root, 'src', 'assets');
+    const assets = path.join(root, 'src', 'assets', 'skills', 'git');
     const compiled = path.join(root, 'dist', ...Array(8).fill('nested'));
     await fs.mkdir(assets, { recursive: true });
     await fs.mkdir(compiled, { recursive: true });
-    const raw = '---\nname: git\n---\nRead skills/devflow:git.\n';
+    const raw = '---\nname: old\n---\nRead skills/devflow:git.\n';
     const windows = '---\nname: devflow:git\n---\nRead skills/devflow.git.\n';
     await fs.writeFile(path.join(assets, 'SKILL.md'), raw);
     await fs.writeFile(path.join(compiled, 'file.bin'), BYTES);

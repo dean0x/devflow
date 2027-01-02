@@ -1714,6 +1714,10 @@ function main(argv, deps = {}) {
 }
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+  }
   const [, , mode, slug] = process.argv;
   Promise.resolve(dispatch(mode, slug, process.argv.length, { helper: __filename })).then((result) => {
     for (const line of result.notices) process.stdout.write(`${line}\n`);

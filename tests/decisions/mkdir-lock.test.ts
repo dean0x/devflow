@@ -1,14 +1,13 @@
 /**
  * acquireMkdirLock (hooks/lib/mkdir-lock.cjs): every wait is bounded by its timeout.
  *
- * A stale lock is broken with rmdir. When the rmdir fails (the lock holds files, or
- * something other than a directory sits at its path), the lock is waited on like a
- * live one, so the call answers false once the timeout passes. The no-wait callers
- * (the ledger move, with a timeout of 0) answer at once instead of spinning.
+ * A stale directory is removed with rmdir. If removal fails or a file is at the
+ * lock path, the call waits and returns false at the time limit. With a timeout
+ * of 0, the call returns false at once.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createRequire } from 'module';
-import * as fs from 'fs';
+import fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ROOT } from './curation-fixtures.js';
@@ -27,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -63,6 +63,35 @@ describe('acquireMkdirLock', () => {
     makeOld(lockDir);
     expect(lock.acquireMkdirLock(lockDir, 0, 1000)).toBe(false);
     expect(fs.readFileSync(lockDir, 'utf8')).toBe('not a lock\n');
+  });
+
+  it('returns false at the time limit when a file blocks the lock on Windows', () => {
+    const lockDir = path.join(dir, '.decisions.lock');
+    fs.writeFileSync(lockDir, 'not a lock\n');
+    makeOld(lockDir);
+    let calls = 0;
+    const remove = vi.spyOn(fs, 'rmdirSync').mockImplementation(() => {
+      // After 100 calls, return a different error to stop a retry loop.
+      throw Object.assign(new Error('Cannot remove a file as a directory'), {
+        code: ++calls <= 100 ? 'ENOENT' : 'ENOTDIR',
+      });
+    });
+
+    const start = Date.now();
+    expect(lock.acquireMkdirLock(lockDir, 200, 1000)).toBe(false);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(200);
+    expect(fs.readFileSync(lockDir, 'utf8')).toBe('not a lock\n');
+    expect(remove).toHaveBeenCalledTimes(0);
+  });
+
+  it('waits for a fresh lock until the time limit', () => {
+    const lockDir = path.join(dir, '.decisions.lock');
+    fs.mkdirSync(lockDir);
+
+    const start = Date.now();
+    expect(lock.acquireMkdirLock(lockDir, 200)).toBe(false);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(200);
+    expect(fs.statSync(lockDir).isDirectory()).toBe(true);
   });
 
   it('waits no longer than its timeout for a stale lock it cannot break', () => {

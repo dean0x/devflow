@@ -74,6 +74,31 @@ function expectSkipped(text: string | RegExp): void {
 const row = (slug: string) => [`  ${slug}`, `    areas:      src/${slug}, test/${slug}`, `    use when:   About ${slug}.`];
 const crlf = (text: string) => text.replaceAll('\n', '\r\n');
 
+describe('knowledge --status', () => {
+  it.each(['win32', 'linux'] as const)('reports the state on %s with the saved switch on', async platform => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    mkdirSync(join(home, '.devflow'));
+    writeFileSync(join(home, '.devflow', 'manifest.json'), '{"features":{"knowledge":true}}');
+    write('a/KNOWLEDGE.md', okf('a'));
+    execFileSync('git', ['init', '-q'], { cwd: checkout });
+    write('../config.json', '{"features":{"knowledge":false}}');
+    execFileSync('git', ['add', '-f', '.devflow/config.json'], { cwd: checkout });
+    try {
+      await knowledgeCommand.parseAsync(['--status'], { from: 'user' });
+      expect(vi.mocked(prompts.log.info).mock.calls.map(([line]) => stripColor(line))).toEqual([
+        platform === 'win32'
+          ? 'The update of feature knowledge does not work on Windows. Feature knowledge stays off.'
+          : 'Status: enabled',
+        'Knowledge bases: 1',
+      ]);
+      expect(prompts.log.warn).toHaveBeenCalledWith(expect.stringContaining('.devflow/config.json'));
+      expect(process.exitCode ?? 0).toBe(0);
+    } finally {
+      knowledgeCommand.setOptionValue('status', undefined);
+    }
+  });
+});
+
 describe('knowledge list (TP-9, TP-17 to TP-21, TP-52)', () => {
   it.each([
     ['legacy', legacy('a'), oldLine('a')],

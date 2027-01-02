@@ -11,6 +11,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import assert from 'node:assert/strict';
 import { execFileSync, execSync, spawnSync } from 'child_process';
 import { createRequire } from 'module';
 import * as fs from 'fs';
@@ -22,9 +23,11 @@ import { useWarmFakeExecutables } from './helpers/warm-fake-executable.js';
 import {
   FIFO_RUN_BOUND_MS,
   FIFO_TEST_TIMEOUT_MS,
+  HOOK_BASH,
   HOOK_RUN_ALLOWANCE_MS,
   NODE_EXEC_STALL_MS,
   makeFifo,
+  onRunPath,
   releaseFifo,
   resolveOnPath,
   spawnWithStdin,
@@ -441,6 +444,105 @@ describe('queue_append_both', () => {
     runWithQueueAppend(`queue_append_both "${tmpDir}" "${mem}" "${tmpDir}" "${curation}" "false" "false" "user" "hi" "1"`);
     expect(fs.existsSync(mem)).toBe(false);
     expect(fs.existsSync(curation)).toBe(false);
+  });
+});
+
+describe('queue row transport by Bash machine type', { timeout: HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS }, () => {
+  const writeFakeExecutable = useWarmFakeExecutables();
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-transport-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function runPrompt(machine: string, parsers: 'both' | 'jq' | 'node', prompt: string, setup = '') {
+    const farm = path.join(tmpDir, 'bin');
+    fs.mkdirSync(farm);
+    for (const tool of ['dirname', 'mkdir', 'wc']) fs.symlinkSync(onRunPath(tool), path.join(farm, tool));
+    const argvLog = path.join(tmpDir, 'argv');
+    const env = sandboxEnv(tmpDir, { PATH: farm, QUEUE_TEST_ARGV: argvLog });
+    for (const name of ['jq', 'node'] as const) {
+      const bin = path.join(farm, name);
+      if (parsers === 'both' || parsers === name) {
+        const target = `QUEUE_TEST_${name.toUpperCase()}`;
+        env[target] = name === 'node' ? process.execPath : onRunPath(name);
+        writeFakeExecutable(bin, `#!/bin/bash\nprintf '%s\\0' '${name}' "$@" >> "$QUEUE_TEST_ARGV"\nexec "$${target}" "$@"\n`);
+        expect(resolveOnPath(name, farm)).toBe(bin);
+      } else {
+        expect(resolveOnPath(name, farm)).toBeUndefined();
+      }
+    }
+
+    for (const name of ['get-mtime', 'curation-lock', 'curation-move', 'git-marker', 'queue-append']) {
+      fs.copyFileSync(path.join(HOOKS_DIR, name), path.join(tmpDir, name));
+    }
+    // Bash owns BASH_VERSINFO. Substitute only its machine text in the copy.
+    const jsonParse = fs.readFileSync(path.join(HOOKS_DIR, 'json-parse'), 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'json-parse'), jsonParse.replace('${BASH_VERSINFO[5]}', machine));
+    const input = path.join(tmpDir, 'prompt');
+    const script = path.join(tmpDir, 'append');
+    const queue = path.join(tmpDir, '.devflow', 'curation', 'queue.jsonl');
+    fs.writeFileSync(input, prompt, 'utf8');
+    fs.writeFileSync(script, withQueueAppend(`
+      IFS= read -r -d '' content < "$2" || :
+      ${setup}
+      queue_append_both "$1" "$1/.devflow/memory/queue.jsonl" "$1" "$3" false true user "$content" 5 session-1
+    `, tmpDir));
+    const run = spawnSync(HOOK_BASH, [script, tmpDir, input, queue], {
+      encoding: 'utf8', env, timeout: HOOK_RUN_ALLOWANCE_MS + NODE_EXEC_STALL_MS,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    const argv = fs.existsSync(argvLog) ? fs.readFileSync(argvLog, 'utf8').split('\0') : [];
+    return { argv, queue };
+  }
+
+  describe.each(['both', 'node'] as const)('Windows with %s', (parsers) => {
+    it.each([
+      ['200,000 characters with accents and an emoji', `café 🚀${'x'.repeat(199_994)}`],
+      ['a leading slash', '/review my work'],
+      ['carriage returns and a trailing newline', 'line one\rline two\r\n'],
+    ])('queues %s without an external prompt argument', (_name, prompt) => {
+      const { argv, queue } = runPrompt('x86_64-pc-msys', parsers, prompt);
+
+      const rows = readJsonl(queue);
+      expect(rows).toHaveLength(1);
+      assert.ok(rows[0]?.content === prompt, 'The queue did not keep the whole prompt.');
+      expect(argv.includes(prompt), 'The prompt must not be an argument.').toBe(false);
+      expect(argv.filter((arg) => arg === 'jq' || arg === 'node')).toEqual(['node']);
+    });
+  });
+
+  it('does not append a row after a failed stdin write on Windows', () => {
+    const { queue } = runPrompt('x86_64-pc-msys', 'node', '/review my work', `
+      printf() {
+        if [ "$1" = '%s' ] && [ "$2" = "$content" ]; then
+          builtin printf '%s' 'partial prompt'
+          return 1
+        fi
+        builtin printf "$@"
+      }
+    `);
+
+    expect(fs.existsSync(queue)).toBe(false);
+  });
+
+  it.each([
+    ['x86_64-pc-msys', 'jq', 'jq'],
+    ['x86_64-pc-linux-gnu', 'both', 'jq'],
+    ['x86_64-pc-linux-gnu', 'node', 'node'],
+    ['arm64-apple-darwin', 'both', 'jq'],
+    ['arm64-apple-darwin', 'node', 'node'],
+  ] as const)('keeps the argument transport on %s with %s', (machine, parsers, builder) => {
+    const prompt = '/review café 🚀\r\n';
+    const { argv, queue } = runPrompt(machine, parsers, prompt);
+
+    expect(fs.readFileSync(queue, 'utf8')).toBe(`${JSON.stringify({ role: 'user', content: prompt, ts: 5 })}\n`);
+    expect(argv.includes(prompt)).toBe(true);
+    expect(argv.filter((arg) => arg === 'jq' || arg === 'node')).toEqual([builder]);
   });
 });
 
@@ -964,8 +1066,7 @@ describe('queue_append_row: the ledger folder follows the creator rule', () => {
  * The budget of every test in the two gate-read groups: one sourced queue-append
  * run plus one node exec that may meet the syspolicyd wait. A repository-layer
  * gate read execs node at most once — the resolver's fold when a repository file
- * can narrow, else the node-backend manifest parse (TP-34 pins it) — and the
- * manifest parse that follows only a failed fold would meet a drained queue. A
+ * can narrow, else the node manifest parse (TP-34 pins it). A
  * machine-layer test on the node backend reads several manifests; every exec
  * after the first meets a drained queue too.
  */
@@ -1006,6 +1107,40 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
   const manifestWith = (features: Record<string, unknown>): string =>
     JSON.stringify({ version: '2.0.0', features });
 
+  it.each([false, true])('leaves both switches off for a manifest with invalid UTF-8 (repository: %s)', (repository) => {
+    const manifest = path.join(tmpDir, 'manifest.json');
+    fs.writeFileSync(manifest, Buffer.concat([Buffer.from('{"features":{"memory":false},"name":"'), Buffer.from([0xff]), Buffer.from('"}')]));
+    if (repository) {
+      fs.mkdirSync(path.join(tmpDir, '.devflow'));
+      fs.writeFileSync(path.join(tmpDir, '.devflow', 'project.json'), '{"features":{"\\u006demory":true}}');
+    }
+    const { stdout, exitCode } = runWithQueueAppend(`
+      _HAS_JQ=false
+      queue_read_gates "${manifest}" "${repository ? tmpDir : ''}"
+      printf '%s %s\\n' "$_QG_MEMORY" "$_QG_CURATION"
+    `);
+    expect(exitCode).toBe(0);
+    expect(stdout.trim()).toBe('false false');
+  });
+
+  it.skipIf(process.platform === 'win32')('leaves both switches off if a repository read needs Node and Node is unavailable', () => {
+    const manifest = path.join(tmpDir, 'manifest.json');
+    fs.writeFileSync(manifest, '{"features":{"memory":true,"curation":true}}');
+    fs.mkdirSync(path.join(tmpDir, '.devflow'));
+    fs.writeFileSync(path.join(tmpDir, '.devflow', 'project.json'), '{"features":{"memory":false}}');
+    for (const tool of ['dirname', 'jq']) fs.symlinkSync(onRunPath(tool), path.join(tmpDir, tool));
+    const script = path.join(tmpDir, 'read-gates');
+    fs.writeFileSync(script, withQueueAppend(`
+      queue_read_gates "$1" "$2"
+      printf '%s %s\\n' "$_QG_MEMORY" "$_QG_CURATION"
+    `));
+    const run = spawnSync(HOOK_BASH, [script, manifest, tmpDir], {
+      env: sandboxEnv(tmpDir, { PATH: tmpDir }), encoding: 'utf8', timeout: HOOK_RUN_ALLOWANCE_MS,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.trim()).toBe('false false');
+  });
+
   for (const backend of [{ name: 'jq', noJq: false }, { name: 'node fallback', noJq: true }]) {
     describe(`${backend.name} backend`, () => {
       const gates = (manifest: Raw) => readGates(manifest, { noJq: backend.noJq });
@@ -1025,26 +1160,32 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
         expect(gates(manifestWith({ memory: false }))).toMatchObject({ memory: 'false', curation: 'true' });
       });
 
-      it('no manifest file → both on (fail-open)', () => {
-        expect(gates(null)).toMatchObject({ memory: 'true', curation: 'true', exitCode: 0 });
-      });
-
-      it('a manifest without the keys → both on (fail-open)', () => {
-        expect(gates(manifestWith({ ambient: true }))).toMatchObject({ memory: 'true', curation: 'true' });
-      });
-
-      it('a manifest with no switch to turn off leaves both switches on', () => {
-        for (const raw of ['[1, 2]', JSON.stringify({ features: 'nope' }), JSON.stringify({ features: [false] })]) {
-          expect(gates(raw), raw).toMatchObject({ memory: 'true', curation: 'true', exitCode: 0 });
-        }
-      });
-
       it.each([
-        '{ not json',
-        '{"features":{"memory":false}',
-        '{"features":{"memory":false}} {}',
-      ])('leaves both switches off (%#)', (raw) => {
-        expect(gates(raw)).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
+        ['missing manifest', null, 'true', 'false'],
+        ['empty manifest', '', 'false', 'false'],
+        ['not JSON', '{ not json', 'false', 'false'],
+        ['cut-off object', '{"features":{"curation":true}', 'false', 'false'],
+        ['trailing comma', '{"features":{},}', 'false', 'false'],
+        ['two documents', '{"features":{"memory":false}} {}', 'false', 'false'],
+        ['top level array', '[1, 2]', 'false', 'false'],
+        ['top level scalar', 'null', 'false', 'false'],
+        ['no switch keys', manifestWith({ ambient: true }), 'true', 'true'],
+        ['features string', '{"features":"\\u0041"}', 'true', 'true'],
+        ['features array', '{"features":[false]}', 'true', 'true'],
+        ['CRLF', ' \r\n{}\r\n', 'true', 'true'],
+        ['byte-order mark and CRLF', '\uFEFF{"features":{"memory":false}}\r\n', 'false', 'true'],
+      ] as const)('%s', (_label, raw, memory, curation) => {
+        expect(gates(raw)).toEqual({ memory, curation, exitCode: 0 });
+      });
+
+      it.skipIf(process.platform === 'win32')('leaves both switches off for a manifest link with no target', () => {
+        fs.symlinkSync(path.join(tmpDir, 'absent.json'), path.join(tmpDir, 'manifest.json'));
+        expect(gates(null)).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
+      });
+
+      it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('leaves both switches off for a manifest without read permission', () => {
+        fs.writeFileSync(path.join(tmpDir, 'manifest.json'), '{}', { mode: 0o000 });
+        expect(gates(null)).toEqual({ memory: 'false', curation: 'false', exitCode: 0 });
       });
 
       it('only an explicit boolean false is the switch (a string "false" is not)', () => {
@@ -1108,8 +1249,7 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
           return { stdout, exitCode, forks };
         };
 
-        // A real manifest carries other `false` values (proxy, compliance.enabled);
-        // they are not switches and must not cost a fork.
+        // Other feature values do not affect these switches.
         const on = probe(JSON.stringify({
           version: '2.0.0',
           features: { ambient: true, memory: true, curation: true, learning: true, proxy: false, compliance: { enabled: false } },
@@ -1133,6 +1273,7 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
     // The pre-#378 signature took the repo config first. A stale
     // `.devflow/config.json` saying false must not switch anything off — and
     // passing its path where the manifest belongs must not either.
+    fs.writeFileSync(path.join(tmpDir, 'manifest.json'), '{}');
     const configPath = path.join(tmpDir, 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({ memory: false, learning: false }));
     const { stdout } = runWithQueueAppend(`
@@ -1151,7 +1292,7 @@ describe('queue_read_gates', { timeout: GATE_READ_TEST_BUDGET_MS }, () => {
     expect(exitCode).toBe(0);
   });
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('leaves both switches off for this directory', () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('leaves both switches off if the manifest parent cannot be entered', () => {
     const manifestPath = path.join(tmpDir, 'manifest.json');
     fs.writeFileSync(manifestPath, '{}');
     fs.chmodSync(tmpDir, 0o600);
@@ -1219,7 +1360,7 @@ describe('queue_read_gates without jq: the manifest read is the resolver machine
 
     expect(gatesFrom(HOOKS_DIR)).toEqual({
       memory: String(resolver.machineSwitchOn(row.manifest, 'memory')),
-      curation: String(resolver.machineSwitchOn(row.manifest, 'curation')),
+      curation: String(row.manifest !== undefined && resolver.machineSwitchOn(row.manifest, 'curation')),
     });
   });
 
@@ -1285,6 +1426,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
       timeout: 60_000, killSignal: 'SIGKILL', stdio: 'pipe',
     });
     git('init', '-q');
+    fs.writeFileSync(manifestPath, '{}');
     const config = path.join(ledger, '.devflow', 'config.json');
     fs.writeFileSync(config, '{"features":{"curation":false,"memory":false}}');
     const script = withQueueAppend(`
@@ -1302,6 +1444,42 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
     fs.writeFileSync(manifestPath, '{"features":{"curation":false}}');
     fs.writeFileSync(config, '{"features":{"curation":true}}');
     expect(read().stdout.trim()).toBe('true false');
+  });
+
+  it('on Windows, the hooks start Git from the system path only', () => {
+    const ledger = path.join(tmpDir, 'ledger');
+    fs.mkdirSync(path.join(ledger, '.devflow'), { recursive: true });
+    const git = spawnSync('git', ['init', '-q', ledger], { encoding: 'utf8', timeout: 60_000 });
+    expect(git.status, git.stderr).toBe(0);
+    fs.writeFileSync(manifestPath, '{}');
+    fs.writeFileSync(path.join(ledger, '.devflow', 'config.json'), '{"features":{"curation":false}}');
+    const preload = path.join(tmpDir, 'check-git.cjs');
+    fs.writeFileSync(preload, `
+Object.defineProperty(process, 'platform', { value: 'win32' });
+for (const key of Object.keys(process.env)) {
+  if (key.toLowerCase() === 'nodefaultcurrentdirectoryinexepath') delete process.env[key];
+}
+const cp = require('node:child_process');
+const spawn = cp.spawnSync;
+cp.spawnSync = (file, args, options) => {
+  if (file === 'git' && args.includes('ls-files')) {
+    const entry = Object.entries(options.env).find(([key]) => key.toLowerCase() === 'nodefaultcurrentdirectoryinexepath');
+    if (entry?.[1] !== '1') return { status: 1, stdout: Buffer.alloc(0) };
+  }
+  return spawn(file, args, options);
+};
+`);
+    const script = withQueueAppend(`
+      DF_LEDGER_ROOT="$2"
+      queue_read_gates "$3" "$4"
+      echo "$_QG_CURATION"
+    `, '$1');
+    const run = spawnSync('bash', ['-c', script, 'read-gates', HOOKS_DIR, ledger, manifestPath, root], {
+      env: { ...sandboxEnv(tmpDir), NODE_OPTIONS: `--require "${preload}"` },
+      encoding: 'utf8', timeout: 60_000,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.trim()).toBe('false');
   });
 
   it('does not queue from a linked worktree when curation is off in the main checkout', () => {
@@ -1364,7 +1542,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
         writeLayers(row);
         expect(gatesAt({ noJq: backend.noJq })).toEqual({
           memory: String(row.expect.memory),
-          curation: String(row.expect.curation),
+          curation: String(row.manifest !== undefined && row.expect.curation),
           exitCode: 0,
         });
       });
@@ -1372,6 +1550,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
   }
 
   it('a symlinked project.json narrows nothing (the parser never follows one)', () => {
+    fs.writeFileSync(manifestPath, '{}');
     const target = path.join(tmpDir, 'elsewhere.json');
     fs.writeFileSync(target, '{"features":{"memory":false,"learning":false}}');
     fs.symlinkSync(target, path.join(root, '.devflow', 'project.json'));
@@ -1379,13 +1558,14 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
   });
 
   it('a directory or FIFO where a file belongs is skipped without blocking', () => {
+    fs.writeFileSync(manifestPath, '{}');
     fs.mkdirSync(path.join(root, '.devflow', 'project.json'));
     execSync(`mkfifo "${path.join(root, '.devflow', 'config.json')}"`);
     expect(gatesAt()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
   });
 
   it('an empty <root> reads no repository file', () => {
-    writeLayers({ manifest: undefined, project: '{"features":{"memory":false}}', personal: null });
+    writeLayers({ manifest: {}, project: '{"features":{"memory":false}}', personal: null });
     const { stdout } = runWithQueueAppend(`
       queue_read_gates "${manifestPath}" ""
       echo "MEMORY=$_QG_MEMORY CURATION=$_QG_CURATION"
@@ -1455,8 +1635,8 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
       describe(`${backend.name} backend`, () => {
         const probe = () => gatesAt({ noJq: backend.noJq, env: shimEnv() });
 
-        it('both switches default to on without a parser when all files are absent', () => {
-          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+        it('only memory defaults to on without a parser when all files are absent', () => {
+          expect(probe()).toEqual({ memory: 'true', curation: 'false', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
 
@@ -1488,7 +1668,7 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
             project: '{"memory":false,"curation":false,"learning":false,"decisions":false,"features":{"knowledge":false,"decisions":false}}',
             personal: '{"memory":false,"features":{"knowledge":false}}',
           });
-          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(probe()).toEqual({ memory: 'true', curation: 'false', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
 
@@ -1523,9 +1703,9 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
           }
         });
 
-        it('a repository file with both keys true: zero forks', () => {
+        it('a repository file cannot turn curation on when the manifest is missing', () => {
           writeLayers({ manifest: undefined, project: '{"version":1,"features":{"curation":true,"learning":true}}', personal: null });
-          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(probe()).toEqual({ memory: 'true', curation: 'false', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
 
@@ -1549,13 +1729,13 @@ describe('queue_read_gates <manifest> <root>: the repository narrows, never wide
           expect(forks()).toEqual(['node']);
         });
 
-        it('an oversize or NUL-cut file: zero forks (the bounded read already knows it is invalid)', () => {
+        it('an oversize or NUL-cut repository file adds no parser call', () => {
           writeLayers({
             manifest: undefined,
             project: '{"features":{"memory":false},"pad":"' + 'x'.repeat(5000) + '"}',
             personal: '{"features":{"learning":false}}\u0000',
           });
-          expect(probe()).toEqual({ memory: 'true', curation: 'true', exitCode: 0 });
+          expect(probe()).toEqual({ memory: 'true', curation: 'false', exitCode: 0 });
           expect(forks()).toEqual([]);
         });
       });

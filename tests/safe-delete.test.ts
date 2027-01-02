@@ -9,6 +9,10 @@ describe('detectPlatform', () => {
     vi.restoreAllMocks();
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('returns macos for darwin', () => {
     vi.stubGlobal('process', { ...process, platform: 'darwin' });
     expect(detectPlatform()).toBe('macos');
@@ -99,6 +103,18 @@ describe('detectShell', () => {
     vi.stubEnv('PSModulePath', '');
     vi.stubEnv('SHELL', '/usr/local/bin/tcsh');
     expect(detectShell()).toBe('unknown');
+  });
+
+  it.each([
+    ['/some/modules', undefined, 'powershell'],
+    ['/some/modules', '/usr/bin/bash', 'powershell'],
+    [undefined, undefined, 'unknown'],
+    [undefined, '/usr/bin/bash', 'unknown'],
+  ])('on Windows with PSModulePath=%s and SHELL=%s returns %s', (modules, shell, expected) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.stubEnv('PSModulePath', modules);
+    vi.stubEnv('SHELL', shell);
+    expect(detectShell()).toBe(expected);
   });
 });
 

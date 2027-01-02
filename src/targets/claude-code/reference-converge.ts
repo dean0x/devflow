@@ -163,6 +163,7 @@ export async function convergeReferences(opts: ConvergeReferencesOptions): Promi
       skillsDir,
       sourceDirOf: async skill => (await resolveSkillSource(skill, devflowDir, opts.packageRoot)).dir,
       ownedElsewhere: ownedByOverlay,
+      warn,
     });
     restored.push(...restoration.restored);
     for (const refusal of restoration.refused) fail(`${refusal.entry} was not restored — ${refusal.reason}`);

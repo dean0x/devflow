@@ -5,7 +5,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { getInstallTarget } from '../../targets/claude-code/install-targets.js';
-import { getAllSkillNames, prefixSkillName, skillFolderName, unprefixSkillName, skillOwners, FEATURE_OWNED_SKILLS, WORKFLOW_FOLDER_NAMES } from '../../core/plugins.js';
+import { getAllSkillNames, skillFolderName, unprefixSkillName, skillOwners, FEATURE_OWNED_SKILLS, WORKFLOW_FOLDER_NAMES } from '../../core/plugins.js';
 import { skillsDir } from '../../core/assets.js';
 import { DEFAULT_ENTRY_CAP, escapeName } from '../../targets/claude-code/install-backup.js';
 import { copyDirectory, validateSkillShadow, type SkillShadowState } from '../../targets/claude-code/installer.js';
@@ -151,8 +151,7 @@ export async function runSkillsAction(
       process.exit(1);
     }
 
-    const prefixedName = prefixSkillName(bareName);
-    const installedSkillDir = path.join(claudeDir, 'skills', prefixedName);
+    const installedSkillDir = path.join(claudeDir, 'skills', skillFolderName(bareName));
     const installed = await dirExists(installedSkillDir);
 
     // A skill outside the current selection is not installed, and that is no
@@ -175,7 +174,7 @@ export async function runSkillsAction(
 
     // Create shadow directory (unprefixed) and copy original as reference backup
     await fs.mkdir(path.join(devflowDir, 'skills'), { recursive: true, mode: 0o700 });
-    await copyDirectory(seedDir, shadowDir);
+    await copyDirectory(seedDir, shadowDir, undefined, undefined, { name: bareName, warn: message => p.log.warn(message) });
 
     p.log.success(`Shadowed ${color.cyan(bareName)}`);
     if (!installed) {

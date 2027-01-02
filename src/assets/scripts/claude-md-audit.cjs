@@ -124,6 +124,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { isWindowsNetworkPath } = require('./hooks/lib/safe-path.cjs');
 
 /** Decimal bytes: an import over this is a file finding. */
 const FILE_THRESHOLD_BYTES = 10000;
@@ -583,6 +584,7 @@ function audit(input) {
 function main(argv, stdout) {
   const [mode, home, stampFile, ...roots] = argv;
   if (mode !== 'hook' || !home || !stampFile) return 2;
+  if (isWindowsNetworkPath(home) || isWindowsNetworkPath(stampFile) || roots.some(root => isWindowsNetworkPath(root))) return 2;
   try {
     const stampText = readStampFile(stampFile);
     const keys = stampText === null ? [] : parseStamp(stampText).keys;

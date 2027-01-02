@@ -1,4 +1,5 @@
-import { promises as fs, writeFileSync, unlinkSync } from 'fs';
+import { promises as fs, realpathSync, writeFileSync, unlinkSync } from 'fs';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'child_process';
 import * as path from 'path';
 import * as p from '@clack/prompts';
@@ -6,7 +7,7 @@ import { getManagedSettingsPath } from './claude-paths.js';
 import { scriptCommand } from './hooks.js';
 import { getInstallTarget, writeTargetSettings } from './install-targets.js';
 import type { Result } from '../../core/evidence-policy.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, readSettingsForUpdate, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { SecurityMode } from '../../core/manifest.js';
 
@@ -1020,13 +1021,12 @@ export async function applyUserSecurityDenyList(
   settingsPath: string,
   currentTemplateDeny: string[],
 ): Promise<string> {
-  let existing: string;
-  try {
-    existing = await fs.readFile(settingsPath, 'utf-8');
-  } catch {
-    existing = '{}';
+  const read = await readSettingsForUpdate(settingsPath);
+  if (!read.ok) {
+    if (read.code === undefined) throw new SyntaxError(read.error);
+    throw Object.assign(new Error(read.error), { code: read.code });
   }
-  const merged = mergeDenyList(existing, currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
+  const merged = mergeDenyList(read.text ?? '{}', currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
   await writeSettingsFileAtomic(settingsPath, merged);
   return merged;
 }
@@ -1051,7 +1051,7 @@ export async function stripUserSecurityDenyList(
 ): Promise<{ removed: string[] } | null> {
   let existing: string;
   try {
-    existing = await fs.readFile(settingsPath, 'utf-8');
+    existing = await readSettingsFile(settingsPath);
   } catch (error: unknown) {
     if (isNodeSystemError(error) && error.code === 'ENOENT') {
       return null;
@@ -1069,6 +1069,85 @@ export async function stripUserSecurityDenyList(
 /** True for a non-null, non-array object literal. */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+interface WindowsTmpdirIO {
+  readonly platform: NodeJS.Platform;
+  readonly env: Readonly<NodeJS.ProcessEnv>;
+  readonly temp: () => string;
+  readonly realpath: (file: string) => string | undefined;
+}
+
+interface WindowsTmpdirEdit {
+  readonly settings: Record<string, unknown>;
+  readonly installed?: string;
+  readonly message?: string;
+}
+
+const WINDOWS_DRIVE_PATH = /^(?:\\\\\?\\)?([A-Z]):[\\/]/i;
+
+function windowsTempPathKey(file: string): string | undefined {
+  const native = file.replace(/^\/([A-Z])(?=\/)/i, '$1:');
+  if (!WINDOWS_DRIVE_PATH.test(native)) return undefined;
+  const drivePath = native.replace(WINDOWS_DRIVE_PATH, '$1:\\');
+  return path.win32.normalize(drivePath).replace(/\\$/, '').toLowerCase();
+}
+
+function isGitBashTempDefault(io: WindowsTmpdirIO, value: string): boolean {
+  if (!io.env.MSYSTEM) return false;
+  const { TMP, TEMP } = io.env;
+  if (!TMP || !TEMP) return false;
+  const real = (file: string) => WINDOWS_DRIVE_PATH.test(file) ? io.realpath(file)?.toLowerCase() : undefined;
+  const tmp = real(TMP);
+  const temp = real(TEMP);
+  // Git Bash exports /tmp or its Windows path with the other temp variables.
+  return (TMP === '/tmp' && TEMP === '/tmp' && value === '/tmp') ||
+    (tmp !== undefined && tmp === temp && (value === '/tmp' || real(value) === temp));
+}
+
+export function configureWindowsTmpdir(settings: Record<string, unknown>, saved: string | undefined, io: WindowsTmpdirIO = {
+  platform: process.platform,
+  env: process.env,
+  temp: tmpdir,
+  realpath: file => {
+    try { return realpathSync.native(file); } catch { return undefined; }
+  },
+}): WindowsTmpdirEdit {
+  if (io.platform !== 'win32') return { settings };
+  if (Object.hasOwn(settings, 'env') && !isPlainObject(settings.env)) {
+    return { settings, message: 'Init did not set TMPDIR. The env block in settings.json is not an object.' };
+  }
+  const env = isPlainObject(settings.env) ? settings.env : {};
+  const temp = io.temp();
+  const long = WINDOWS_DRIVE_PATH.test(temp) ? io.realpath(temp) : temp;
+  const installed = long !== undefined && WINDOWS_DRIVE_PATH.test(long)
+    ? long.replace(WINDOWS_DRIVE_PATH, (_, drive: string) => `/${drive.toLowerCase()}/`).replaceAll('\\', '/')
+    : undefined;
+  // A prior run can leave the exact default before it saves the record.
+  const owned = saved ?? (env.TMPDIR === installed ? installed : undefined);
+  const value = io.env.TMPDIR;
+  const inherited = value && owned !== undefined && windowsTempPathKey(value) === windowsTempPathKey(owned);
+  const keepEnvironment = value && !inherited && !isGitBashTempDefault(io, value);
+  const recorded = keepEnvironment ? saved : owned;
+  const hasOwnValue = Object.keys(env).some(key => key.toUpperCase() === 'TMPDIR' && (key !== 'TMPDIR' || env[key] !== recorded));
+  const withoutOwned = () => removeWindowsTmpdir(settings, saved);
+  if (hasOwnValue) return { settings: withoutOwned(), message: 'Init kept TMPDIR from settings.json.' };
+  if (keepEnvironment) return { settings: withoutOwned(), message: 'Init kept TMPDIR from the environment.' };
+  if (installed === undefined) return {
+    settings: withoutOwned(),
+    message: long === undefined ? 'Init could not find the temporary folder. It did not set TMPDIR.'
+      : 'The temporary folder has no drive letter. Init did not set TMPDIR.',
+  };
+  return { settings: env.TMPDIR === installed ? settings : { ...settings, env: { ...env, TMPDIR: installed } }, installed };
+}
+
+export function removeWindowsTmpdir(settings: Record<string, unknown>, saved: string | undefined): Record<string, unknown> {
+  const env = settings.env;
+  if (saved === undefined || !isPlainObject(env) || env.TMPDIR !== saved) return settings;
+  const { TMPDIR: _tmpdir, ...kept } = env;
+  if (Object.keys(kept).length > 0) return { ...settings, env: kept };
+  const { env: _env, ...rest } = settings;
+  return rest;
 }
 
 /**
@@ -1196,15 +1275,18 @@ export async function installSettings(
     const settingsTemplate = await fs.readFile(sourceSettingsPath, 'utf-8');
     const settingsContent = substituteSettingsTemplate(settingsTemplate, devflowDir);
 
-    let settingsExists = false;
-    try {
-      await fs.access(settingsPath);
-      settingsExists = true;
-    } catch {
-      settingsExists = false;
+    const read = await readSettingsForUpdate(settingsPath);
+    if (!read.ok && read.code !== undefined) throw Object.assign(new Error(read.error), { code: read.code });
+    if (!read.ok || read.text === '') {
+      if (verbose) {
+        p.log.warn(
+          'settings.json could not be parsed — Devflow hooks not added. ' +
+          'Fix the JSON manually and re-run devflow init.',
+        );
+      }
+      return { ok: false, error: { kind: 'unparseable' } };
     }
-
-    if (!settingsExists) {
+    if (read.text === null) {
       await writeTargetSettings(settingsPath, settingsContent);
       if (verbose) {
         p.log.success('Settings configured');
@@ -1213,22 +1295,7 @@ export async function installSettings(
     }
 
     // Settings exist — parse and merge (never overwrite wholesale)
-    let existingParsed: Record<string, unknown>;
-    try {
-      existingParsed = JSON.parse(await fs.readFile(settingsPath, 'utf-8')) as Record<string, unknown>;
-    } catch (cause: unknown) {
-      // Leave an unreadable or invalid file unchanged (D-SETTINGS-1).
-      if (verbose) {
-        p.log.warn(
-          'settings.json could not be parsed — Devflow hooks not added. ' +
-          'Fix the JSON manually and re-run devflow init.',
-        );
-      }
-      return cause instanceof SyntaxError
-        ? { ok: false, error: { kind: 'unparseable' } }
-        : { ok: false, error: { kind: 'failed', cause } };
-    }
-
+    const existingParsed = JSON.parse(read.text) as Record<string, unknown>;
     const templateParsed = JSON.parse(settingsContent) as Record<string, unknown>;
 
     // Merge template into existing (mutates existingParsed in place).

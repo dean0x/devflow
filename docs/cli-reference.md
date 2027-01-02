@@ -14,6 +14,8 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 
 ### Init Options
 
+See [Windows](#windows) for options that do not work on that system.
+
 | Option | Description |
 |--------|-------------|
 | `--plugin <names>` | Comma-separated plugin names (e.g., `implement,code-review`) |
@@ -34,14 +36,14 @@ For a setup with no questions, use `--recommended`. You can add explicit feature
 | `--recommended` | Ask no question. Keep the saved settings and plugins. On a new install, use the defaults and the language plugins that fit the files of the project. The last lines say which plugins are installed and how to change them. |
 | `--advanced` | Show all configuration prompts. Needs an interactive terminal. |
 | `--reset` | Restore factory defaults: ambient mode, curation, and working memory off; feature knowledge on. Pass a feature flag to set a different value. Do not combine with `--plugin` or `--hud-only`: init exits 1 before anything is written. |
-| `--security <user\|managed\|none>` | Security deny list location (default: user) |
+| `--security <user\|managed\|none>` | Deny list location (default: user). On Windows, `managed` uses user settings instead. |
 | `--verbose` | Show detailed output |
 
 ### Install location
 
 Devflow installs machine-wide, into the Claude Code directory and `~/.devflow`:
 
-- The Claude Code directory is `$CLAUDE_CONFIG_DIR` when it is set to an absolute path, else `~/.claude` — the same directory Claude Code itself reads.
+- The Claude Code directory is `$CLAUDE_CONFIG_DIR` when it names an absolute local path. Otherwise, Devflow uses `~/.claude`. See [Windows](#windows) for profile requirements.
 - `~/.devflow` is always the machine root. `DEVFLOW_DIR` is ignored.
 - There is no project-local install. `init --scope local` exits 1 and shows `devflow uninstall --scope local`. This removes an old project-local install, not your machine-wide install. It saves copies under `~/.devflow/install-backups/`.
 
@@ -101,7 +103,7 @@ Devflow works on Windows from the test version 3.40.0-beta.2, with [Git for Wind
 
 Windows does not allow `:` in a folder name. Thus each skill is in `~/.claude/skills/devflow.<name>/`, not in `devflow:<name>`. All names that you type stay the same, for example `/devflow:plan`. If you shadow a skill, you can keep `name: <name>` in its `SKILL.md`: init writes the full name.
 
-These parts do not work on Windows, or only in part. `init` does not offer them there, and a flag such as `init --memory` prints the limit and leaves the part off:
+These parts do not work on Windows, or work only in part. The init wizard omits the options it cannot use. An explicit flag such as `init --memory` reports the limit.
 
 | Part | On Windows |
 |---|---|
@@ -109,8 +111,43 @@ These parts do not work on Windows, or only in part. `init` does not offer them 
 | [Session archive](#session-archive) | Not available. `devflow archive --enable` prints this limit and changes nothing. |
 | [Safe-delete](#safe-delete) | Only in your own PowerShell 7 terminal, not in Windows PowerShell 5.1 and not in Claude Code sessions. `init` does not offer it. To turn it on for your terminal, run `devflow safe-delete --enable`. |
 | [Working memory](#working-memory) | Not available. `devflow memory --enable` prints this limit and changes nothing. |
-| [Feature knowledge](#feature-knowledge) | Devflow does not write or update knowledge bases. Agents can read the bases that your team commits. |
-| Codex usage in the [HUD](#hud-status-line) | Not shown. |
+| [Feature knowledge](#feature-knowledge) | Devflow does not write or update knowledge bases. Agents can read the bases that your team commits. `devflow knowledge list` points to `.devflow/features/index.md`. |
+| Managed [deny list](#security-deny-list) | Not available. If you request managed settings in `init`, it puts the deny list in user settings instead. |
+| Temporary [report copies](commands.md#report-saves) | Agent hooks do not save copies. The workflow command saves the report itself, with the same format checks and result. |
+| Codex, Gemini and Kimi limits in the [HUD](#hud-status-line) | Not shown. |
+
+`init` needs Git Bash. It stops before its first write in these cases:
+
+- **Git Bash is missing.** Install Git for Windows or set `CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe`.
+- **The home paths differ.** Set `HOME` and `USERPROFILE` to the same existing Windows folder. Make sure Git Bash uses that folder too.
+- **The home folder path has an apostrophe.** Use a Windows profile with no apostrophe in its path. Set `HOME` to that profile folder.
+
+Keep the Claude Code configuration folder in your Windows user profile. Devflow accepts a `settings.json` file with a UTF-8 byte-order mark and keeps the mark when it updates the file.
+
+On a full install, `init` sets `env.TMPDIR` in `settings.json` to the resolved Windows temporary folder in Git Bash form, such as `/c/Users/Name/AppData/Local/Temp`. It does not set this value if:
+
+- `env` exists but is not an object.
+- You already set `TMPDIR` in settings or in the environment. Init can replace the Git Bash default or reuse its own previous value.
+- The temporary folder does not resolve to an existing path with a drive letter.
+
+Uninstall removes only the `TMPDIR` value that `init` saved. If you change it, uninstall keeps your value.
+
+This value has a limit for Git that starts outside Git Bash, for example from an MCP server or the PowerShell tool. There, Git stops with an error when it makes a signed commit or shows a diff of a file with a text converter, such as `.rtf`. You lose no data. In Git Bash, the same commands work.
+
+To use these commands outside Git Bash too, set your own temporary folder:
+
+1. Make a folder that is not in the Windows temporary folder, for example `C:\Users\Name\claude-tmp`.
+2. In `~/.claude/settings.json`, change only the value of `TMPDIR` in `env`. Use the drive letter and `/`, and keep the other lines:
+
+   ```json
+   "TMPDIR": "C:/Users/Name/claude-tmp"
+   ```
+
+3. Start Claude Code again.
+
+`init` and `uninstall` keep your value. Do not delete the folder while the value is set: without it, commands that make temporary files fail. Devflow does not empty the folder.
+
+`init` leaves waiting memory prompts in place and reports what it finds. To remove the prompts, run `devflow memory --clear` or pass `--no-memory` to `init`. Without a terminal, `devflow memory --clear` clears all projects it finds.
 
 A project must be on a drive with a letter. The workflow commands refuse a network path such as `\\server\share`.
 
@@ -249,6 +286,8 @@ A full uninstall turns the archive off and keeps each store. See [Uninstall](#un
 
 Version 4.0.0 removes this feature. See [Session Archive](#session-archive).
 
+Working memory does not run on Windows. You can still clear old queues. See [Windows](#windows).
+
 Working memory is off by default on new installs. A standard re-init keeps your choice.
 `devflow init --reset` restores the off default.
 The note has a limit of 8 KB (8,192 bytes). Use one worktree for each parallel session.
@@ -267,14 +306,14 @@ The memory folder of a checkout (`.devflow/memory/`) is paused while git tracks 
 
 | Command | Result |
 |---|---|
-| `npx devflow-kit knowledge list` | List knowledge bases |
+| `npx devflow-kit knowledge list` | List knowledge bases. On Windows, show the path of the index instead. |
 | `npx devflow-kit knowledge --enable` | Enable feature knowledge |
 | `npx devflow-kit knowledge --disable` | Disable feature knowledge |
 | `npx devflow-kit knowledge --status` | Show current status |
 
 `/devflow:plan`, `/devflow:implement`, `/devflow:code-review`, `/devflow:resolve`, `/devflow:self-review` and `/devflow:bug-analysis` end with one line: `Feature knowledge: used a, b; covers changed files but not used: c`. If a name in the second part should have been used, improve the description of that knowledge base.
 
-Run `knowledge list` from the checkout root. It is a bounded devflow reader, not a general Open Knowledge Format (OKF) consumer. It reads legacy and OKF knowledge bases under the bundle root `.devflow/features/`. One bundle can contain both formats. The OKF index uses `* [{areas}]({slug}/KNOWLEDGE.md) - {description}` for each entry. The command uses each knowledge file's frontmatter as the source for its description, even if the index is absent.
+On macOS or Linux, run `knowledge list` from the checkout root. It is a bounded devflow reader, not a general Open Knowledge Format (OKF) consumer. It reads legacy and OKF knowledge bases under the bundle root `.devflow/features/`. One bundle can contain both formats. The OKF index uses `* [{areas}]({slug}/KNOWLEDGE.md) - {description}` for each entry. The command uses each knowledge file's frontmatter as the source for its description, even if the index is absent.
 
 One `Skipped` warning gives counts by reason. It says the list is incomplete if an input exceeds a read limit. `devflow init` installs `~/.devflow/scripts/knowledge-okf.cjs`. The Knowledge agent uses this helper to check and convert the bundle before a write.
 
@@ -562,7 +601,7 @@ The HUD uses the same formula as the tokenmeter forecast, but it needs no tokenm
 
 The forecast needs a quota value from 0% to 100% and a future reset time in epoch seconds. The reset must be no more than eight days away. If `rate_limits` is absent or the week data is absent or invalid, the HUD omits only the forecast. The HUD also omits it for about the first five hours of the quota week.
 
-The HUD shows the weekly Codex quota next to the Claude quota. It also shows the 5-hour Codex quota if your plan has one. When the HUD cache expires, devflow runs `tokenmeter hud` from the path that `devflow init` saves. The cache usually lasts 30 seconds. For readings at least 60 seconds old but less than 10 minutes old, the cache lasts at most 5 seconds.
+On macOS and Linux, the HUD shows the weekly Codex quota next to the Claude quota. It also shows the 5-hour Codex quota if your plan has one. When the HUD cache expires, devflow runs `tokenmeter hud` from the path that `devflow init` saves. The cache usually lasts 30 seconds. For readings at least 60 seconds old but less than 10 minutes old, the cache lasts at most 5 seconds.
 
 The command returns the latest saved data. It does not wait for Codex. A refresh is due at 60 seconds. tokenmeter checks recent Codex session logs in the background. It uses the newest data from the logs or the app server.
 
@@ -576,7 +615,7 @@ npx @dean0x/tokenmeter@0.9.0 config app_server off
 
 A window past its reset time shows `reset`. A reading at least 10 minutes old shows its age, for example `· data 10m old`. If tokenmeter cannot find Codex on `PATH`, log data at least 10 minutes old does not show. If neither source has data, the HUD omits the Codex segment. The Claude quota stays visible when available.
 
-**Gemini and Kimi quotas.** The HUD uses the same `tokenmeter hud` result for these quotas and for Codex. Each provider with a valid reading gets its own row after the capacity line. The order is Gemini, then Kimi. The `Providers:` segment shows routing sign-in state, not quotas.
+**Gemini and Kimi quotas.** These quotas do not show on Windows. The HUD uses the same `tokenmeter hud` result for these quotas and for Codex. Each provider with a valid reading gets its own row after the capacity line. The order is Gemini, then Kimi. The `Providers:` segment shows routing sign-in state, not quotas.
 
 The full row shows a bar, used percent, and reset countdown for each quota window. The labels `5h`, `7d`, and `1mo` mean five hours, one week, and one calendar month. The HUD uses the highest used percent across pools that have not reset for each window. On a tie, it uses the primary pool first, then the provider's pool order. The primary pools are `gemini` for Gemini and `main` for Kimi.
 
@@ -613,7 +652,7 @@ On Windows, a quoted `statusLine` command can point to the Devflow script in thi
 |---|---|
 | `npx devflow-kit security --status` | Show deny list state + entry counts + location |
 | `npx devflow-kit security --enable` | Install deny list (user settings, default) |
-| `npx devflow-kit security --enable --managed` | Install into system managed settings |
+| `npx devflow-kit security --enable --managed` | Install into system managed settings. On Windows, omit `--managed` to use user settings. |
 | `npx devflow-kit security --disable` | Remove the deny list from all locations |
 
 The deny list holds 170 entries: 145 blocked `Bash` operations, such as `sudo`, `mkfs` or a recursive delete of your home folder, and 25 `Read` patterns for files that can hold secrets, such as `.env` and private keys. Claude Code refuses these calls. Init installs the list into your user settings by default.
@@ -622,8 +661,8 @@ The deny list holds 170 entries: 145 blocked `Bash` operations, such as `sudo`, 
 
 | Command | Result |
 |---|---|
-| `npx devflow-kit safe-delete --status` | Show install state (installed/partly installed/outdated/absent/unknown), for your terminal and for Claude Code sessions |
-| `npx devflow-kit safe-delete --enable` | Install the rm -> trash shell function, for your terminal and for Claude Code sessions |
+| `npx devflow-kit safe-delete --status` | Show the install state for your terminal and, on macOS and Linux, for Claude Code sessions |
+| `npx devflow-kit safe-delete --enable` | Install the `rm` function for your terminal and, on macOS and Linux, for Claude Code sessions |
 | `npx devflow-kit safe-delete --disable` | Remove the safe-delete shell function from every startup file that has it |
 
 Claude Code [runs its commands in zsh or bash](https://code.claude.com/docs/en/tools-reference#what-persists-between-commands), also when your login shell is a different one. It reads `~/.zshrc` or `~/.bashrc`. Devflow thus writes the function to the file of your login shell and to the file that Claude Code reads. If your login shell is zsh or bash, this is one file. If you set `CLAUDE_CODE_SHELL` in your shell, Devflow uses that shell. It does not read this variable from the Claude Code settings.
@@ -752,7 +791,7 @@ A direct Validate caller can put one `TEST_COMMAND: <executable> [literal argume
 
 ## External Model Routing (Devflow Proxy)
 
-Route Devflow agent requests through a local relay. The proxy is off by default. Provider modes default to `auto`.
+Route Devflow agent requests through a local relay. The relay does not run on Windows. The proxy is off by default. Provider modes default to `auto`.
 See [provider setup](reference/proxy.md#provider-setup) for relay requirements, sign-in steps, and data recipients.
 
 ```bash

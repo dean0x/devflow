@@ -6,6 +6,7 @@ const path = require('node:path');
 const consent = require('./lib/archive-consent.cjs');
 const runtime = require('./lib/archive-runtime.cjs');
 const setup = require('./lib/archive-setup.cjs');
+const { isWindowsNetworkPath } = require('./hooks/lib/safe-path.cjs');
 const { recordCode, readSelected, retryCleanup, recordStoreBlock } = setup;
 
 const CALL_FAILED = 'ARCHIVE_CALL_FAILED';
@@ -118,9 +119,15 @@ function start(devflowDir, cwd, key) {
   else setupAndRecord(devflowDir, project, grantId);
 }
 
+if (process.platform === 'win32') {
+  try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+  catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+}
+
 // Anchor the machine directory to the same physical HOME as the installed entry.
 const [devflowDir, cwd, key] = process.argv.slice(2);
-if (devflowDir !== undefined && cwd !== undefined && key !== undefined) {
+if (devflowDir !== undefined && cwd !== undefined && key !== undefined
+  && !isWindowsNetworkPath(devflowDir) && !isWindowsNetworkPath(cwd)) {
   let home;
   try { home = fs.realpathSync.native(homedir()); } catch { /* HOME is not usable. */ }
   if (home !== undefined && path.resolve(devflowDir) === path.resolve(homedir(), '.devflow')) {
