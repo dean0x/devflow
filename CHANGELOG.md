@@ -28,7 +28,7 @@ Run `npx devflow-kit@beta init`. It also repairs an install of an earlier versio
 - **`init` keeps and lists copies of files with Devflow names and different content when no install record exists.** If a file exceeds the copy check limits, `init` names it and keeps all complete copies.
 - **`init` stops before it changes the install if it cannot inspect the manifest or the shared skills folder.** It shows the path and error code.
 - **`init` checks each selected skill shadow before it changes the install.** Full and partial installs stop if a shadow uses a file on the Devflow install or removal list.
-- **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries or the name is unknown.
+- **`skills unshadow` removes only the shadow you name.** It stops the search at an exact match. It reports an error if the search exceeds 10,000 entries, or if the name has no shadow and is not a known skill.
 - **`init` names the folder if a selected skill shadow exceeds the copy limits.** It stops before it changes the install.
 - **`init` names the skill and file if it cannot read the compliance skill's shadow.** The rest of the install continues.
 
