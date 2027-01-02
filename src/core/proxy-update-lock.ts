@@ -184,7 +184,8 @@ export function inspectProxyUpdateAdmission(devflowDir: string): 'free' | 'busy'
     const root = fs.lstatSync(devflowDir);
     if (!isOwnDirectory(root)) return isDirectoryOwnedByUser(root) ? 'root-writable' : 'unverified';
     const { kind } = inspect(join(devflowDir, PROXY_UPDATE_LOCK_NAME));
-    return kind === 'unverified' || kind === 'busy' ? kind : 'free';
+    if (kind === 'unverified') return kind;
+    return kind === 'busy' || kind === 'pending' ? 'busy' : 'free';
   } catch (err) {
     return errorCode(err) === 'ENOENT' ? 'free' : 'lock-io';
   }

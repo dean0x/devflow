@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
+  inspectProxyUpdateAdmission,
   peekProxyUpdateLock,
   PROXY_LOCK_EMPTY_AGE_MS,
   PROXY_LOCK_POLL_MS,
@@ -53,6 +54,11 @@ function seedHolder(record: string, mode = 0o600): void {
 function probeFails(code: string): void {
   vi.spyOn(process, 'kill').mockImplementation(() => { throw Object.assign(new Error(), { code }); });
 }
+
+it('reports a new empty lock as busy in the uninstall preview', () => {
+  mkdirSync(lock, { mode: 0o700 });
+  expect(inspectProxyUpdateAdmission(dir)).toBe('busy');
+});
 
 it('replaces a dead holder and releases only its new record', async () => {
   seedHolder(`42 ${token}`);
