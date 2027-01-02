@@ -2108,6 +2108,15 @@ async function repairArchiveForUninstall(ctx: ArchiveContext, plan: ArchiveUnins
   }
   p.log.error(`Could not use the selected archive bundle (${cause}).`);
   for (const key of projects) p.log.info(manualArchiveProjectCleanup(plan.packageSpec, path.dirname(key)));
+  if (ctx.runtime.isWindows()) {
+    const reports = plan.projects.filter(key => inspectArchiveProjectPath(key) === 'gone')
+      .map(key => goneWindowsArchiveStores({ key, root: path.dirname(key) }, ctx.runtime)).filter(report => report !== undefined);
+    for (const report of reports) p.log.info(report);
+    if (reports.length > 0) {
+      p.log.warn(`Keep the consent file at ${archivePathText(plan.consentPath)}. Devflow needs it to find these stores.`);
+      return false;
+    }
+  }
   if (plan.keepsConsent) p.log.warn('If you delete the consent file, recorded refusals are lost. To keep them, first install the selected package version.');
   p.log.info(`After project cleanup, delete ${archivePathText(plan.consentPath)}. Then run devflow uninstall again.`);
   return false;

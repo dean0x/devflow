@@ -5,6 +5,7 @@ import { join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installArchiveBundle, loadArchiveRuntime, resolveArchivePackage } from '../../src/core/archive-bundle.js';
+import * as bundleSource from '../../src/core/archive-bundle.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
 import { loadArchiveSetup } from '../../src/core/archive-setup.js';
 import { scriptsDir } from '../../src/core/assets.js';
@@ -96,9 +97,9 @@ if (command === 'init') {
   console.log('The archive saves your sessions.');
 } else if (command === 'uninstall') {
   appendFileSync(join(homedir(), 'archive-calls'), JSON.stringify([basename(process.cwd()), command, ...args]) + '\\n');
-  if (args.includes('--purge')) {
-    const key = join(process.cwd(), '.git');
-    const anchor = join(key, 'archive-anchor');
+  const key = join(process.cwd(), '.git');
+  const anchor = join(key, 'archive-anchor');
+  if (args.includes('--purge') && existsSync(anchor)) {
     const name = createHash('sha256').update(key.toLowerCase()).digest('hex').slice(0, 32);
     const id = readFileSync(anchor, 'utf8').trim();
     if (!${JSON.stringify([ACTIVE_ID, OLDER_ID])}.includes(id)) throw new Error('Unexpected store ID');
@@ -315,6 +316,17 @@ if (process.argv[2] === ${JSON.stringify(command)}) {
     if (hasActive && anchorKind !== 'line end') expect(purge.stdout).toContain(`Older store that stays: ${active}, 4 bytes.`);
   });
 
+  it('requests purge after yes with no active Windows store', async () => {
+    await installWindowsFixture();
+    const { repo, older } = storeProject();
+    storeAt(older);
+    const purge = cli(repo, ['archive', '--purge', '--project'], { TEST_ARCHIVE_PURGE: '1' }, 'yes\n');
+    expect(purge.status, cliOutput(purge)).toBe(0);
+    expect(purge.stdout).not.toContain('Store for this purge:');
+    expect(fs.readFileSync(join(root, 'archive-calls'), 'utf8').trim()).toBe(JSON.stringify(['Project Checkout', 'uninstall', '--purge']));
+    expect(fs.existsSync(older)).toBe(true);
+  }, 35_000);
+
   it('does not purge a different active Windows store after yes', async () => {
     await installWindowsFixture();
     const { repo, active, older, anchor } = storeProject();
@@ -452,6 +464,26 @@ if (process.argv[2] === ${JSON.stringify(command)}) {
     expect(out).toContain(`To remove the stores, delete ${folder} by hand.`);
     expect(fs.existsSync(active) && fs.existsSync(older)).toBe(true);
     expect(consent().listProjects(devflow)).toMatchObject({ ok: true, value: [[key, expect.anything()]] });
+  }, 35_000);
+
+  it.each(['store', 'unavailable folder'])('keeps consent for a gone project without the package: %s', async kind => {
+    vi.spyOn(bundleSource, 'resolveArchivePackage').mockResolvedValue({ ok: false, error: 'ARCHIVE_PACKAGE_UNAVAILABLE' });
+    const present = storeProject();
+    const gone = storeProject(repository(join(root, 'Other project')));
+    if (kind === 'store') storeAt(gone.older);
+    else {
+      fs.rmdirSync(gone.folder);
+      fs.writeFileSync(gone.folder, '');
+    }
+    fs.renameSync(gone.repo, join(root, 'Moved project'));
+    const uninstall = await uninstallArchive();
+    expect(uninstall.complete).toBe(false);
+    expect(uninstall.output).toContain('Could not use the selected archive bundle');
+    expect(uninstall.output).toContain(`In ${present.repo}, run:`);
+    expect(uninstall.output).toContain(kind === 'store' ? `The store stays: ${gone.older}, 4 bytes.` : `The archive store folder cannot be checked: ${gone.folder}.`);
+    expect(uninstall.output).toContain(`Keep the consent file at ${file}. Devflow needs it to find these stores.`);
+    expect(uninstall.output).not.toContain(`delete ${file}`);
+    expect(consent().listProjects(devflow)).toMatchObject({ ok: true, value: expect.arrayContaining([[gone.key, expect.anything()]]) });
   }, 35_000);
 
   it('shows no store notice after a clone with only a lock file is gone', () => {

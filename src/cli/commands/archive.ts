@@ -536,7 +536,7 @@ async function confirmPurge(ctx: ArchiveContext, project: ArchiveProject): Promi
   const current = retainedArchiveStorePaths(project, ctx.runtime);
   if (current.problem) return problem(ctx, current.problem);
   if (current.find(store => store.active)?.path !== active?.path) return problem(ctx, PURGE_CHANGED);
-  return disableArchive(ctx, project, active !== undefined || selectedBundleProblem(ctx) !== undefined);
+  return disableArchive(ctx, project, true);
 }
 
 const SWITCHES = ['--enable', '--disable', '--status', '--purge'] as const;
