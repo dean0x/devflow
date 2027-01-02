@@ -235,7 +235,7 @@ If neither copy fits, the off choice stays saved. Devflow prints manual steps an
 
 The archive restores the old curation setting from the store. If you deleted the store by hand, remove `features.curation` from `.devflow/config.json` yourself. If the config file changed after setup, the output names the file and the key that you must restore.
 
-Before `--purge --project` asks for a typed yes, it shows the path and size of the shared store. If an active store and an older `.archive/` store both exist, automatic purge keeps the older store.
+Before `--purge --project` asks for a typed yes, it shows the path and size of the Devflow store. If an active store and an older `.archive/` store both exist, purge keeps the older store. If you must delete a store by hand, delete only the Devflow store that you confirmed. Leave all stand-alone stores in place.
 
 To go back to an older version, first run `devflow archive --disable`. Then install that version and run `devflow init`. If you did not run `--disable` first, delete `~/.devflow/archive/consent.json`. That stops Devflow archive work. It does not stop a stand-alone Archive.
 

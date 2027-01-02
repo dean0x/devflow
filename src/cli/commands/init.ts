@@ -7,7 +7,7 @@ import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
 import { getGitRoot } from '../../core/git.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
-import { archiveBundleHold, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle, type ArchivePackage } from '../../core/archive-bundle.js';
+import { archiveBundleHold, loadArchiveRuntime, resolveArchivePackage, updateArchiveBundle, type ArchivePackage, type ArchiveRuntimeModule } from '../../core/archive-bundle.js';
 import { cleanDisabledArchiveProjects, enableArchive, formatArchiveError, loadArchiveContext, recordMachineArchiveOff } from './archive.js';
 import { ARCHIVE_NAME } from './archive-copy.js';
 import {
@@ -910,6 +910,15 @@ export function formatHudOnlySkew(recordedVersion: string | null, runningVersion
     '--hud-only refreshed only the scripts, so run `devflow init` to update the prompts.';
 }
 
+/** A blocked --archive needs a reason even when the saved choice is off. */
+function offArchiveHold(devflowDir: string, runtime: ArchiveRuntimeModule, source: ArchivePackage) {
+  const api = loadArchiveConsent();
+  if (!api.ok) return undefined;
+  const latest = api.value.readConsent(devflowDir);
+  if (!latest.ok || latest.value.kind !== 'valid' || api.value.archiveConsentIsOn(latest.value.consent)) return undefined;
+  return archiveBundleHold(runtime, latest.value.consent.bundle, source.version);
+}
+
 async function refreshArchiveBundle(
   devflowDir: string, warn: (message: string) => void, source?: ArchivePackage, reportOffHold = false,
 ): Promise<boolean> {
@@ -918,17 +927,10 @@ async function refreshArchiveBundle(
     warn(typeof updated.error === 'object' ? formatArchiveError(updated.error) : `Could not update ${ARCHIVE_NAME} (${updated.error}).`);
     return false;
   }
-  let kept = updated.value.kept;
-  const archiveOn = kept !== undefined;
+  const archiveOn = updated.value.kept !== undefined;
   if (!archiveOn && !reportOffHold) return true;
   const runtime = loadArchiveRuntime();
-  if (kept === undefined && source !== undefined && runtime.ok) {
-    const api = loadArchiveConsent();
-    if (!api.ok) return true;
-    const latest = api.value.readConsent(devflowDir);
-    if (!latest.ok || latest.value.kind !== 'valid' || api.value.archiveConsentIsOn(latest.value.consent)) return true;
-    kept = archiveBundleHold(runtime.value, latest.value.consent.bundle, source.version);
-  }
+  const kept = updated.value.kept ?? (source && runtime.ok ? offArchiveHold(devflowDir, runtime.value, source) : undefined);
   if (kept !== undefined) {
     const damaged = runtime.ok && !runtime.value.checkInstalledArchive(devflowDir, kept.saved).ok;
     warn(formatArchiveBundleKept(kept, damaged, archiveOn));

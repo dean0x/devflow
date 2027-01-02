@@ -32,6 +32,7 @@ const MAX_STORE_ENTRIES = 100_000;
 const MAX_STORE_DEPTH = 64;
 const IF_ABSENT = { throwIfNoEntry: false } as const;
 const FORBIDDEN_BY_PROJECT = `Committed project settings do not permit ${ARCHIVE_NAME}.\n`;
+const NO_PURGE_TARGET = `${ARCHIVE_NAME} cannot confirm a store for this purge. Leave all stores in place.`;
 const echo = (raw: string) => describeEchoedValue(raw, MAX_PATH_TEXT);
 const PROCESS_OUTPUT: ArchiveOutput = { out: text => process.stdout.write(text), error: text => process.stderr.write(text) };
 
@@ -71,8 +72,8 @@ function showForgetStep(ctx: ArchiveContext, store: Extract<ArchiveStoreBlock, {
   if (bundleIssue === 'NO_BUNDLE') cause = 'No archive bundle is selected.';
   else if (bundleIssue !== undefined) cause = 'The selected archive bundle is not available.';
   else if (store.forgetProblem === 'anchor') cause = 'The store has no matching archive anchor.';
-  else if (store.forgetProblem === 'session-id') cause = 'The archive does not accept all these session names.';
-  else if (store.forgetId === undefined) cause = 'The archive cannot use this store for forget.';
+  else if (store.forgetProblem === 'session-id') cause = `${ARCHIVE_NAME} does not accept all these session names.`;
+  else if (store.forgetId === undefined) cause = `${ARCHIVE_NAME} cannot use this store for forget.`;
   else {
     ctx.out(`To turn on ${ARCHIVE_NAME} here, remove each of these sessions first.\n` +
       `For example, run \`npx devflow-kit archive forget ${store.forgetId}\`.\n` +
@@ -85,20 +86,20 @@ function showForgetStep(ctx: ArchiveContext, store: Extract<ArchiveStoreBlock, {
 function showArchiveStoreBlock(ctx: ArchiveContext, store: ArchiveStoreBlock, fromStatus = false): void {
   switch (store.kind) {
     case 'stand-alone':
-      ctx.out(`This project uses the stand-alone archive. Devflow leaves it as it is. (${store.code})\n`);
+      ctx.out(`This project uses the stand-alone archive. ${ARCHIVE_NAME} leaves it as it is. (${store.code})\n`);
       if (fromStatus) ctx.out('Use its existing setup in this project.\n');
       break;
     case 'store-unavailable':
       if (store.format) {
-        ctx.out(`This version cannot read the archive store format. DevFlow leaves the store as it is. (${store.code})\n`);
+        ctx.out(`This version of ${ARCHIVE_NAME} cannot read the store format. It leaves the store as it is. (${store.code})\n`);
         ctx.out('Check the store. To update DevFlow: npx devflow-kit@latest init\n');
         return;
       }
-      ctx.out(`Devflow cannot check the archive store. It leaves the store as it is. (${store.code})\n`);
+      ctx.out(`${ARCHIVE_NAME} cannot check the archive store. It leaves the store as it is. (${store.code})\n`);
       if (fromStatus) ctx.out('Check the archive store. Then run devflow archive --status again.\n');
       break;
     case 'other-sessions':
-      ctx.out(`This store holds sessions of other agents. Devflow keeps the store. (${store.code})\n`);
+      ctx.out(`This store holds sessions of other agents. ${ARCHIVE_NAME} keeps the store. (${store.code})\n`);
       showForgetStep(ctx, store);
       return;
     default: {
@@ -438,14 +439,17 @@ export function manualArchiveProjectCleanup(root: string, consentFile: string, v
     'If a local entry still points to the old DevFlow `archive.mjs` script, run `claude mcp remove archive -s local`.';
 }
 
-function purgeByHand(ctx: ArchiveContext, project: ArchiveProject): 1 {
-  const paths = retainedArchiveStorePaths(project);
-  const destinations = paths.length === 0 ? [join(project.key, 'archive-store')] : paths;
-  const store = destinations.length === 1 ? 'the store' : 'the stores';
-  return problem(ctx, `${ARCHIVE_NAME} is not installed; delete ${store} at ${destinations.map(echo).join(' and ')} by hand.`);
+function purgeByHand(ctx: ArchiveContext, project: ArchiveProject, confirmedPath: string | undefined, manual?: string): 1 {
+  if (confirmedPath === undefined || retainedArchiveStorePaths(project)[0] !== confirmedPath ||
+      !ctx.setup.isManagedPurgeTarget(project, confirmedPath)) {
+    return problem(ctx, NO_PURGE_TARGET);
+  }
+  if (manual !== undefined) ctx.out(`${manual}\n`);
+  return problem(ctx, `${ARCHIVE_NAME} could not complete the purge. Delete only the store at ${echo(confirmedPath)} by hand.`);
 }
 
 export interface ArchiveDisableOptions {
+  readonly confirmedPurgePath?: string;
   readonly purgeProjects?: ReadonlySet<string>;
   /** Full uninstall sets this. It replaces the line for a store that stays. */
   readonly retainedStoreMessage?: (store: RetainedArchiveStore) => string;
@@ -540,7 +544,7 @@ async function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options
   if (project.value.key !== key) return problem(ctx, `Archive cleanup refused a different project at ${echo(root)}.`);
   const store = ctx.setup.checkArchiveCleanupStore(project.value, purge);
   const reportStores = (stores = retainedArchiveStores(project.value)) => {
-    const storeStays = options.retainedStoreMessage ?? (store === 'stand-alone'
+    const storeStays = options.retainedStoreMessage ?? (purge || store === 'stand-alone'
       ? (retained: RetainedArchiveStore) => `The store stays: ${formatArchiveStore(retained)}.` : storeStaysAfterDisable);
     for (const store of stores) ctx.out(`${storeStays(store)}\n`);
   };
@@ -562,9 +566,13 @@ async function cleanup(ctx: ArchiveContext, key: string, purge: boolean, options
     return finish();
   }
   const version = await selectCleanupVersion(ctx, saved, store, packaged);
-  if (!version.ok && purge && options.retainedStoreMessage === undefined) {
-    ctx.out(`${await manual()}\n`);
-    return purgeByHand(ctx, project.value);
+  if (purge && options.retainedStoreMessage === undefined) {
+    if (!version.ok && options.confirmedPurgePath !== undefined) {
+      return purgeByHand(ctx, project.value, options.confirmedPurgePath, await manual());
+    }
+    if (options.confirmedPurgePath !== retainedArchiveStorePaths(project.value)[0]) {
+      return problem(ctx, NO_PURGE_TARGET);
+    }
   }
   if (store === 'unavailable') return failed('DevFlow cannot check the archive store (ARCHIVE_NEEDS_UPDATE).');
   if (!version.ok) return failed(version.reason);
@@ -611,7 +619,7 @@ export async function disableArchive(
   } else {
     const change = ctx.consent.projectOff(ctx.dir, project.key);
     if (!(purge && !change.ok && change.error === 'INVALID_CONSENT') && !showChange(ctx, change)) return 1;
-    if (!change.ok) return purgeByHand(ctx, project);
+    if (!change.ok) return purgeByHand(ctx, project, options.confirmedPurgePath);
   }
   return await cleanDisabledArchiveProjects(ctx, options, project, purge);
 }
@@ -679,18 +687,22 @@ async function status(ctx: ArchiveContext, projectOnly: boolean): Promise<number
   return showRun(ctx, ctx.setup.runArchiveEntry(ctx.dir, project.value.root, ['curation', 'status']));
 }
 
-async function confirmPurge(ctx: ArchiveContext, project: ArchiveProject): Promise<boolean> {
-  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return false;
+async function confirmPurge(ctx: ArchiveContext, project: ArchiveProject): Promise<ArchiveDisableOptions | undefined> {
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return undefined;
   const [path, older] = retainedArchiveStorePaths(project);
+  const managed = path !== undefined && ctx.setup.isManagedPurgeTarget(project, path);
   if (path === undefined) ctx.out('No archive store was found.\n');
+  else if (!managed) ctx.out('The store stays.\n');
   else {
     ctx.out(`Store for this purge: ${formatArchiveStore({ path, size: measureStore(path) })}. All worktrees of this clone share it.\n`);
     if (older !== undefined) ctx.out('The older store in .archive/ stays.\n');
   }
   const input = createInterface({ input: process.stdin, output: process.stdout, terminal: false });
-  const action = path === undefined ? 'continue archive cleanup' : 'delete the archive store';
-  try { return await input.question(`To ${action}, type yes: `) === 'yes'; }
-  catch { return false; }
+  const action = managed ? 'delete the archive store' : 'continue archive cleanup';
+  try {
+    if (await input.question(`To ${action}, type yes: `) !== 'yes') return undefined;
+    return managed ? { confirmedPurgePath: path } : {};
+  } catch { return undefined; }
   finally { input.close(); }
 }
 
@@ -721,8 +733,9 @@ export async function runArchiveCommand(args: readonly string[], cwd = process.c
   const project = ctx.setup.resolveArchiveProject(cwd);
   if (!project.ok) return noProject(ctx, project.error);
   if (action !== '--purge') return disableArchive(ctx, project.value);
-  if (!(await confirmPurge(ctx, project.value))) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
-  return disableArchive(ctx, project.value, true);
+  const confirmation = await confirmPurge(ctx, project.value);
+  if (!confirmation) return problem(ctx, 'The archive store stays. Purge needs a terminal and a typed yes.');
+  return disableArchive(ctx, project.value, true, confirmation);
 }
 
 export const archiveCommand = new Command('archive')

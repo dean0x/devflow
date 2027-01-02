@@ -376,6 +376,15 @@ function activeArchiveStore(project, purge = false) {
   return NO_STORE_RECORD;
 }
 
+/** A manual purge needs only the selected record. An older store also needs its anchor. */
+function isManagedPurgeTarget(project, dir) {
+  try {
+    const store = dir === path.join(project.key, 'archive-store')
+      ? inspectArchiveStore(dir, false) : activeArchiveStore(project, true);
+    return store.kind === 'managed' && store.dir === dir;
+  } catch { return false; }
+}
+
 function sameManagedStore(store, current) {
   return current.kind === 'managed' && current.dir === store.dir && current.id === store.id &&
     sameFile(current.before, store.before) && sameFile(current.identity, store.identity);
@@ -658,6 +667,6 @@ function recordStoreBlock(devflowDir, project, store, grantId) {
 
 module.exports = {
   resolveArchiveProject, readArchiveProjectPolicy, checkArchiveProjectPolicy, checkArchiveStore, runArchiveEntry, diagnoseArchiveProject,
-  setupArchiveProject, uninstallArchiveProject, checkArchiveCleanupStore, checkArchiveCleanupLauncher, listArchiveSetupMarkers,
+  setupArchiveProject, uninstallArchiveProject, isManagedPurgeTarget, checkArchiveCleanupStore, checkArchiveCleanupLauncher, listArchiveSetupMarkers,
   recordCode, readArchiveNotice, readSelected, retryCleanup, recordStoreBlock,
 };

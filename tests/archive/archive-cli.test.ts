@@ -362,7 +362,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
 
     ok(result);
     expect(out(result)).toContain('ARCHIVE_NEEDS_UPDATE');
-    expect(out(result)).toContain('This project uses the stand-alone archive. Devflow leaves it as it is.');
+    expect(out(result)).toContain('This project uses the stand-alone archive. Unified long-term memory leaves it as it is.');
     expect(calls()).toEqual([]);
   });
 
@@ -590,7 +590,7 @@ esac
     const result = archive(...args);
 
     expect(result.status).toBe(1);
-    expect(out(result)).toContain('Devflow cannot check the archive store.');
+    expect(out(result)).toContain('Unified long-term memory cannot check the archive store.');
   });
 
   it.each([
@@ -1211,6 +1211,70 @@ esac
     expect(existsSync(join(repo, '.git', 'archive-store'))).toBe(false);
   });
 
+  it.each(['newer store format', 'invalid consent'])('limits manual purge to the confirmed store with %s', condition => {
+    ok(archive(...yes));
+    const store = join(key(), 'archive-store');
+    const legacy = join(repo, '.archive');
+    mkdirSync(legacy);
+    writeFileSync(join(legacy, 'project.json'), JSON.stringify(PROJECT_RECORD));
+    if (condition === 'invalid consent') writeFileSync(consentFile, '{}');
+    else writeStoreFormat(2);
+
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
+
+    expect(result.status).toBe(1);
+    expect(result.stdout.split('type yes: ')[0]).toContain(`Store for this purge: ${store},`);
+    expect(result.stdout).toContain('The older store in .archive/ stays.');
+    expect(result.stderr).toBe(`Unified long-term memory could not complete the purge. Delete only the store at ${store} by hand.\n`);
+    expect(readFileSync(join(legacy, 'project.json'), 'utf8')).toBe(JSON.stringify(PROJECT_RECORD));
+  });
+
+  it.each(['managed', 'no anchor', 'stand-alone'])('checks the only older store before manual purge (%s)', kind => {
+    const older = join(repo, '.archive');
+    mkdirSync(older);
+    writeFileSync(join(older, 'project.json'), kind === 'stand-alone' ? JSON.stringify(PROJECT_RECORD) : MANAGED_RECORD);
+    if (kind !== 'no anchor') writeFileSync(join(key(), 'archive-anchor'), PROJECT_RECORD.project_id, { mode: 0o600 });
+
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
+
+    expect(result.status).toBe(kind === 'stand-alone' ? 0 : 1);
+    if (kind === 'managed') expect(result.stderr).toContain(`Delete only the store at ${older} by hand.`);
+    else expect(out(result)).not.toMatch(/delete .*store/i);
+    expect(calls()).toEqual([]);
+    expect(existsSync(join(older, 'project.json'))).toBe(true);
+  });
+
+  it('does not suggest deletion if the confirmed store becomes stand-alone', () => {
+    ok(archive(...yes));
+    writeStoreFormat(2);
+    const record = join(key(), 'archive-store', 'project.json');
+    const before = calls();
+
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n', recordAtResolution: record });
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('Store for this purge:');
+    expect(result.stderr).toContain('Leave all stores in place.');
+    expect(result.stderr).not.toContain('by hand');
+    expect(result.stdout).not.toContain(' uninstall');
+    expect(calls()).toEqual(before);
+  });
+
+  it('keeps the only stand-alone store when the consent file is invalid', () => {
+    ok(archive(...yes));
+    const store = writeStore(false);
+    writeFileSync(consentFile, '{}');
+    const before = calls();
+
+    const result = archiveWith(purge, { terminal: true, input: 'yes\n' });
+
+    expect(result.status).toBe(1);
+    expect(out(result)).toContain('Leave all stores in place.');
+    expect(out(result)).not.toMatch(/delete .*store/i);
+    expect(calls()).toEqual(before);
+    expect(readFileSync(join(store, 'data'), 'utf8')).toBe('1234567');
+  });
+
   it.each(['missing consent', 'invalid consent', 'missing bin'])('gives manual purge instructions with %s', condition => {
     ok(archive(...yes));
     const store = join(repo, '.git', 'archive-store');
@@ -1222,7 +1286,7 @@ esac
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('on');
     const result = archiveWith(purge, { terminal: true, input: 'yes\n', runtime: 'missing' });
     expect(result.status).toBe(1);
-    expect(result.stderr).toBe(`Unified long-term memory is not installed; delete the store at ${store} by hand.\n`);
+    expect(result.stderr).toBe(`Unified long-term memory could not complete the purge. Delete only the store at ${store} by hand.\n`);
     if (condition === 'missing bin') expect(stored().projects[join(repo, '.git')]?.state).toBe('no');
     expect(readFileSync(join(store, 'data'), 'utf8')).toBe('1234567');
     expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
