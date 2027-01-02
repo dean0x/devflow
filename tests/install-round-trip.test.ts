@@ -730,14 +730,9 @@ describe('an install that stopped in the middle', () => {
 
     const failed = devflow('init', '--recommended');
     expect(failed.code, failed.out).toBe(1);
-    if (process.platform === 'win32') {
-      expect(failed.out).toContain('The install is not complete.');
-      expect(failed.out).toContain('npx devflow-kit init');
-      expect(failed.out).toContain('npx devflow-kit uninstall');
-    } else {
-      expect(failed.out).toContain('Installation failed');
-      expect(failed.out).not.toContain('The install is not complete.');
-    }
+    expect(failed.out).toContain('The install is not complete.');
+    expect(failed.out).toContain('npx devflow-kit init');
+    expect(failed.out).toContain('npx devflow-kit uninstall');
 
     rmSync(blocker);
     devflowOk('init', '--recommended');

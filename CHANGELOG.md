@@ -28,7 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - On Windows, init adds the deny list to user settings if you request managed settings.
-- Compared with 3.40.0-beta.1 and 3.40.0-beta.2, the repair instructions after an interrupted install now appear only on Windows.
 
 ---
 

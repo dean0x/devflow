@@ -2185,7 +2185,7 @@ export const initCommand = new Command('init')
     } catch (error) {
       s.stop('Installation failed');
       p.log.error(`${error}`);
-      if (process.platform === 'win32') p.log.info(INCOMPLETE_INSTALL_HELP);
+      p.log.info(INCOMPLETE_INSTALL_HELP);
       // A file the install moved aside before it failed is named now: nothing runs after the exit.
       backupReport.print();
       process.exit(1);
