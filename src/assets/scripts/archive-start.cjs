@@ -1,19 +1,13 @@
 'use strict';
 
 const fs = require('node:fs');
-const { randomUUID } = require('node:crypto');
 const { homedir } = require('node:os');
 const path = require('node:path');
 const consent = require('./lib/archive-consent.cjs');
 const runtime = require('./lib/archive-runtime.cjs');
 const setup = require('./lib/archive-setup.cjs');
-const { readBoundedRegularFile } = require('./lib/project-config.cjs');
+const { recordCode, readSelected, retryCleanup, recordStoreBlock } = setup;
 
-const NOTICE_FILE = 'devflow-archive-code';
-const CLEANUP_FILE = 'devflow-archive-cleanup';
-const CLEANUP_PENDING = 'ARCHIVE_CLEANUP_PENDING';
-const CODE = /^[A-Z_]{1,40}(?![\s\S])/u;
-const IF_ABSENT = { throwIfNoEntry: false };
 const CALL_FAILED = 'ARCHIVE_CALL_FAILED';
 
 function diagnose(devflowDir, project) {
@@ -22,55 +16,6 @@ function diagnose(devflowDir, project) {
   if (run.status !== 0 || run.code === 'GIT_FAILED') return { archive, code: run.code ?? CALL_FAILED };
   if (archive === undefined || curator === undefined) return { code: 'NO_ANSWER' };
   return { archive, code: archive === 'ok' ? curator : archive };
-}
-
-/** Publish a private record in the common Git directory. */
-function writeMarker(key, name, value) {
-  const target = path.join(key, name);
-  let temp;
-  try {
-    if (!fs.lstatSync(key).isDirectory() || fs.realpathSync.native(key) !== key) return;
-    const before = fs.lstatSync(target, IF_ABSENT);
-    if (before !== undefined && !before.isFile()) return;
-    if (value === undefined) {
-      if (before !== undefined) fs.unlinkSync(target);
-      return;
-    }
-    const next = `${target}.${randomUUID()}.tmp`;
-    const fd = fs.openSync(next, 'wx', 0o600);
-    temp = next;
-    try {
-      fs.fchmodSync(fd, 0o600);
-      fs.writeFileSync(fd, value);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(temp, target);
-    temp = undefined;
-  } catch {
-    // A blocked marker does not change consent or the module setup.
-  } finally {
-    if (temp !== undefined) {
-      try { fs.unlinkSync(temp); } catch { /* The temp file is gone or blocked. */ }
-    }
-  }
-}
-
-function recordCode(key, code) {
-  if (code === 'LOCK_BUSY') return;
-  if (code === 'ok' || CODE.test(code)) writeMarker(key, NOTICE_FILE, code === 'ok' ? undefined : `${code}\n`);
-  if (code !== CLEANUP_PENDING) writeMarker(key, CLEANUP_FILE);
-}
-
-function readMarker(key, name, maxBytes) {
-  const result = readBoundedRegularFile(path.join(key, name), maxBytes, false,
-    stat => stat.uid === process.getuid?.() && stat.nlink === 1 && (stat.mode & 0o7777) === 0o600);
-  return result.kind === 'ok' ? result.bytes.toString('utf8') : undefined;
-}
-
-function readSelected(devflowDir) {
-  const selected = consent.readConsent(devflowDir);
-  return selected.ok && selected.value.kind === 'valid' ? selected.value.consent : undefined;
 }
 
 /** Read the consent file again: an off can come at any time during a setup. */
@@ -90,55 +35,6 @@ function finish(devflowDir, project, code) {
     setup.uninstallArchiveProject(devflowDir, project);
     recordCode(project.key, 'ok');
   }
-}
-
-function cleanupHooks(devflowDir, project, intent) {
-  const entry = readSelected(devflowDir)?.projects[project.key];
-  if (entry?.state !== 'no' || !intent.startsWith(`${entry.id}\n`)) return;
-  const run = setup.uninstallArchiveProject(devflowDir, project);
-  if (run.status === 0) {
-    recordCode(project.key, 'ARCHIVE_OTHER_SESSIONS');
-  } else {
-    writeMarker(project.key, CLEANUP_FILE, intent);
-    recordCode(project.key, CLEANUP_PENDING);
-  }
-}
-
-function retryCleanup(devflowDir, project, entry) {
-  const { key } = project;
-  const intent = readMarker(key, CLEANUP_FILE, 194);
-  if (intent === undefined || !intent.startsWith(`${entry.id}\n`)) { recordCode(key, 'ok'); return; }
-  let storeId;
-  const current = setup.checkArchiveStore(project, undefined, id => { storeId = id; });
-  if (current.kind === 'stand-alone') { recordCode(key, current.code); return; }
-  if (current.kind === 'store-unavailable' || (current.kind === 'other-sessions' && storeId === undefined)) return;
-  if (storeId === undefined || intent !== `${entry.id}\n${storeId}\n`) { recordCode(key, 'ok'); return; }
-  cleanupHooks(devflowDir, project, intent);
-}
-
-function recordStoreBlock(devflowDir, project, store, grantId) {
-  const { key } = project;
-  if (store.kind !== 'other-sessions') {
-    if (grantId !== undefined) {
-      const change = consent.projectOff(devflowDir, key, { expectedGrantId: grantId });
-      if (!change.ok) { recordCode(key, change.error); return; }
-    }
-    recordCode(key, store.code);
-    return;
-  }
-  const change = consent.projectOff(devflowDir, key, { expectedGrantId: grantId });
-  if (!change.ok) { recordCode(key, change.error); return; }
-  if (grantId !== undefined && !change.value.changed) return;
-  if (store.storeId === undefined) { recordCode(key, store.code); return; }
-  const entry = readSelected(devflowDir)?.projects[key];
-  let storeId;
-  const current = setup.checkArchiveStore(project, undefined, id => { storeId = id; });
-  if (current.kind === 'stand-alone' || current.kind === 'store-unavailable') {
-    recordCode(key, current.code);
-    return;
-  }
-  if (entry?.state === 'no' && storeId === store.storeId) cleanupHooks(devflowDir, project, `${entry.id}\n${storeId}\n`);
-  else recordCode(key, store.code);
 }
 
 function setupAndRecord(devflowDir, project, grantId) {
@@ -169,8 +65,8 @@ function start(devflowDir, cwd, key) {
   const entry = selected?.projects[key];
   if (selected === undefined || (entry === undefined ? !selected.all : !consent.projectHasConsent(selected, key))) {
     if (entry?.state === 'no') {
-      const notice = readMarker(key, NOTICE_FILE, 41);
-      if (notice === `${CLEANUP_PENDING}\n`) { retryCleanup(devflowDir, project, entry); return; }
+      const notice = setup.readArchiveNotice(key);
+      if (notice === 'ARCHIVE_CLEANUP_PENDING\n') { retryCleanup(devflowDir, project, entry); return; }
       if (notice === 'ARCHIVE_OTHER_SESSIONS\n') {
         const current = setup.checkArchiveStore(project);
         if (current.kind === 'other-sessions' && current.storeId === undefined) return;

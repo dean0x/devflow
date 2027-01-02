@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, writeFileSync } from 'node:fs';
 import Module, { registerHooks } from 'node:module';
 import { dirname } from 'node:path';
 
@@ -19,6 +19,18 @@ Module._resolveFilename = function (specifier, ...args) {
   }
   return TEST_ARCHIVE_MANIFEST;
 };
+
+if (process.env.TEST_ARCHIVE_LATE_SESSION) {
+  const write = fs.writeFileSync;
+  fs.writeFileSync = (file, ...args) => {
+    write(file, ...args);
+    if (typeof file !== 'string' || !file.startsWith(`${process.env.HOME}/.devflow/archive/setup.`)) return;
+    const stem = process.env.TEST_ARCHIVE_LATE_SESSION;
+    mkdirSync(dirname(stem), { recursive: true });
+    write(`${stem}.jsonl`, 'Other session');
+    write(`${stem}.agent.json`, '{}');
+  };
+}
 
 registerHooks({
   resolve(specifier, context, nextResolve) {

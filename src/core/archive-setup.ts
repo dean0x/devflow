@@ -17,7 +17,13 @@ export interface ArchiveRun {
 
 export type ArchiveStoreBlock =
   | { readonly kind: 'stand-alone' | 'store-unavailable'; readonly code: 'ARCHIVE_NEEDS_UPDATE' }
-  | { readonly kind: 'other-sessions'; readonly code: 'ARCHIVE_OTHER_SESSIONS'; readonly storeId?: string };
+  | {
+    readonly kind: 'other-sessions';
+    readonly code: 'ARCHIVE_OTHER_SESSIONS';
+    readonly storeId?: string;
+    readonly forgetId?: string;
+    readonly forgetProblem?: 'anchor' | 'session-id';
+  };
 
 export type ArchiveStoreCheck = { readonly kind: 'ready' } | ArchiveStoreBlock;
 
@@ -43,6 +49,7 @@ export interface ArchiveSetupModule {
   resolveArchiveProject(cwd: string): Result<ArchiveProject, 'NO_PROJECT' | 'GIT_FAILED'>;
   readArchiveProjectPolicy(project: ArchiveProject): Result<'allowed' | 'forbidden', 'GIT_FAILED' | 'PROJECT_CONFIG_INVALID'>;
   checkArchiveStore(project: ArchiveProject, maxSessionEntries?: number): ArchiveStoreCheck;
+  recordStoreBlock(devflowDir: string, project: ArchiveProject, store: ArchiveStoreBlock, grantId?: string): string | undefined;
   runArchiveEntry(devflowDir: string, cwd: string, argv: readonly string[]): ArchiveRun;
   diagnoseArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveDoctor;
   setupArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveSetupResult;
@@ -55,7 +62,7 @@ export interface ArchiveSetupModule {
 const SURFACE = {
   resolveArchiveProject: 'function', readArchiveProjectPolicy: 'function', checkArchiveStore: 'function', runArchiveEntry: 'function',
   diagnoseArchiveProject: 'function', setupArchiveProject: 'function', uninstallArchiveProject: 'function',
-  listArchiveSetupMarkers: 'function',
+  listArchiveSetupMarkers: 'function', recordStoreBlock: 'function',
 } as const satisfies Record<keyof ArchiveSetupModule, SurfaceKind>;
 
 export function loadArchiveSetup(dir = scriptsDir()): Result<ArchiveSetupModule, EvidencePolicyLoadError> {
