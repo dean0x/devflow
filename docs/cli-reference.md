@@ -239,6 +239,7 @@ To go back to an older version, first run `devflow archive --disable`. Then inst
 - If setup fails and no notice exists, the next session start can record a code but shows no archive notice. While the code stays, later starts show one line with the code. Run `devflow archive --status` to see the cause and the next step.
 - `ARCHIVE_NEEDS_UPDATE`: Devflow leaves a stand-alone archive as it is. If Devflow cannot check the store, it also leaves the store as it is. Devflow checks the records of both stores. It checks up to 100,000 entries in the session folders of the active store.
 - `ARCHIVE_OTHER_SESSIONS`: The store holds sessions of other agents. Devflow turns the archive off for this project and keeps the store. Leave it off, or run `npx devflow-kit archive forget <session id>` for each of these sessions. Then run `npx devflow-kit archive --enable --project`.
+- `ARCHIVE_CLEANUP_PENDING`: The archive is off for this project. Devflow could not remove its hooks. At the next session start, Devflow tries again if the same Devflow store is available.
 - To repair damaged archive files, see [Installation Paths](reference/file-organization.md#installation-paths).
 
 A full uninstall turns the archive off and keeps each store. See [Uninstall](#uninstall).

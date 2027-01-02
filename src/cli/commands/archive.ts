@@ -201,21 +201,45 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     if (!projectStore) showArchiveStoreBlock(ctx, blockedStore);
     return notReady(projectOnly ? 1 : 0);
   }
-  const keepOff = block && project.ok ? { keepProjectOff: project.value.key } : undefined;
-  const change = projectOnly && project.ok
-    ? ctx.consent.projectYes(ctx.dir, project.value.key, version.value)
-    : ctx.consent.machineYes(ctx.dir, version.value, keepOff);
+  let grantBlock: ArchiveStoreBlock | undefined;
+  const check = () => {
+    if (!project.ok) return false;
+    const current = ctx.setup.checkArchiveStore(project.value);
+    if (current.kind === 'ready') return true;
+    grantBlock = current;
+    return false;
+  };
+  const key = project.ok ? project.value.key : undefined;
+  const optionsForMachine = key === undefined ? undefined : { projectGrant: { key, check }, ...(block && { keepProjectOff: key }) };
+  const change = projectOnly && key !== undefined
+    ? ctx.consent.projectYes(ctx.dir, key, version.value, { check })
+    : ctx.consent.machineYes(ctx.dir, version.value, optionsForMachine);
+  if (projectOnly && grantBlock !== undefined) {
+    showArchiveStoreBlock(ctx, grantBlock);
+    return notEnabled(1);
+  }
   if (!showChange(ctx, change)) return notEnabled(1);
-  if (!project.ok || block) {
+  const currentBlock = grantBlock ?? block;
+  if (!project.ok || currentBlock) {
     ctx.out('The archive is on for this machine.\n');
-    if (block) showArchiveStoreBlock(ctx, block);
+    if (currentBlock) showArchiveStoreBlock(ctx, currentBlock);
     return notReady(0);
   }
-  if (!projectOnly && !showChange(ctx, ctx.consent.automaticYes(ctx.dir, project.value.key))) return notReady(1);
-  return setupEnabledArchive(ctx, project.value, projectOnly === true);
+  let grantId = change.value.grantId;
+  if (!projectOnly && grantId === undefined) {
+    const added = ctx.consent.automaticYes(ctx.dir, project.value.key, { check });
+    if (grantBlock !== undefined) {
+      ctx.out('The archive is on for this machine.\n');
+      showArchiveStoreBlock(ctx, grantBlock);
+      return notReady(0);
+    }
+    if (!showChange(ctx, added)) return notReady(1);
+    grantId = added.value.grantId;
+  }
+  return setupEnabledArchive(ctx, project.value, projectOnly === true, grantId);
 }
 
-function setupEnabledArchive(ctx: ArchiveContext, project: ArchiveProject, projectOnly: boolean): ArchiveEnableResult {
+function setupEnabledArchive(ctx: ArchiveContext, project: ArchiveProject, projectOnly: boolean, grantId: string | undefined): ArchiveEnableResult {
   const result = ctx.setup.setupArchiveProject(ctx.dir, project);
   switch (result.kind) {
     case 'busy': ctx.out('The archive setup is busy. The next session start tries again.\n'); return notReady(0);
@@ -224,6 +248,9 @@ function setupEnabledArchive(ctx: ArchiveContext, project: ArchiveProject, proje
     case 'stand-alone':
     case 'store-unavailable':
     case 'other-sessions':
+      if (grantId !== undefined && !showChange(ctx, ctx.consent.projectOff(ctx.dir, project.key, { expectedGrantId: grantId }))) {
+        return notReady(1);
+      }
       showArchiveStoreBlock(ctx, result);
       return notReady(projectOnly ? 1 : 0);
     case 'turned-off':

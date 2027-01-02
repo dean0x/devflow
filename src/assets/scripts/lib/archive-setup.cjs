@@ -2,7 +2,7 @@
 
 const { isUtf8 } = require('node:buffer');
 const { spawnSync } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const consent = require('./archive-consent.cjs');
@@ -128,27 +128,38 @@ const STAND_ALONE = Object.freeze({ kind: 'stand-alone', code: 'ARCHIVE_NEEDS_UP
 const STORE_UNAVAILABLE = Object.freeze({ kind: 'store-unavailable', code: 'ARCHIVE_NEEDS_UPDATE' });
 const OTHER_SESSIONS = Object.freeze({ kind: 'other-sessions', code: 'ARCHIVE_OTHER_SESSIONS' });
 const NO_STORE_RECORD = Object.freeze({ kind: 'absent' });
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
 
 function sameDirectory(dir, before) {
   const after = fs.lstatSync(dir, IF_ABSENT);
-  return after?.isDirectory() && after.dev === before.dev && after.ino === before.ino && fs.realpathSync.native(dir) === dir;
+  return after?.isDirectory() && sameFile(before, after) && fs.realpathSync.native(dir) === dir;
 }
 
 function inspectArchiveStore(dir, legacy) {
   try {
     const before = fs.lstatSync(dir, IF_ABSENT);
     if (before === undefined) return NO_STORE_RECORD;
-    if (!before.isDirectory() || fs.realpathSync.native(dir) !== dir) return STORE_UNAVAILABLE;
-    const read = settings.readBoundedRegularFile(path.join(dir, 'project.json'), MAX_STORE_RECORD_BYTES, false);
+    if (fs.realpathSync.native(dir) !== dir) return STORE_UNAVAILABLE;
+    if (legacy && before.isFile()) {
+      const current = fs.lstatSync(dir, IF_ABSENT);
+      return current?.isFile() && sameFile(before, current) ? NO_STORE_RECORD : STORE_UNAVAILABLE;
+    }
+    if (!before.isDirectory()) return STORE_UNAVAILABLE;
+    const file = path.join(dir, 'project.json');
+    const identity = fs.lstatSync(file, IF_ABSENT);
+    const read = settings.readBoundedRegularFile(file, MAX_STORE_RECORD_BYTES, false,
+      stat => identity !== undefined && sameFile(identity, stat));
     if (!sameDirectory(dir, before)) return STORE_UNAVAILABLE;
-    if (read.kind === 'absent' && legacy) return NO_STORE_RECORD;
+    if (read.kind === 'absent' && identity === undefined && legacy) return NO_STORE_RECORD;
+    const current = fs.lstatSync(file, IF_ABSENT);
+    if (!current?.isFile() || identity === undefined || !sameFile(identity, current)) return STORE_UNAVAILABLE;
     if (read.kind !== 'ok' || !isUtf8(read.bytes)) return STORE_UNAVAILABLE;
     const record = JSON.parse(read.bytes.toString('utf8'));
     if (legacy && (!isRecord(record) || !Object.hasOwn(record, 'project_id'))) return NO_STORE_RECORD;
     if (!isRecord(record) || record.schema !== 1 || typeof record.project_id !== 'string' || record.project_id === '') {
       return STORE_UNAVAILABLE;
     }
-    return record.managed === true ? { kind: 'managed', dir, before, id: record.project_id } : STAND_ALONE;
+    return record.managed === true ? { kind: 'managed', dir, before, identity, id: record.project_id, legacy } : STAND_ALONE;
   } catch {
     return STORE_UNAVAILABLE;
   }
@@ -187,48 +198,68 @@ function hasOtherSession(files) {
   return sessions.size > 0 && files.some(file => file.isFile() && sessions.has(file.name));
 }
 
-function scanArchiveSessions(store, limit) {
-  const entries = sessionEntryReader(limit);
-  let found = false;
+function scanSessionFolders(store, entries, confirmOtherSession) {
   const archive = path.join(store.dir, 'archive');
   const before = fs.lstatSync(archive, IF_ABSENT);
-  if (before !== undefined && (!before.isDirectory() || fs.realpathSync.native(archive) !== archive)) return STORE_UNAVAILABLE;
+  if (before === undefined) return true;
+  if (!before.isDirectory() || fs.realpathSync.native(archive) !== archive) return false;
   const sessions = path.join(archive, 'sessions');
-  const sessionDir = before === undefined ? undefined : fs.lstatSync(sessions, IF_ABSENT);
-  const years = sessionDir === undefined ? [] : entries(sessions, sessionDir);
-  if (years === undefined) return STORE_UNAVAILABLE;
+  const sessionDir = fs.lstatSync(sessions, IF_ABSENT);
+  if (sessionDir === undefined) return sameDirectory(archive, before);
+  const years = entries(sessions, sessionDir);
+  if (years === undefined) return false;
   for (const year of years) {
     if (!/^[0-9]{4}$/u.test(year.name)) continue;
     const yearPath = path.join(sessions, year.name);
-    const months = entries(yearPath, fs.lstatSync(yearPath));
-    if (months === undefined) return STORE_UNAVAILABLE;
+    const yearStat = fs.lstatSync(yearPath);
+    const months = entries(yearPath, yearStat);
+    if (months === undefined) return false;
     for (const month of months) {
       if (!/^(?:0[1-9]|1[0-2])$/u.test(month.name)) continue;
       const monthPath = path.join(yearPath, month.name);
       const files = entries(monthPath, fs.lstatSync(monthPath));
-      if (files === undefined) return STORE_UNAVAILABLE;
-      if (hasOtherSession(files)) found = true;
+      if (files === undefined) return false;
+      if (hasOtherSession(files)) confirmOtherSession();
     }
+    if (!sameDirectory(yearPath, yearStat)) return false;
   }
-  if (!sameDirectory(store.dir, store.before)) return STORE_UNAVAILABLE;
-  return found ? OTHER_SESSIONS : { kind: 'ready' };
+  return sameDirectory(sessions, sessionDir) && sameDirectory(archive, before);
+}
+
+function scanArchiveSessions(store, limit, onManaged) {
+  let found = false;
+  let complete = false;
+  try {
+    complete = scanSessionFolders(store, sessionEntryReader(limit), () => { found = true; });
+  } catch { /* A folder can become unavailable during the check. */ }
+  const current = inspectArchiveStore(store.dir, store.legacy);
+  if (current === STAND_ALONE) return STAND_ALONE;
+  if (!complete || current.kind !== 'managed' || current.id !== store.id ||
+      !sameFile(current.before, store.before) || !sameFile(current.identity, store.identity)) {
+    return found ? OTHER_SESSIONS : STORE_UNAVAILABLE;
+  }
+  if (!found && onManaged === undefined) return { kind: 'ready' };
+  const { dev, ino } = store.before;
+  const storeId = createHash('sha256').update(JSON.stringify([store.dir, dev, ino, store.id])).digest('hex');
+  onManaged?.(storeId);
+  return found ? { ...OTHER_SESSIONS, storeId } : { kind: 'ready' };
 }
 
 /** Leave stand-alone stores as they are. Check sessions only in the active store. */
-function checkArchiveStore(project, maxSessionEntries = MAX_SESSION_ENTRIES) {
+function checkArchiveStore(project, maxSessionEntries = MAX_SESSION_ENTRIES, onManaged) {
   const gitStore = inspectArchiveStore(path.join(project.key, 'archive-store'), false);
   const olderStore = inspectArchiveStore(path.join(project.root, '.archive'), true);
   if (gitStore === STAND_ALONE || olderStore === STAND_ALONE) return STAND_ALONE;
   if (gitStore === STORE_UNAVAILABLE || olderStore === STORE_UNAVAILABLE) return STORE_UNAVAILABLE;
   if (!Number.isSafeInteger(maxSessionEntries) || maxSessionEntries < 0 || maxSessionEntries > MAX_SESSION_ENTRIES) return STORE_UNAVAILABLE;
   try {
-    if (gitStore.kind === 'managed') return scanArchiveSessions(gitStore, maxSessionEntries);
+    if (gitStore.kind === 'managed') return scanArchiveSessions(gitStore, maxSessionEntries, onManaged);
     if (olderStore.kind === 'managed') {
       const anchor = settings.readBoundedRegularFile(path.join(project.key, 'archive-anchor'), 64, false,
         stat => stat.uid === process.getuid?.() && stat.nlink === 1 && (stat.mode & 0o7777) === 0o600);
       if (anchor.kind === 'refused') return STORE_UNAVAILABLE;
       if (anchor.kind === 'ok' && anchor.bytes.toString('utf8').replace(/\n$/u, '') === olderStore.id) {
-        return scanArchiveSessions(olderStore, maxSessionEntries);
+        return scanArchiveSessions(olderStore, maxSessionEntries, onManaged);
       }
     }
     return { kind: 'ready' };

@@ -17,7 +17,7 @@ export interface ArchiveRun {
 
 export type ArchiveStoreBlock =
   | { readonly kind: 'stand-alone' | 'store-unavailable'; readonly code: 'ARCHIVE_NEEDS_UPDATE' }
-  | { readonly kind: 'other-sessions'; readonly code: 'ARCHIVE_OTHER_SESSIONS' };
+  | { readonly kind: 'other-sessions'; readonly code: 'ARCHIVE_OTHER_SESSIONS'; readonly storeId?: string };
 
 export type ArchiveStoreCheck = { readonly kind: 'ready' } | ArchiveStoreBlock;
 

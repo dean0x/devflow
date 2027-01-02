@@ -191,7 +191,7 @@ function writePackage(version: string): void {
   writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
 }
 
-function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string } = {}) {
+function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string; recordAtResolution?: string } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
   const result = spawnSync(process.execPath, managedCliArgs(['--import', preload, ...terminal, requireBuiltCli(), ...args]), {
@@ -199,6 +199,7 @@ function run(args: string[], opts: { cwd?: string; mode?: string; input?: string
     env: sandboxEnv(home, {
       TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : join(modules, '@dean0x', 'archive', 'package.json'),
       TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
+      TEST_ARCHIVE_RECORD: opts.recordAtResolution ?? '',
       FAKE_ARCHIVE_MODE: opts.mode ?? '',
       PATH: opts.path ?? '/usr/bin:/bin',
       ...(opts.xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: opts.xdgConfigHome }),
@@ -296,6 +297,18 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     else expect(stored()).toMatchObject({ all: true, projects: {} });
     expect([record, settings].map(file => readFileSync(file))).toEqual(before);
     expect(calls()).toEqual([]);
+  });
+
+  it('does not save a project yes if a stand-alone store appears during package resolution', () => {
+    const record = join(repo, '.git', 'archive-store', 'project.json');
+
+    const result = archiveWith(yes, { recordAtResolution: record });
+
+    expect(result.status).toBe(1);
+    expect(out(result)).toContain('ARCHIVE_NEEDS_UPDATE');
+    expect(existsSync(consentFile)).toBe(false);
+    expect(calls()).toEqual([]);
+    expect(readFileSync(record, 'utf8')).toBe('{"schema":1,"project_id":"stand-alone"}\n');
   });
 
   it('keeps this project off when machine enable leaves its stand-alone archive as it is', () => {

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, cpSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,16 +15,17 @@ const PROJECT_RECORD = {
 };
 
 const fakeArchive = `
-import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 const dir = process.cwd() + '/.git/';
 const settings = process.cwd() + '/.claude/settings.json';
 const file = name => dir + name;
 const read = name => existsSync(file(name)) ? readFileSync(file(name), 'utf8').trim() : '';
 const write = (name, data = '') => writeFileSync(file(name), data);
-const command = process.argv[2];
-write('calls', command + '\\n');
-const choice = () => JSON.parse(readFileSync(process.env.ARCHIVE_CONSENT_FILE, 'utf8')).projects[file('').slice(0, -1)]?.state;
+const args = process.argv.slice(2);
+const [command] = args;
+const state = JSON.parse(readFileSync(process.env.ARCHIVE_CONSENT_FILE, 'utf8')).projects[dir.slice(0, -1)]?.state ?? null;
+appendFileSync(file('calls'), JSON.stringify({ args, state }) + '\\n');
 const standaloneRecord = ${JSON.stringify(JSON.stringify(PROJECT_RECORD))};
 function fail(code) { console.error(code + ': Test diagnostic.'); process.exitCode = 1; }
 if (command === 'doctor') {
@@ -60,14 +61,16 @@ if (command === 'doctor') {
     console.log(already ? 'already initialized' : 'initialized');
   }
 } else if (command === 'uninstall') {
-  if (existsSync(file('expect-project-off'))) write('observed-choice', choice() ?? 'absent');
-  if (process.argv.length > 3) fail('BAD_INPUT');
-  if (existsSync(settings)) writeFileSync(settings, '{}');
-  const hadHooks = existsSync(file('module-hooks'));
-  if (hadHooks) unlinkSync(file('module-hooks'));
-  if (existsSync(file('store'))) console.log('uninstalled');
-  else if (hadHooks) console.log('No store was found. The hook entries are removed.');
-  else console.log('No store was found. No owned hook entries were found.');
+  if (args.length !== 1) fail('BAD_INPUT');
+  else if (read('uninstall-code')) fail(read('uninstall-code'));
+  else {
+    if (existsSync(settings)) writeFileSync(settings, '{}');
+    const hadHooks = existsSync(file('module-hooks'));
+    if (hadHooks) unlinkSync(file('module-hooks'));
+    if (existsSync(file('store'))) console.log('uninstalled');
+    else if (hadHooks) console.log('No store was found. The hook entries are removed.');
+    else console.log('No store was found. No owned hook entries were found.');
+  }
 }
 `;
 
@@ -89,7 +92,9 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 function start(cwd = repo, common = key): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const child = spawn(process.execPath, [helper, devflow, cwd, common], {
+  const preload = join(scratch, 'start-preload.cjs');
+  const before = existsSync(preload) ? ['--require', preload] : [];
+  const child = spawn(process.execPath, [...before, helper, devflow, cwd, common], {
     cwd: home, env: sandboxEnv(home), stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT, killSignal: 'SIGKILL',
   });
   let stdout = '';
@@ -105,6 +110,8 @@ function start(cwd = repo, common = key): Promise<{ status: number | null; stdou
 function ready(name: string): boolean { return existsSync(join(key, name)); }
 function put(name: string, value = ''): void { writeFileSync(join(key, name), value); }
 function get(name: string): string { return readFileSync(join(key, name), 'utf8').trim(); }
+function calls(): unknown[] { return ready('calls') ? get('calls').split('\n').map(line => JSON.parse(line)) : []; }
+function preload(source: string): void { writeFileSync(join(scratch, 'start-preload.cjs'), `const fs = require('node:fs');\n${source}`); }
 function latestConsent() {
   const result = consent.readConsent(devflow);
   if (!result.ok || result.value.kind !== 'valid') throw new Error('Cannot read archive consent');
@@ -229,7 +236,7 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(await start()).toEqual(SILENT);
 
     expect(latestConsent()).toEqual(before);
-    expect(get('calls')).toBe('doctor');
+    expect(calls().at(-1)).toMatchObject({ args: ['doctor'] });
     expect(ready('module-hooks')).toBe(false);
     expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
   });
@@ -242,18 +249,17 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
     if (projectYes) expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
     put('module-hooks');
-    put('expect-project-off');
 
     expect(await start()).toEqual(SILENT);
 
     expect(latestConsent().projects[key]?.state).toBe('no');
-    expect(get('observed-choice')).toBe('no');
-    expect(get('calls')).toBe('uninstall');
+    expect(calls()).toEqual([{ args: ['uninstall'], state: 'no' }]);
     expect(ready('module-hooks')).toBe(false);
     expect(files.map(file => readFileSync(file))).toEqual(before);
     expect(get(CODE)).toBe('ARCHIVE_OTHER_SESSIONS');
     expect(await start()).toEqual(SILENT);
     expect(ready(CODE)).toBe(false);
+    expect(calls()).toEqual([{ args: ['uninstall'], state: 'no' }]);
   });
 
   it('keeps the hooks until it can save the project off', async () => {
@@ -277,18 +283,144 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(ready('module-hooks')).toBe(false);
   });
 
-  it('turns the project off even when the archive package is absent', async () => {
+  it.each(['busy', 'absent'])('removes the hooks at the next start after the package was %s', async issue => {
     const folder = makeSessionFolder();
     writeFileSync(join(folder, 'other.jsonl'), 'Other session');
     writeFileSync(join(folder, 'other.agent.json'), '{}');
+    put('module-hooks');
     expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
-    rmSync(join(devflow, 'archive', VERSION, 'bin.js'));
+    const bin = join(devflow, 'archive', VERSION, 'bin.js');
+    if (issue === 'busy') put('uninstall-code', 'LOCK_BUSY');
+    else rmSync(bin);
 
     expect(await start()).toEqual(SILENT);
 
     expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(get(CODE)).toBe('ARCHIVE_CLEANUP_PENDING');
+    expect(ready('module-hooks')).toBe(true);
+    const removal = { args: ['uninstall'], state: 'no' };
+    const first = issue === 'busy' ? [removal] : [];
+    expect(calls()).toEqual(first);
+    if (issue === 'busy') put('uninstall-code');
+    else writeFileSync(bin, fakeArchive);
+
+    expect(await start()).toEqual(SILENT);
+    expect(await start()).toEqual(SILENT);
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(ready('module-hooks')).toBe(false);
+    expect(ready(CODE) && get(CODE)).not.toBe('ARCHIVE_CLEANUP_PENDING');
+    expect(calls()).toEqual([...first, removal]);
+  });
+
+  it('keeps the hooks if a stand-alone store is present after the project turns off', async () => {
+    const folder = makeSessionFolder();
+    writeFileSync(join(folder, 'other.jsonl'), 'Other session');
+    writeFileSync(join(folder, 'other.agent.json'), '{}');
+    put('module-hooks');
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    const file = consent.consentPath(devflow);
+    const record = join(key, 'archive-store', 'project.json');
+    const replacement = JSON.stringify(PROJECT_RECORD);
+    preload(`
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        rename(from, to);
+        if (to === ${JSON.stringify(file)}) fs.writeFileSync(${JSON.stringify(record)}, ${JSON.stringify(replacement)});
+      };
+    `);
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(calls()).toEqual([]);
+    expect(ready('module-hooks')).toBe(true);
+    expect(readFileSync(record, 'utf8')).toBe(replacement);
+    expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+  });
+
+  it('keeps the hooks if a stand-alone store is present after setup', async () => {
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    put('hold');
+    const pending = start();
+    try {
+      await vi.waitFor(() => expect(ready('entered')).toBe(true), { timeout: 15_000 });
+      expect(consent.projectOff(devflow, key).ok).toBe(true);
+      makeStore(false);
+    } finally {
+      put('release');
+      expect(await pending).toEqual(SILENT);
+    }
+
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(calls()).toEqual([{ args: ['doctor'], state: 'on' }, { args: ['init', '--curator-model', 'claude-haiku-5-5'], state: 'on' }]);
+    expect(ready('module-hooks')).toBe(true);
+    expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+  });
+
+  it.each([false, true])('sets up a project with a plain .archive file (existing store: %s)', async existing => {
+    const file = join(repo, '.archive');
+    writeFileSync(file, 'Project file');
+    if (existing) makeStore(true);
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(latestConsent().projects[key]?.state).toBe('on');
+    expect(ready('module-hooks')).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('Project file');
+  });
+
+  it('turns the project off but keeps the hooks if a later folder is unavailable', async () => {
+    const month = makeSessionFolder();
+    const year = dirname(month);
+    mkdirSync(join(year, '11'));
+    const entries = fs.opendirSync(year);
+    const names = [];
+    try { names.push(entries.readSync()?.name, entries.readSync()?.name); }
+    finally { entries.closeSync(); }
+    const first = join(year, names[0] ?? '12');
+    const later = join(year, names[1] ?? '11');
+    writeFileSync(join(first, 'other.jsonl'), 'Other session');
+    writeFileSync(join(first, 'other.agent.json'), '{}');
+    put('module-hooks');
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    preload(`
+      const open = fs.opendirSync;
+      fs.opendirSync = (dir, ...args) => {
+        if (dir === ${JSON.stringify(later)}) throw new Error('Folder unavailable.');
+        return open(dir, ...args);
+      };
+    `);
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(calls()).toEqual([]);
+    expect(ready('module-hooks')).toBe(true);
     expect(get(CODE)).toBe('ARCHIVE_OTHER_SESSIONS');
-    expect(ready('calls')).toBe(false);
+  });
+
+  it.each(['stand-alone', 'new project', 'same project'])('checks the record again after it changes to %s during the scan', mode => {
+    const folder = makeSessionFolder();
+    const record = join(key, 'archive-store', 'project.json');
+    const next = { ...PROJECT_RECORD, managed: mode !== 'stand-alone', project_id: mode === 'new project' ? 'new' : PROJECT_RECORD.project_id };
+    const replacement = `${record}.next`;
+    writeFileSync(replacement, JSON.stringify(next));
+    const open = fs.opendirSync;
+    const scan = vi.spyOn(fs, 'opendirSync').mockImplementation((dir, ...args) => {
+      if (dir === folder) renameSync(replacement, record);
+      return open(dir, ...args);
+    });
+    const setup = loadArchiveSetup();
+    if (!setup.ok) throw new Error('Cannot load archive setup');
+
+    try {
+      expect(setup.value.checkArchiveStore({ root: repo, key })).toEqual({
+        kind: mode === 'stand-alone' ? 'stand-alone' : 'store-unavailable', code: 'ARCHIVE_NEEDS_UPDATE',
+      });
+    } finally {
+      scan.mockRestore();
+    }
   });
 
   it('accepts a store with more than 4,096 Claude Code sessions', () => {
@@ -360,7 +492,7 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     const entry = latestConsent().projects[key];
     expect(entry?.state).toBe('on');
     expect(await start(linked)).toEqual(SILENT);
-    expect(get('calls')).toBe('doctor');
+    expect(calls().at(-1)).toMatchObject({ args: ['doctor'] });
     expect(latestConsent().projects[key]).toEqual(entry);
     expect(ready(CODE)).toBe(false);
   });
@@ -393,7 +525,7 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     put('curator-code', 'IO_ERROR');
     expect(await start()).toEqual(SILENT);
     expect(get(CODE)).toBe('IO_ERROR');
-    expect(get('calls')).toBe('doctor');
+    expect(calls().at(-1)).toMatchObject({ args: ['doctor'] });
     put('curator-code');
     expect(await start()).toEqual(SILENT);
     expect(ready(CODE)).toBe(false);
@@ -456,7 +588,7 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(await start()).toEqual(SILENT);
     expect(latestConsent().projects[key]?.state).toBe('no');
     expect(ready('module-hooks')).toBe(false);
-    expect(get('calls')).toBe('uninstall');
+    expect(calls().at(-1)).toMatchObject({ args: ['uninstall'] });
     expect(ready(CODE)).toBe(false);
   });
 
@@ -517,7 +649,7 @@ describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
     expect(markerNames()).toEqual([]);
     expect(latestConsent().projects[key]?.state).toBe('no');
     expect(ready('module-hooks')).toBe(false);
-    expect(get('calls')).toBe('uninstall');
+    expect(calls().at(-1)).toMatchObject({ args: ['uninstall'] });
     expect(ready(CODE)).toBe(false);
   });
 
