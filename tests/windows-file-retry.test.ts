@@ -23,10 +23,12 @@ try {
 }`;
 
 async function withFileHeld<T>(file: string, run: (release: () => Promise<void>) => Promise<T>): Promise<T> {
+  // PowerShell writes its own files below the home folder, so that folder is not the one under test.
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'file-hold-home-'));
   const child = spawn('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(HOLD_SCRIPT, 'utf16le').toString('base64'),
   ], {
-    env: sandboxEnv(path.dirname(file), { DEVFLOW_TEST_HELD_FILE: file }),
+    env: sandboxEnv(home, { DEVFLOW_TEST_HELD_FILE: file }),
     timeout: 12_000,
     windowsHide: true,
   });
@@ -49,7 +51,11 @@ async function withFileHeld<T>(file: string, run: (release: () => Promise<void>)
     }, { timeout: 10_000 });
     return await run(release);
   } finally {
-    await release();
+    try {
+      await release();
+    } finally {
+      await fs.rm(home, { recursive: true, force: true, maxRetries: 4 });
+    }
   }
 }
 
