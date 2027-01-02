@@ -1,0 +1,49 @@
+# Temporary: the published 3.39.1 against a build of this code.
+name: check-compare
+on:
+  push:
+    branches: [diag/linux-compare-1005]
+    paths: ['.github/workflows/check-compare.yml', '.github/check/**']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: cli-1, run: "cli.mjs --only ^1- --system-settings" }
+          - { id: cli-2, run: "cli.mjs --only ^[23]-" }
+          - { id: cli-4, run: "cli.mjs --only ^4-" }
+          - { id: cli-5, run: "cli.mjs --only ^5-" }
+          - { id: proxy, run: "cli.mjs --only ^6- --with-proxy" }
+          - { id: noise, run: "cli.mjs --only default --old-old" }
+          - { id: hooks-jq, run: "hooks.mjs --only ^hooks.*\\sjq$" }
+          - { id: hooks-nojq, run: "hooks.mjs --only ^hooks.*nojq$" }
+          - { id: hooks-rest, run: "hooks.mjs --only ^(env|stdin|shell)" }
+          - { id: scripts, run: "hooks.mjs --only ^(scripts|fuzz)" }
+          - { id: userfiles, run: "userfiles.mjs --only ." }
+    name: ${{ matrix.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm run build && chmod +x dist/cli.js
+      - run: |
+          P="$RUNNER_TEMP/p"; mkdir -p "$P/338" "$P/old" "$P/new" "$P/pack"
+          npm pack --ignore-scripts --pack-destination "$P/pack"
+          npm install --no-audit --no-fund --prefix "$P/338" devflow-kit@3.38.0
+          npm install --no-audit --no-fund --prefix "$P/old" devflow-kit@3.39.1
+          npm install --no-audit --no-fund --prefix "$P/new" "$P"/pack/*.tgz
+      - env:
+          RUN: ${{ matrix.run }}
+        run: |
+          set -f
+          P="$RUNNER_TEMP/p"; K=node_modules/devflow-kit; jq --version; bash --version | sed -n 1p
+          node .github/check/$RUN --old "$P/old/$K" --new "$P/new/$K" --v338 "$P/338/$K" --work "$RUNNER_TEMP/w" --jobs 3
