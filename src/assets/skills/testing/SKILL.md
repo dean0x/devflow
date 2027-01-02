@@ -20,7 +20,7 @@ activation:
 
 > **Tests validate behavior, not implementation.**
 >
-> A test should fail when behavior breaks, not when implementation changes. Mock at
+> A test should fail when behavior breaks, not when implementation or folder layout changes, unless it guards the layout. Mock at
 > boundaries, not internals. Test the contract, not the code path. If tests are hard to
 > write, the design is wrong — fix the architecture, not the tests.
 
@@ -89,9 +89,7 @@ Quarantine flaky tests immediately — a suite that sometimes passes is worse th
 
 ## Quality Gates
 
-- [ ] Setup <10 lines
 - [ ] Each new assertion would fail, not error, with the change reverted: its RED run counts, else a bad input or a temporary uncommitted revert of your own edit, never a stash
 - [ ] A test for each acceptance-criterion behaviour; an edge-case test only for a named case
 - [ ] Test names describe expected behavior
 - [ ] Tests follow Arrange-Act-Assert structure
-- [ ] No flaky patterns

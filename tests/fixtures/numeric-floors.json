@@ -646,27 +646,27 @@
     },
     {
       "id": "code-body-max",
-      "ceiling": 10710,
-      "pattern": "const CODE_BODY_MAX_BYTES = 10_710",
+      "ceiling": 11455,
+      "pattern": "const CODE_BODY_MAX_BYTES = 11_455",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,934 to 10,400. Reason: state test and completion status in Code. Raised from 10,400 to 10,537: an approved removal of a named check is permitted. Old value: 10537. New value: 10588. Reason: Code takes the real place of a finding from its brief. Old value: 10588. New value: 10710. Reason: The report names the first failing run of each new test."
+      "description": "Measured ceiling: 10,710 to 11,455. Reason: tell Code where new files go, keep them inside the project and extend checks to the new folder."
     },
     {
       "id": "code-body-tdd-off-max",
-      "ceiling": 10580,
-      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_580",
+      "ceiling": 11325,
+      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 11_325",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,942 to 10,408. Reason: state test and completion status in Code. Raised from 10,408 to 10,545: an approved removal of a named check is permitted. Old value: 10545. New value: 10596. Reason: Code takes the real place of a finding from its brief. Old value: 10596. New value: 10580. Reason: Cut repeated text in step 1."
+      "description": "Measured ceiling: 10,580 to 11,325. Reason: tell Code where new files go, keep them inside the project and extend checks to the new folder."
     },
     {
       "id": "code-body-curation-tdd-off-max",
-      "ceiling": 10228,
-      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_228",
+      "ceiling": 10973,
+      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_973",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 9,590 to 10,056. Reason: state test and completion status in Code. Raised from 10,056 to 10,193: an approved removal of a named check is permitted. Old value: 10193. New value: 10244. Reason: Code takes the real place of a finding from its brief. Old value: 10244. New value: 10228. Reason: Cut repeated text in step 1."
+      "description": "Measured ceiling: 10,228 to 10,973. Reason: tell Code where new files go, keep them inside the project and extend checks to the new folder."
     },
     {
       "id": "fix-body-max",
@@ -1278,19 +1278,19 @@
     },
     {
       "id": "architect-body-max",
-      "ceiling": 3847,
-      "pattern": "const ARCHITECT_BODY_MAX_BYTES = 3_847",
+      "ceiling": 3949,
+      "pattern": "const ARCHITECT_BODY_MAX_BYTES = 3_949",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "Measured ceiling: 3,709 to 3,847. Reason: use the project error style."
+      "description": "Measured ceiling: 3,847 to 3,949. Reason: accept a folder that follows a project rule or serves a separate feature."
     },
     {
       "id": "architect-body-curation-off-max",
-      "ceiling": 3281,
-      "pattern": "const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_281",
+      "ceiling": 3383,
+      "pattern": "const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_383",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "Measured ceiling: 3,143 to 3,281. Reason: use the project error style."
+      "description": "Measured ceiling: 3,281 to 3,383. Reason: accept a folder that follows a project rule or serves a separate feature."
     },
     {
       "id": "explore-body-max",
@@ -1302,19 +1302,19 @@
     },
     {
       "id": "plan-body-max",
-      "ceiling": 3924,
-      "pattern": "const PLAN_BODY_MAX_BYTES = 3_924",
+      "ceiling": 5256,
+      "pattern": "const PLAN_BODY_MAX_BYTES = 5_256",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "The Plan agent body, src/assets/agents/plan.md, in bytes. It overrides the built-in Plan machine-wide, so every turn of every Plan spawn of any session reads it (opus, high effort; three spawns per /plan run, and one per plan-mode research). Added by #756 (leaner plans) at 3,188, the size of the first version, below Explore's 3,276. Set to the measured 3,221 when the Never Cut list was extended to hold against the no-speculative-cases rule, then to 3,255 when it added the caller's stated requirements. Lowered again by #756 to the measured 3,254: the line that sends a new package through devflow:dependency-research before install was paid for by four cuts in the same file. Lowered to 3,252 by the audit of #756: the no-speculative-cases rule now ends with Else skip it, which reads as no case planned and not as no plan. Raised by #764 from 3,252 to 3,924 (672 bytes): parity with the built-in Plan agent, by maintainer decision. The new text adds 733 bytes; a shorter overflow line cuts 61."
+      "description": "The Plan agent body, src/assets/agents/plan.md, in bytes. It overrides the built-in Plan machine-wide, so every turn of every Plan spawn of any session reads it (opus, high effort; three spawns per /plan run, and one per plan-mode research). Added by #756 (leaner plans) at 3,188, the size of the first version, below Explore's 3,276. Set to the measured 3,221 when the Never Cut list was extended to hold against the no-speculative-cases rule, then to 3,255 when it added the caller's stated requirements. Lowered again by #756 to the measured 3,254: the line that sends a new package through devflow:dependency-research before install was paid for by four cuts in the same file. Lowered to 3,252 by the audit of #756: the no-speculative-cases rule now ends with Else skip it, which reads as no case planned and not as no plan. Raised by #764 from 3,252 to 3,924 (672 bytes): parity with the built-in Plan agent, by maintainer decision. The new text adds 733 bytes; a shorter overflow line cuts 61. #1002 raises the ceiling from 3,924 to 5,256 (1,332 bytes). The new section says where new files go and keeps checks over new folders."
     },
     {
       "id": "skill-gap-analysis-max",
-      "ceiling": 5545,
-      "pattern": "['gap-analysis', 5_545],",
+      "ceiling": 5691,
+      "pattern": "['gap-analysis', 5_691],",
       "occurrences": 1,
       "sourceFile": "tests/guards/plan-group-sizes.test.ts",
-      "description": "src/assets/skills/gap-analysis/SKILL.md, in bytes. The Design agent preloads it, so every turn of every Design spawn reads it. Added by #714 (lean Plan path group) at 5,575, after the cut from 6,519. Lowered by #706 (lean always-loaded descriptions) to 5553. Lowered by #756 (caching gap only on a stated or measured hot path) to the measured 5545."
+      "description": "src/assets/skills/gap-analysis/SKILL.md, in bytes. The Design agent preloads it, so every turn of every Design spawn reads it. Added by #714 (lean Plan path group) at 5,575, after the cut from 6,519. Lowered by #706 (lean always-loaded descriptions) to 5553. Lowered by #756 (caching gap only on a stated or measured hot path) to the measured 5545. #1002 raises it from 5,545 to 5,691. Reason: flag only a break from the layout the project chose."
     },
     {
       "id": "skill-design-review-max",

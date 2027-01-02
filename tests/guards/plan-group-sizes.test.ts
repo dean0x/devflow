@@ -8,6 +8,7 @@
  * files, #764, which raised the Plan agent ceiling for parity with the built-in Plan agent, by
  * maintainer decision, and #774, which raised the Design ceilings for the report-path check and write
  * text after cuts in the same files, and #922, which explains how to report open questions.
+ * #1002 raises ceilings to name places for new files, keep checks over new folders and respect the chosen layout.
  * Each raise states its bytes in its row.
  */
 
@@ -21,17 +22,17 @@ const DESIGN_BODY_MAX_BYTES = 3_618
 /** The Design agent body of the curation-off build, dist/curation-off/agents/design.md, in bytes. */
 const DESIGN_BODY_CURATION_OFF_MAX_BYTES = 3_052
 /** The Architect agent body of the curation-on build, dist/agents/architect.md, in bytes. */
-const ARCHITECT_BODY_MAX_BYTES = 3_847
+const ARCHITECT_BODY_MAX_BYTES = 3_949
 /** The Architect agent body of the curation-off build, dist/curation-off/agents/architect.md, in bytes. */
-const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_281
+const ARCHITECT_BODY_CURATION_OFF_MAX_BYTES = 3_383
 /** The Explore agent body (hand-authored, one build), in bytes. */
 const EXPLORE_BODY_MAX_BYTES = 2_768
 /** The Plan agent body (hand-authored, one build), in bytes. */
-const PLAN_BODY_MAX_BYTES = 3_924
+const PLAN_BODY_MAX_BYTES = 5_256
 
 /** [skill, ceiling of its SKILL.md in bytes]. Each row's text is the pattern its numeric-floors.json entry pins. */
 const SKILL_MAX_BYTES: ReadonlyArray<readonly [string, number]> = [
-  ['gap-analysis', 5_545],
+  ['gap-analysis', 5_691],
   ['design-review', 5_193],
 ]
 
@@ -61,22 +62,24 @@ function agentBuilds(): ReadonlyArray<readonly [string, string, number]> {
 const skillText = (name: string): string => readFileSync(path.join(ROOT, 'src', 'assets', 'skills', name, 'SKILL.md'), 'utf-8')
 
 describe('the Plan path group sits under its ceilings (#714)', () => {
-  it.each(agentBuilds())('%s fits its ceiling', (label, text, ceiling) => {
+  const agents = agentBuilds()
+  const skills = SKILL_MAX_BYTES.map(([name, ceiling]) => [`${name} SKILL.md`, skillText(name), ceiling] as const)
+
+  it.each(agents)('%s fits its ceiling', (label, text, ceiling) => {
     expect(Buffer.byteLength(text), 'the body is read: the guard would pass vacuously on an empty one').toBeGreaterThan(2_000)
     expect(collectSizeDefects(label, text, ceiling)).toEqual([])
   })
 
-  it.each(SKILL_MAX_BYTES)('%s SKILL.md fits its ceiling', (name, ceiling) => {
-    const text = skillText(name)
+  it.each(skills)('%s fits its ceiling', (label, text, ceiling) => {
     expect(Buffer.byteLength(text), 'the skill is read: the guard would pass vacuously on an empty one').toBeGreaterThan(1_000)
-    expect(collectSizeDefects(`${name} SKILL.md`, text, ceiling)).toEqual([])
+    expect(collectSizeDefects(label, text, ceiling)).toEqual([])
   })
 
-  it('probes: one byte over a ceiling is reported, and the ceiling itself passes', () => {
-    const [label, text, ceiling] = agentBuilds()[0]
-    const over = `${text}${'x'.repeat(ceiling - Buffer.byteLength(text) + 1)}`
+  it.each([...agents, ...skills])('probes: %s reports one byte over its ceiling', (label, _text, ceiling) => {
+    const exact = `é${'x'.repeat(ceiling - Buffer.byteLength('é'))}`
+    const over = `${exact}x`
     expect(Buffer.byteLength(over)).toBe(ceiling + 1)
     expect(collectSizeDefects(label, over, ceiling)).toEqual([`${label} is ${ceiling + 1} bytes, ceiling ${ceiling}`])
-    expect(collectSizeDefects(label, over.slice(0, -1), ceiling)).toEqual([])
+    expect(collectSizeDefects(label, exact, ceiling)).toEqual([])
   })
 })

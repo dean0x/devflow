@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Plans say where new files go** — they follow the layout your project chose.
+- **A test that reads one folder by chance does not set the layout** — the plan keeps the check and makes it cover the new folder.
+
 ### Fixed
 - **Feature knowledge is saved in a repository with line-ending rules** — a rule such as `* text=auto eol=lf` in `.gitattributes`, or `core.autocrlf`, no longer stops the save on macOS and Linux. Before, the save stopped with "unsupported git transform" and the knowledge of the run was lost. If a knowledge file has CRLF line ends and such a rule applies, the save still stops. The update of feature knowledge stays off on Windows.
 
