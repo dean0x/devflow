@@ -129,7 +129,7 @@ async function scopeInstallPaths(scope: UninstallScope, gitRoot: string | null):
  * The check a removal or settings rewrite passes before it acts on `target`: true
  * to go ahead, false when it was skipped, the skip already reported. Never throws.
  */
-export type ChangeGuard = (target: string) => Promise<boolean>;
+export type ChangeGuard = UninstallPlan['mayRead'];
 
 /**
  * The user scope's guard for a path that is not inside a Devflow install folder, and for the removal
@@ -289,7 +289,7 @@ function legacyLocalChangeGuard(folders: ScopeInstallPaths, skipped: string, lin
     reported.add(subject);
     p.log.warn(`${skipped}: ${reason}`);
   };
-  return async (target) => {
+  return async (target, onError) => {
     const chain = pathsDownTo(folders, target);
     if (chain === null) {
       report(target, `${escapeName(target)} is outside the legacy install`);
@@ -298,8 +298,9 @@ function legacyLocalChangeGuard(folders: ScopeInstallPaths, skipped: string, lin
     let link: string | null;
     try {
       link = await firstSymbolicLink(chain);
-    } catch {
-      report(target, `${escapeName(target)} could not be checked for a symbolic link`);
+    } catch (error) {
+      if (onError === undefined) report(target, `${escapeName(target)} could not be checked for a symbolic link`);
+      else onError((error as NodeJS.ErrnoException | null)?.code ?? 'UNKNOWN');
       return false;
     }
     if (link === null) return true;
@@ -323,7 +324,7 @@ function scopeChangeGuard(scope: UninstallScope, folders: ScopeInstallPaths, lin
   const folderGuard = links === undefined ? changeUserOwned : devflowFolderGuard(folders.claudeDir, links);
   if (scope === 'user') return folderGuard;
   const localGuard = legacyLocalChangeGuard(folders, 'Legacy local install not fully removed', links);
-  return async target => await localGuard(target) && await folderGuard(target);
+  return async (target, onError) => await localGuard(target, onError) && await folderGuard(target);
 }
 
 /**
@@ -1248,13 +1249,13 @@ type SelectivePlan = { readonly links: LinkReport; readonly retained: PluginDefi
 type PreparedScope = { readonly assets: UninstallPlan; readonly selective: SelectivePlan | null; readonly deferred: boolean };
 
 /** A deferred uninstall leaves the live writer's files alone. */
-function deferredGuard({ claudeDir, devflowDir }: ScopeInstallPaths): ChangeGuard {
+function deferredGuard({ claudeDir, devflowDir }: ScopeInstallPaths): (target: string) => boolean {
   const { agentsDir } = getInstallTarget(claudeDir);
   const writerPaths = new Set([
     'manifest.json', 'agent-models.json', 'proxy.json', 'proxy-routing.json', RELAY_PID_FILE, RELAY_UPGRADE_FILE,
     '.proxy-spawn.lock', PROVIDER_STATE_FILE, RELAY_HOLD_FILE, OVERRIDE_FILE, ROUTING_OWNED_FILE, PROVIDER_NOTICE_CLAIM_DIR, 'logs', 'scripts',
   ].map(name => path.join(devflowDir, name)).concat(hudCacheDir(devflowDir)));
-  return async target => {
+  return target => {
     const rel = path.relative(devflowDir, target);
     return !writerPaths.has(target) && !rel.startsWith(MANIFEST_LOCK_NAME) && !rel.startsWith(ROUTING_CANDIDATE_PREFIX) &&
       target !== agentsDir && !isContainedIn(agentsDir, target);
@@ -1309,7 +1310,7 @@ async function prepareScopes(
     }
     const deferred = fullUserPreview && (admission === 'busy' || peekDoctorMarker(paths.devflowDir) !== 'free');
     const prepared = await planUninstall({ ...paths, packageRoot, hashes: pkg.hashes, preview, include, workflowFolders, chargeCopy,
-      mayRead: deferred ? deferredGuard(paths) : paths.mayRead,
+      previewFilter: deferred ? deferredGuard(paths) : undefined,
       backupDevflowDir: paths.scope === 'local' ? getDevFlowDirectory() : paths.devflowDir,
     }, (line, level = 'info') => p.log[level](line));
     if (!prepared.ok) {
@@ -1351,7 +1352,7 @@ export async function enumerateDryRunExtras(
   const archive = scope === 'user' && showScripts ? await previewArchiveUninstall(devflowDir) : { lines: [], keepsScripts: false };
   const extras: string[] = [];
   if (prepared === undefined) {
-    if (!await assets.saveCopies()) return [];
+    if (!await assets.saveCopies(deferred ? mayRead : undefined)) return [];
     await assets.remove(mayRead);
     extras.push(...assets.lines());
   }
@@ -1398,8 +1399,9 @@ export async function runDryRunPhase(opts: {
   for (const paths of scopes) {
     const { scope, claudeDir, devflowDir } = paths;
     const prepared = plans.get(scope);
-    if (prepared === undefined || !await prepared.assets.saveCopies()) return false;
+    if (prepared === undefined) return false;
     const { assets, selective } = prepared;
+    if (!await assets.saveCopies(prepared.deferred ? assets.mayRead : undefined)) return false;
     await assets.remove(assets.mayRead);
     extras.push(...assets.lines());
     if (selective === null) extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, prepared));

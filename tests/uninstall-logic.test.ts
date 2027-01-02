@@ -2278,8 +2278,11 @@ describe('full uninstall with a routing check', () => {
     } : mode === 'other' ? seeded : own);
   });
 
-  it.each(['EACCES', 'EFBIG'])('stops both runs when a listed file cannot be copied (%s)', async code => {
+  it.each([
+    ['EACCES', false], ['EFBIG', false], ['EFBIG', true],
+  ] as const)('stops both runs on %s (live routing: %s)', async (code, live) => {
     const settings = await seedProxySettings();
+    if (live) await liveMarker();
     if (code === 'EFBIG') await fs.truncate(agent, 8 * 1024 * 1024 + 1);
     const open = fs.open.bind(fs);
     if (code === 'EACCES') vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
@@ -2338,6 +2341,27 @@ describe('full uninstall with a routing check', () => {
     await fs.writeFile(file, 'local edit');
     return { repo, file };
   }
+
+  it.each([
+    [[], '--dry-run'], [[], '--yes'],
+    [['--plugin', 'bug-analysis'], '--dry-run'], [['--plugin', 'bug-analysis'], '--yes'],
+  ] as const)('stops on a local listed path check error (%j %s)', async (plugins, flag) => {
+    const { repo, file } = await seedLocalCommand();
+    const settings = path.join(repo, '.claude', 'settings.json');
+    const bytes = JSON.stringify({ statusLine: { type: 'command', command: scriptCommand(path.join(repo, '.devflow', 'scripts', 'hud.sh')) } });
+    await fs.writeFile(settings, bytes);
+    const lstat = fs.lstat.bind(fs);
+    vi.spyOn(fs, 'lstat').mockImplementation(async (target, ...args) => {
+      if (target === file && args.length === 0) throw Object.assign(new Error(), { code: 'EACCES' });
+      return lstat(target, ...args);
+    });
+    const error = vi.spyOn(clack.log, 'error');
+    expect(await runCommand(false, ['--scope', 'local', ...plugins, flag], repo)).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`${file} (EACCES)`));
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(bytes);
+    await expect(fs.access(path.join(devflowDir, BACKUP_ROOT_NAME))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
 
   it('caps the total copies for both scopes in one run', async () => {
     const { repo, file } = await seedLocalCommand();

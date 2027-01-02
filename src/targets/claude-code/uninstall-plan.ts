@@ -19,7 +19,7 @@ import { hashBytes } from './packaged-hashes.js';
 import { installedPromptBytes } from './prompt-text.js';
 import { loadShippedSet } from './shipped-set.js';
 
-type UninstallGuard = (file: string) => Promise<boolean>;
+type UninstallGuard = (file: string, onError?: (code: string) => void) => Promise<boolean>;
 
 type Options = {
   readonly scope: 'user' | 'local';
@@ -31,6 +31,7 @@ type Options = {
   readonly manifest: ManifestData | null;
   readonly preview: boolean;
   readonly mayRead: UninstallGuard;
+  readonly previewFilter?: (file: string) => boolean;
   /** Select exact paths relative to the Claude directory, with `/` separators. */
   readonly include?: (relative: string) => boolean;
   readonly workflowFolders?: readonly WorkflowFolder[];
@@ -90,7 +91,7 @@ async function savedAgentHashes(opts: Options): Promise<(file: string, digest: s
 
 /** Plan one scope without a write. The same plan applies in preview mode. */
 export async function planUninstall(opts: Options, report: (line: string, level?: 'info' | 'error') => void): Promise<Result> {
-  const { claudeDir, devflowDir, mayRead, preview, include } = opts;
+  const { claudeDir, devflowDir, mayRead, preview, previewFilter, include } = opts;
   const workflowFolders = opts.workflowFolders ?? WORKFLOW_FOLDERS;
   const notes = new Map<string, string>();
   const { agentsDir } = getInstallTarget(claudeDir);
@@ -179,7 +180,8 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const checked = new Map<string, { digest: string; copy: boolean }>();
   const agents = new Set<string>();
   async function read(file: string) {
-    if (!await mayRead(file)) return { ok: false, code: 'changed-since-scan' } as const;
+    let refusal = 'changed-since-scan';
+    if (!await mayRead(file, code => { refusal = code; })) return { ok: false, code: refusal } as const;
     const code = await session.listedReadRefusal(file);
     return code === null ? readRegularFileBytes(file, MAX_INSTALL_FILE_BYTES, { noFollow: true }) : { ok: false, code } as const;
   }
@@ -329,11 +331,13 @@ export async function planUninstall(opts: Options, report: (line: string, level?
         ? `${escapeName(entry.path)} (${whole.includes(entry.path) ? `moves to ${BACKUPS}` : `a copy goes to ${BACKUPS}: it differs from this version`})`
         : escapeName(entry.path));
     }
-    return [...result].sort(([a], [b]) => a.localeCompare(b)).map(([, line]) => line);
+    return [...result].filter(([file]) => previewFilter?.(file) !== false)
+      .sort(([a], [b]) => a.localeCompare(b)).map(([, line]) => line);
   }
 
   return { ok: true, plan: {
-    mayRead, saveCopies, remove, lines, wipePaths, wipeInventory, backupRun: () => session.snapshot().runFolder,
+    mayRead: previewFilter === undefined ? mayRead : async file => previewFilter(file) && mayRead(file),
+    saveCopies, remove, lines, wipePaths, wipeInventory, backupRun: () => session.snapshot().runFolder,
     removesAgent: name => agents.has(path.join(agentsDir, `${name}.md`)),
     retiredAgentsRemoved: () => session.snapshot().retiredRemoved
       .filter(file => path.dirname(file) === agentsDir).map(file => path.basename(file, '.md')),
