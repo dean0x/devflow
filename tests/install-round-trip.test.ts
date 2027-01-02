@@ -910,6 +910,35 @@ describe('curation after an install', () => {
 });
 
 describe('an install that stopped in the middle', () => {
+  it('repairs the hooks after Windows refuses the later settings write', () => {
+    const settings = join(home, '.claude', 'settings.json');
+    const before = join(base, 'settings-before-update.json');
+    const preload = windowsPreload(`const fs = require('node:fs');
+const rename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {
+  if (to === ${JSON.stringify(settings)} && fs.readFileSync(from, 'utf8').includes(' preamble')) {
+    fs.copyFileSync(to, ${JSON.stringify(before)});
+    throw Object.assign(new Error('Could not replace settings'), { code: 'EPERM' });
+  }
+  return rename(from, to);
+};`);
+    const args = ['init', '--recommended', '--ambient', '--no-hud', '--security', 'none'];
+    const options = { temp: { folder: base, tmpdir: '' } };
+    const failed = runDevflow(args, preload, options);
+    expect(failed.code, failed.out).toBe(1);
+    expect(failed.out).toContain('(EPERM)');
+    expect(failed.out).not.toContain('Ready!');
+    expect(failed.out).not.toContain('No change was made.');
+    expect(existsSync(before)).toBe(true);
+    expect(readFileSync(settings)).toEqual(readFileSync(before));
+    expect(readFileSync(settings, 'utf8')).not.toContain(' preamble');
+
+    const repaired = runDevflow(args, windowsPreload(), options);
+    expect(repaired.code, repaired.out).toBe(0);
+    expect(installedHooks()).toContainEqual(expect.objectContaining({ command: expect.stringContaining(' preamble') }));
+    if (process.platform === 'win32') expect(JSON.parse(readFileSync(settings, 'utf8')).env?.TMPDIR).toBeDefined();
+  }, TEST_TIMEOUT_MS);
+
   it.each(['EPERM', 'JSON'])('on Windows, reports the result of a settings update without its contents (%s)', code => {
     const settings = join(home, '.claude', 'settings.json');
     const preload = windowsPreload(`const fs = require('node:fs');
