@@ -2,7 +2,7 @@
 
 **Mode inputs:**
 - **RESEARCH_BASE_DIR**: Directory for this run.
-- **`REPORTS:` (trusted):** One `{name}: saved` or `{name}: not saved` line per research type. `not saved` may add `Kept: {path}`. Never open it.
+- **`REPORTS:` (trusted):** One `{name}: saved` or `{name}: not saved` line per research type. A line may add `Kept: {path}`. Never open it.
 
 **Process:**
 1. Read `${RESEARCH_BASE_DIR}/{name}.md` only for `{name}: saved` lines in `REPORTS:`. Do not list the folder.
