@@ -447,7 +447,7 @@ export async function readSafeDeleteSetup(
   const available = platform !== 'windows' && io.hasSafeDelete(platform);
   const files = platform === 'windows' ? [] : io.targets();
   const paths = files.map(target => target.profilePath);
-  const states = available ? await Promise.all(paths.map(file => io.readState(file))) : [];
+  const states = available ? await Promise.all(files.map(({ profilePath, shell }) => io.readState(profilePath, shell))) : [];
   const state = summarizeSafeDeleteState(states);
   return { info, available, files, paths, state, states };
 }

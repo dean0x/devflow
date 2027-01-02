@@ -18,6 +18,7 @@ import { cleanupProviderState, refreshLocked, refreshProviderState } from '../sr
 import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE, PROVIDER_STATE_MAX_AGE_MS, readProviderState } from '../src/core/provider-state-file.js';
 import { buildProxyState, readRoutingBase, writeProxyState } from '../src/core/proxy-state.js';
 import { peekProxyUpdateLock, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as locks from '../src/core/proxy-update-lock.js';
 import { assertTempHome } from './setup/home-isolation.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/stub-relay-doctor.cjs', import.meta.url));
@@ -62,6 +63,19 @@ it('admits one doctor across concurrent throttled calls and rechecks the throttl
   expect(deps.runDoctor).toHaveBeenCalledTimes(1);
   expect(await refreshProviderState(dir, {}, deps)).toBe('ok');
   expect(deps.runDoctor).toHaveBeenCalledTimes(2);
+});
+
+it('reports a refused refresh lock with its path and code without running the doctor', async () => {
+  const path = join(dir, locks.PROXY_UPDATE_LOCK_NAME);
+  const failure = { ok: false, error: 'refused', path, code: 'EBUSY' } as const;
+  const takeLock = vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+  try {
+    expect(await refreshProviderState(dir, {}, deps)).toBe('failed');
+    expect(deps.log).toHaveBeenCalledExactlyOnceWith(dir, expect.stringContaining(`"${path}" (EBUSY)`));
+    expect(deps.runDoctor).not.toHaveBeenCalled();
+  } finally {
+    takeLock.mockRestore();
+  }
 });
 
 it('removes only regular routing candidates whose owner is dead', async () => {

@@ -309,6 +309,7 @@ d .devflow/scripts/core/
 - .devflow/scripts/core/curation-move-notice.js
 - .devflow/scripts/core/curation-move-skip.js
 - .devflow/scripts/core/curation-variants.js
+- .devflow/scripts/core/echo-value.js
 - .devflow/scripts/core/evidence-policy.js
 - .devflow/scripts/core/external-models.js
 - .devflow/scripts/core/fallback-rules.js
@@ -415,6 +416,7 @@ x .devflow/scripts/lib/archive-consent.cjs
 x .devflow/scripts/lib/archive-runtime.cjs
 x .devflow/scripts/lib/archive-setup.cjs
 x .devflow/scripts/lib/knowledge-format.cjs
+x .devflow/scripts/lib/program-path.cjs
 x .devflow/scripts/lib/project-config.cjs
 - .devflow/scripts/package.json
 x .devflow/scripts/plan-files.cjs

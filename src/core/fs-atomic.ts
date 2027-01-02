@@ -1,4 +1,50 @@
 import { promises as fs } from 'fs';
+import { neutralizeTerminalControls } from './echo-value.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from './read-file-bytes.js';
+
+function jsonBom(platform: NodeJS.Platform): string {
+  return platform === 'win32' ? '\uFEFF' : '';
+}
+
+/** Read text from a JSON file that Windows tools can prefix with a byte-order mark. */
+export function jsonFileText(raw: string, platform: NodeJS.Platform = process.platform): string {
+  const bom = jsonBom(platform);
+  return raw.startsWith(bom) ? raw.slice(bom.length) : raw;
+}
+
+export async function readSettingsFile(
+  filePath: string, encoding: 'utf-8' = 'utf-8', platform: NodeJS.Platform = process.platform,
+): Promise<string> {
+  return jsonFileText(await fs.readFile(filePath, encoding), platform);
+}
+
+/** Check settings before use or replacement. Keep empty files distinct from missing files. */
+export async function readSettingsForUpdate(
+  filePath: string,
+  options: { readonly platform?: NodeJS.Platform; readonly maxBytes?: number; readonly beforeChanges?: boolean; readonly allowEmpty?: boolean } = {},
+): Promise<
+  | { readonly ok: true; readonly text: string | null; readonly prefix: string }
+  | { readonly ok: false; readonly error: string; readonly code?: string }
+> {
+  const input = await readRegularFileBytes(filePath, options.maxBytes ?? MAX_PREFLIGHT_FILE_BYTES);
+  const label = neutralizeTerminalControls(filePath);
+  const noChange = options.beforeChanges ? ' No change was made.' : '';
+  if (!input.ok) return input.code === 'ENOENT'
+    ? { ok: true, text: null, prefix: '' }
+    : { ok: false, error: `Cannot read ${label}: ${input.code}. Make sure the file can be read, then run the command again.${noChange}`, code: input.code };
+  const platform = options.platform ?? process.platform;
+  if ((platform === 'darwin' || platform === 'linux') && input.bytes.subarray(0, 3).equals(Buffer.from('\uFEFF'))) {
+    return { ok: false, error: `${label} starts with a byte-order mark. Save the file as UTF-8 without a byte-order mark, then run the command again.${noChange}` };
+  }
+  try {
+    const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input.bytes);
+    const text = jsonFileText(raw, platform);
+    if (text !== '' || options.allowEmpty === false) JSON.parse(text);
+    return { ok: true, text, prefix: text === raw ? '' : jsonBom(platform) };
+  } catch {
+    return { ok: false, error: `${label} is not valid JSON. Correct the file, then run the command again.${noChange}` };
+  }
+}
 
 /**
  * @file fs-atomic.ts
@@ -120,15 +166,25 @@ export async function writeFileAtomicExclusive(
  *
  * With `canCommit`, check it just before the rename and return whether the write committed.
  */
-export function writeSettingsFileAtomic(filePath: string, data: string, canCommit?: undefined): Promise<void>;
-export function writeSettingsFileAtomic(filePath: string, data: string, canCommit: () => boolean): Promise<boolean>;
+export function writeSettingsFileAtomic(
+  filePath: string, data: string, canCommit?: undefined, platform?: NodeJS.Platform,
+): Promise<void>;
+export function writeSettingsFileAtomic(
+  filePath: string, data: string, canCommit: () => boolean, platform?: NodeJS.Platform,
+): Promise<boolean>;
 export async function writeSettingsFileAtomic(
-  filePath: string, data: string, canCommit?: () => boolean,
+  filePath: string, data: string, canCommit?: () => boolean, platform: NodeJS.Platform = process.platform,
 ): Promise<boolean | void> {
   const target = await resolveLinkedFile(filePath);
+  const current = await readSettingsForUpdate(target, { platform });
+  if (!current.ok) {
+    if (current.code === undefined) throw new SyntaxError(current.error);
+    throw Object.assign(new Error(current.error), { code: current.code });
+  }
+  const content = current.prefix + data;
   return canCommit === undefined
-    ? writeFileAtomicExclusive(target, data)
-    : writeFileAtomicExclusive(target, data, undefined, canCommit);
+    ? writeFileAtomicExclusive(target, content)
+    : writeFileAtomicExclusive(target, content, undefined, canCommit);
 }
 
 /** `filePath`, or the file it resolves to when it is a symbolic link that resolves. */

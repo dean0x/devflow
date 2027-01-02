@@ -8,8 +8,10 @@ const START_MARKER = '# >>> Devflow safe-delete >>>';
 const END_MARKER = '# <<< Devflow safe-delete <<<';
 const MAX_PROFILE_BYTES = 16 * 1024 * 1024;
 
-/** Bump this when the safe-delete block, or its place in the file, changes. */
-export const SAFE_DELETE_BLOCK_VERSION = 3;
+/** Change only the version of the block that needs an upgrade. */
+export function safeDeleteBlockVersion(shell: Shell, platform: NodeJS.Platform): number {
+  return shell === 'powershell' && platform === 'win32' ? 4 : 3;
+}
 
 /** The safe-delete block in a startup file, compared with the one this CLI writes. */
 export type SafeDeleteState = 'current' | 'outdated' | 'missing' | 'unreadable';
@@ -35,13 +37,14 @@ export function generateSafeDeleteBlock(
   trashCommand: string | null,
 ): string | null {
   if (shell === 'unknown') return null;
+  const versionLine = `# v${safeDeleteBlockVersion(shell, platform)}`;
 
   if (shell === 'bash' || shell === 'zsh') {
     const cmd = trashCommand ?? 'trash';
     // The `function` keyword: a user alias for `rm` breaks the parse of `rm() {`.
     return [
       START_MARKER,
-      `# v${SAFE_DELETE_BLOCK_VERSION}`,
+      versionLine,
       `function rm {`,
       `  local files=()`,
       `  for arg in "$@"; do`,
@@ -70,7 +73,7 @@ export function generateSafeDeleteBlock(
     const cmd = trashCommand ?? 'trash';
     return [
       START_MARKER,
-      `# v${SAFE_DELETE_BLOCK_VERSION}`,
+      versionLine,
       `function rm --description "Safe delete via trash"`,
       `  set -l files`,
       `  for arg in $argv`,
@@ -96,24 +99,35 @@ export function generateSafeDeleteBlock(
     if (platform === 'win32') {
       return [
         START_MARKER,
-        `# v${SAFE_DELETE_BLOCK_VERSION}`,
+        versionLine,
         `if (Get-Alias rm -ErrorAction SilentlyContinue) {`,
         `  Remove-Alias rm -Force -Scope Global`,
         `}`,
         `function rm {`,
-        `  $files = $args | Where-Object { $_ -notlike '-*' }`,
-        `  if ($files) {`,
-        `    Add-Type -AssemblyName Microsoft.VisualBasic`,
-        `    foreach ($f in $files) {`,
-        `      $p = Resolve-Path $f -ErrorAction SilentlyContinue`,
-        `      if ($p) {`,
-        `        if (Test-Path $p -PathType Container) {`,
-        `          [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(`,
-        `            $p, 'OnlyErrorDialogs', 'SendToRecycleBin')`,
-        `        } else {`,
-        `          [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(`,
-        `            $p, 'OnlyErrorDialogs', 'SendToRecycleBin')`,
-        `        }`,
+        `  $files = foreach ($arg in $args) {`,
+        `    if ($arg -in @('-r', '-f', '-rf', '-fr', '-Recurse', '-Force')) { continue }`,
+        `    if ($arg -like '-*') {`,
+        `      Write-Warning "safe-delete: unsupported option $arg"`,
+        `      return`,
+        `    }`,
+        `    $arg`,
+        `  }`,
+        `  if (-not $files) { return }`,
+        `  Add-Type -AssemblyName Microsoft.VisualBasic`,
+        `  foreach ($f in $files) {`,
+        `    $resolved = Resolve-Path -LiteralPath $f -ErrorAction SilentlyContinue`,
+        `    if (-not $resolved -and $f -match '[*?]') {`,
+        `      $resolved = Resolve-Path -Path $f -ErrorAction SilentlyContinue`,
+        `    }`,
+        `    foreach ($entry in $resolved) {`,
+        `      if ($entry.Provider.Name -ne 'FileSystem') { continue }`,
+        `      $p = $entry.ProviderPath`,
+        `      if (Test-Path -LiteralPath $p -PathType Container) {`,
+        `        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(`,
+        `          $p, 'OnlyErrorDialogs', 'SendToRecycleBin')`,
+        `      } else {`,
+        `        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(`,
+        `          $p, 'OnlyErrorDialogs', 'SendToRecycleBin')`,
         `      }`,
         `    }`,
         `  }`,
@@ -125,7 +139,7 @@ export function generateSafeDeleteBlock(
     const cmd = trashCommand ?? 'trash';
     return [
       START_MARKER,
-      `# v${SAFE_DELETE_BLOCK_VERSION}`,
+      versionLine,
       `if (Get-Alias rm -ErrorAction SilentlyContinue) {`,
       `  Remove-Alias rm -Force -Scope Global`,
       `}`,
@@ -221,11 +235,13 @@ async function readProfileBlock(profilePath: string): Promise<StoredBlock | unde
   }
 }
 
-export async function readSafeDeleteState(profilePath: string): Promise<SafeDeleteState> {
+/** Only PowerShell can have an active safe-delete profile on Windows. */
+export async function readSafeDeleteState(profilePath: string, shell: Shell = 'powershell'): Promise<SafeDeleteState> {
   try {
     const block = findBlock((await readProfile(profilePath)).content);
     if (block === undefined) return 'missing';
-    return block.withoutBlock !== undefined && block.version === SAFE_DELETE_BLOCK_VERSION ? 'current' : 'outdated';
+    return block.withoutBlock !== undefined && block.version === safeDeleteBlockVersion(shell, process.platform)
+      ? 'current' : 'outdated';
   } catch {
     return 'unreadable';
   }
@@ -273,7 +289,7 @@ async function setUpProfile(
     if (old !== undefined && old.withoutBlock === undefined) {
       return { ...target, kind: 'failed', reason: 'the safe-delete block in it has no end line' };
     }
-    if (old?.version === SAFE_DELETE_BLOCK_VERSION) return { ...target, kind: 'current' };
+    if (old?.version === safeDeleteBlockVersion(shell, process.platform)) return { ...target, kind: 'current' };
     // Put the block before any early return in a non-interactive shell.
     const place = shell === 'bash' || shell === 'zsh' ? 'start' : 'end';
     await writeProfile(profilePath, profile, addBlock(old?.withoutBlock ?? profile.content, block, place));

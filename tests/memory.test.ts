@@ -3,6 +3,7 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { exec, execFileSync } from 'child_process';
+import { stripVTControlCharacters } from 'node:util';
 import * as p from '@clack/prompts';
 import { addMemoryHooks, removeMemoryHooks, hasMemoryHooks, countMemoryHooks, convergeMemoryHooks, cleanQueueFiles, CLEAN_QUEUE_POOL_LIMIT, hasMemoryDir, filterProjectsWithMemory, memoryCommand, MEMORY_MIN_PERMISSION_VERSION } from '../src/cli/commands/memory.js';
 import { readManifest, writeManifest } from '../src/core/manifest.js';
@@ -45,6 +46,36 @@ async function mkTmpHome(): Promise<string> {
 function hookEnv(home: string): NodeJS.ProcessEnv {
   return { ...process.env, HOME: home };
 }
+
+describe('memory --status', () => {
+  it.each(['win32', 'darwin'] as const)('reports the state on %s with the saved switch on', async platform => {
+    const home = await mkTmpHome();
+    const info = vi.spyOn(p.log, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(p.log, 'warn').mockImplementation(() => {});
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(home);
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'));
+    try {
+      await fs.writeFile(path.join(home, '.devflow', 'manifest.json'), '{"features":{"memory":true}}');
+      await fs.writeFile(path.join(home, '.devflow', 'config.json'), '{"features":{"memory":false}}');
+      execFileSync('git', ['init', '-q'], { cwd: home });
+      execFileSync('git', ['add', '-f', '.devflow/config.json'], { cwd: home });
+      await memoryCommand.parseAsync(['--status'], { from: 'user' });
+
+      const lines = info.mock.calls.map(([line]) => stripVTControlCharacters(line));
+      expect(lines).toEqual(platform === 'win32'
+        ? ['Working memory does not work on Windows. Working memory stays off.']
+        : ['Working memory: enabled, but 0/3 hooks registered — run devflow memory --enable to fix']);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('.devflow/config.json'));
+    } finally {
+      memoryCommand.setOptionValue('status', undefined);
+      for (const spy of [info, warn, cwd, platformSpy]) spy.mockRestore();
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('addMemoryHooks', () => {
   it('adds all 3 memory hook types to empty settings', () => {
@@ -667,6 +698,7 @@ describe('session-start-context hook integration', { timeout: CONTEXT_HOOK_RUN_M
   beforeEach(async () => {
     tmpDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'devflow-context-hook-test-')));
     tmpHome = await mkTmpHome();
+    await fs.writeFile(path.join(tmpHome, '.devflow', 'manifest.json'), '{}');
     // Project context is injected only in a git project (D-HOOKS-GIT-ONLY). The project is a
     // real repository: an empty `.git` folder is none, git would not answer the check of the
     // curation folders, and curation would pause.

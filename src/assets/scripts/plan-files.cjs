@@ -92,7 +92,9 @@
 // If it omits text, it requires one start outside code fences and prints a short note.
 // It checks the title, start and end lines, body, fences and any review or bug-analysis anchors.
 // It saves through the end line. It drops blank lines and platform trailers with no note.
-// If other text follows the end line, it either refuses the candidate or prints a short note.
+// A second report start line after the end line prevents the save.
+// For other text after the end line, it prints a short note. If that text has report structure,
+// it first saves the exact source as {name}.md.cut beside the report.
 // Stdout gives one closed answer per pair. Refusal details and notes go to stderr.
 //
 // `locate` tests each location against the files of one commit, never the working tree: the
@@ -359,6 +361,7 @@ function parseArgs(argv) {
     return { kind: 'claim', family: rest[1], slug: rest[2] };
   }
   if (rest.length === 2 && (rest[0] === 'check' || rest[0] === 'forecast' || rest[0] === 'hash')) {
+    if (settings.isWindowsNetworkPath(rest[1])) return { kind: 'usage' };
     return { kind: rest[0], target: rest[1] };
   }
   if (rest.length === 1 && rest[0] === 'store') return { kind: 'store' };
@@ -368,10 +371,12 @@ function parseArgs(argv) {
     const head = headed ? operands[1] : null;
     const pairs = headed ? operands.slice(2) : operands;
     if ((head === null || COMMIT_RE.test(head ?? '')) && pairs.length >= 1 && pairs.length <= MAX_COLLECT_PAIRS) {
+      if (settings.isWindowsNetworkPath(target)) return { kind: 'usage' };
       return { kind: 'collect', target, head: head ?? null, pairs };
     }
   }
   if (verb === 'locate' && COMMIT_RE.test(target ?? '') && operands.length >= 1 && operands.length <= MAX_LOCATIONS) {
+    if (operands.some(location => settings.isWindowsNetworkPath(location))) return { kind: 'usage' };
     return { kind: 'locate', head: target, locations: operands };
   }
   if (rest[0] === 'list' && rest[1] === 'reviews') {
@@ -970,8 +975,12 @@ function collectReports(exec, cwd, args, context) {
   let folder = null;
   try { folder = reportCopyFolder(context); } catch (_) { /* an unreadable folder has no usable copy */ }
   const uid = process.getuid?.();
+  const pairs = collectPairs(args.pairs, REPORT_NAMES[family]);
+  if (uid === undefined && pairs.some(({ defect, id }) => defect === null && id !== null)) {
+    process.stderr.write('plan-files: Saved report copies do not work on this system.\n');
+  }
   const lines = [];
-  for (const { label: name, value, defect, id } of collectPairs(args.pairs, REPORT_NAMES[family])) {
+  for (const { label: name, value, defect, id } of pairs) {
     if (defect !== null) {
       lines.push(name + ': ' + collectRefusal(name, 'check failed', defect));
       continue;
@@ -996,6 +1005,7 @@ function collectRefusal(name, reason, detail) {
 function collectOne(dir, family, name, written, copy, uid, mark) {
   const stage = path.join(dir, name + STAGING_EXT);
   const final = path.join(dir, name + '.md');
+  const cut = path.join(dir, name + CUT_EXT);
   const source = written ? stage : copy;
   let checked;
   let answer;
@@ -1008,14 +1018,14 @@ function collectOne(dir, family, name, written, copy, uid, mark) {
       const { read, linked, mode } = checked;
       if (!written && (read.kind === 'absent' || linked || (read.kind === 'ok' && read.bytes.length === 0))) return 'no copy';
       answer = read.kind === 'ok'
-        ? collectPublish(reportText(read.bytes), family, name, written ? stage : null, final, mode, mark)
+        ? collectPublish(read.bytes, family, name, written ? stage : null, final, cut, mode, mark)
         : collectRefusal(name, 'check failed', 'the source is not a readable, owned report file');
     }
   } catch (_) {
     answer = collectRefusal(name, 'check failed', 'the report could not be checked');
   }
   if (answer.startsWith('not saved')) {
-    if (source !== null) keepRefusedReport(name, source, path.join(dir, name + CUT_EXT), written, uid, checked);
+    if (source !== null) keepRefusedReport(name, source, cut, written, uid, checked);
     if (!written && hasReportText(stage, true, uid)) printKept(name, stage);
   } else if (copy !== null && answer !== 'no copy') {
     try { fs.unlinkSync(copy); } catch (_) { /* cleanup does not change the answer */ }
@@ -1644,21 +1654,27 @@ function knownReportTrailer(text) {
 function reportTrailerState(text, framed) {
   if (knownReportTrailer(text)) return {};
   let first = '';
-  let previousFilled = false;
+  let fence = '';
+  let previous = '';
+  let heading = '';
+  let structure = '';
   for (let pos = 0; pos < text.length;) {
     const nl = text.indexOf('\n', pos);
     const end = nl < 0 ? text.length : nl - Number(text[nl - 1] === '\r');
     const line = text.slice(framed && text.startsWith('  ', pos) ? pos + 2 : pos, end);
     const filled = line.trim() !== '';
     if (first === '' && filled) first = line;
-    if (/^ {0,3}#{1,6}(?:[ \t]|$)/.test(line) || (previousFilled && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line))
-      || reportFenceAfter('', line) !== '' || /^[ \t]*(?:- )?(?:\*\*)?\[I[0-9]+\]/.test(line) || REPORT_CONFIDENCE_RE.test(line)) {
-      return { defect: 'report structure follows the end line' };
-    }
-    previousFilled = filled;
+    if (reportFormatStartingWith(line.trim()) !== undefined) return { defect: 'another report start line follows the end line' };
+    const code = fence !== '' || reportFenceAfter('', line) !== '';
+    fence = reportFenceAfter(fence, line);
+    if (heading === '' && !code && /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line)) heading = line;
+    if (heading === '' && !code && previous !== '' && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line)) heading = previous;
+    if (structure === '' && (code
+      || /^[ \t]*(?:- )?(?:\*\*)?\[I[0-9]+\]/.test(line) || REPORT_CONFIDENCE_RE.test(line))) structure = line;
+    previous = filled && !code ? line : '';
     pos = nl < 0 ? text.length : nl + 1;
   }
-  return { note: reportOmissionNote(text, first, 'after the end line') };
+  return { cut: heading !== '' || structure !== '', note: reportOmissionNote(text, heading || structure || first, 'after the end line') };
 }
 
 /** @param {string} text @param {string} first @param {'before the start line' | 'after the end line'} where */
@@ -1672,11 +1688,11 @@ function reportOmissionNote(text, first, where) {
 /**
  * Judge a source title before its format can hide a swap.
  * @param {Buffer} source @param {ReportFamily} family @param {string} name
- * @param {string | null} stage @param {string} final @param {number} mode
+ * @param {string | null} stage @param {string} final @param {string} cut @param {number} mode
  * @param {LocationMarker | null} mark
  */
-function collectPublish(source, family, name, stage, final, mode, mark) {
-  const { text: bytes, before } = reportFromTitle(source);
+function collectPublish(source, family, name, stage, final, cut, mode, mark) {
+  const { text: bytes, before } = reportFromTitle(reportText(source));
   const format = reportFormatFor(family, name);
   const opening = reportOpening(bytes, format, bytes[0] === 32 && bytes[1] === 32);
   const title = opening.title === undefined ? {} : reportTitleState(family, name, opening.title);
@@ -1691,10 +1707,15 @@ function collectPublish(source, family, name, stage, final, mode, mark) {
   }
   const trailer = reportTrailerState(bytes.toString('utf8', split.end), split.framed);
   if (trailer.defect !== undefined) return collectRefusal(name, 'check failed', trailer.defect);
+  const marked = mark !== null && format.anchored ? mark(split.body) : { body: split.body };
+  if (trailer.cut) {
+    try { publishCleanReport(null, cut, source, mode, true); }
+    catch (_) { return collectRefusal(name, 'write failed', 'the cut file could not be saved'); }
+    printKept(name, cut);
+  }
   if (standingAt(final) !== 'absent' || (stage === null && standingAt(final + '.part') !== 'absent')) {
     return collectRefusal(name, 'check failed', 'the final or staging path has the wrong state');
   }
-  const marked = mark !== null && format.anchored ? mark(split.body) : { body: split.body };
   try {
     publishCleanReport(stage, final, marked.body, mode);
   } catch (_) {
@@ -1822,6 +1843,10 @@ function isCollectAnswer(line) {
 // ---------------------------------------------------------------------------
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+  }
   let outcome;
   try {
     outcome = main(process.argv);

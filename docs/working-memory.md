@@ -1,7 +1,7 @@
 # Working Memory
 
 Working memory keeps a short note across restarts, `/clear`, and context compaction.
-Working memory is off by default on new installs.
+Working memory is off by default on new installs. It does not run on Windows. To clear old queues, see [Windows](cli-reference.md#windows).
 
 ## How it works
 

@@ -225,7 +225,7 @@ async function copyGitOverrideToTrack({ devflowDir }: GlobalMigrationContext): P
     if (saved.ok) return { infos, warnings };
     return isMappingLimit(saved.error.kind) ? giveUp(warnings, saved.error.message, track.model) : retry(saved.error.message);
   });
-  return result.ok ? result.value : retry(proxyUpdateLockMessage(result.error));
+  return result.ok ? result.value : retry(proxyUpdateLockMessage(result));
 }
 
 /**

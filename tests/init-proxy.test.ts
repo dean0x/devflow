@@ -177,7 +177,7 @@ describe('init routing configuration', () => {
     }
   });
 
-  it('defers external models when settings fail the check and applies the choice after repair', async () => {
+  it('defers external models when init cannot use the settings and applies the choice after repair', async () => {
     const server = createServer(socket => socket.once('data', () => {
       socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"name":"subswitch","version":"0.14.0"}');
     }));
@@ -188,7 +188,7 @@ describe('init routing configuration', () => {
       const statePath = path.join(machineDir, 'proxy.json');
       const disabled = JSON.stringify({ enabled: false, port: address.port });
       await fs.writeFile(statePath, disabled);
-      await fs.writeFile(settingsPath, '{');
+      await fs.writeFile(settingsPath, '[]');
       const init = async (...args: string[]) => {
         const { stdout, stderr } = await promisify(execFile)(process.execPath, managedCliArgs([
           requireBuiltCli(), 'init', '--recommended', '--no-hud', ...args,
@@ -199,7 +199,7 @@ describe('init routing configuration', () => {
       const skipped = await init('--proxy');
       expect(skipped).toMatch(/Init cannot check[^\r\n]+Not applied: [^\r\n]*External models/);
       expect(skipped).not.toMatch(/(?:External model routing|Ext model routing):\s+enabled/);
-      expect(await fs.readFile(settingsPath, 'utf8')).toBe('{');
+      expect(await fs.readFile(settingsPath, 'utf8')).toBe('[]');
       expect(await fs.readFile(statePath, 'utf8')).toBe(disabled);
 
       await fs.writeFile(settingsPath, '{}');

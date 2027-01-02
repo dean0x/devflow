@@ -16,6 +16,7 @@ import { LEGACY_AGENT_KEYS } from '../src/core/agent-models.js';
 import { modelCacheDir, writeCache } from '../src/core/cache.js';
 import { PINNED_RELAY_VERSION } from '../src/core/doctor-json.js';
 import { withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as locks from '../src/core/proxy-update-lock.js';
 import { modelPayload, modelRow } from './fixtures/model-catalog.js';
 
 describe('readAppliedMigrations', () => {
@@ -939,6 +940,21 @@ describe('copy-git-override-to-track-v1 migration', () => {
   const run = () => runMigrations({ devflowDir }, []);
   const seed = (agents: Record<string, unknown>) => fs.writeFile(file, JSON.stringify({ version: 1, agents }));
   const read = async (): Promise<unknown> => JSON.parse(await fs.readFile(file, 'utf-8'));
+
+  it('reports the refused lock path and code and leaves the migration for the next run', async () => {
+    const git = { model: 'opus', effort: 'high' };
+    await seed({ git });
+    const lock = path.join(devflowDir, locks.PROXY_UPDATE_LOCK_NAME);
+    const failure = { ok: false, error: 'refused', path: lock, code: 'EPERM' } as const;
+    vi.spyOn(locks, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+
+    const result = await run();
+
+    expect(result.warnings.join('\n')).toContain(`"${lock}" (EPERM)`);
+    expect(result.newlyApplied).not.toContain(id);
+    expect(await read()).toEqual({ version: 1, agents: { git } });
+    expect((await run()).newlyApplied).toContain(id);
+  });
 
   it('copies a Claude Git model and effort once without rewriting on a rerun', async () => {
     const git = { model: 'opus', effort: 'high', extra: 'keep' };

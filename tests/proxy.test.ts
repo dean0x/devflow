@@ -251,6 +251,20 @@ describe('refresh with a cold swap', () => {
     expect(await fsAsync.readFile(path.join(dir, 'logs', 'proxy.log'), 'utf8')).toContain('no-default.md names the removed Cursor route.');
   });
 
+  it('reports the path and code and leaves proxy state intact when disable cannot take the lock', async () => {
+    const pathToLock = path.join(dir, updateLock.PROXY_UPDATE_LOCK_NAME);
+    const failure = { ok: false, error: 'refused', path: pathToLock, code: 'EPERM' } as const;
+    vi.spyOn(updateLock, 'withProxyUpdateLock').mockResolvedValueOnce(failure);
+    const error = vi.spyOn(p.log, 'error').mockImplementation(() => undefined);
+    const before = await fsAsync.readFile(path.join(dir, 'proxy.json'));
+
+    await proxyCommand.parseAsync(['--disable'], { from: 'user' });
+
+    expect(process.exitCode).toBe(1);
+    expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`"${pathToLock}" (EPERM)`));
+    expect(await fsAsync.readFile(path.join(dir, 'proxy.json'))).toEqual(before);
+  });
+
   it('gives the claim back when the refresh cannot take the update lock', async () => {
     const { swap, release } = spies();
     vi.spyOn(updateLock, 'proxySwapWaitOptions').mockReturnValue({ wait: 'extended', waitMs: 100, onBusy: () => undefined });

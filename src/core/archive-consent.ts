@@ -27,9 +27,13 @@ export type ArchiveConsentSnapshot = Extract<ArchiveConsentState, { kind: 'missi
   (Extract<ArchiveConsentState, { kind: 'valid' }> & { readonly revision: string });
 export type ArchiveConsentSnapshotRead = Result<ArchiveConsentSnapshot, 'INVALID_CONSENT'>;
 
+interface ArchiveGrantOptions extends ArchiveConsentDeps {
+  readonly check?: () => boolean;
+}
+
 export type ArchiveConsentChange = Result<
-  { readonly changed: boolean; readonly resetInvalid: boolean },
-  'INVALID_CONSENT' | 'INVALID_CHANGE' | 'WRITE_FAILED' | 'LOCK_BUSY' | 'CONSENT_CHANGED'
+  { readonly changed: boolean; readonly resetInvalid: boolean; readonly grantId?: string },
+  'INVALID_CONSENT' | 'INVALID_CHANGE' | 'WRITE_FAILED' | 'LOCK_BUSY' | 'CONSENT_CHANGED' | 'GRANT_BLOCKED'
 >;
 
 /** The CLI uses the same consent reader and writer as the installed scripts. */
@@ -43,13 +47,16 @@ export interface ArchiveConsentModule {
   consentLockBlocker(devflowDir: string): 'INVALID_CONSENT' | 'LOCK_BUSY' | 'WRITE_FAILED' | undefined;
   listProjects(devflowDir: string): Result<readonly (readonly [string, ArchiveConsentEntry])[], 'INVALID_CONSENT'>;
   projectHasConsent(consent: ArchiveConsent, projectKey: string, now?: Date): boolean;
-  machineYes(devflowDir: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
+  machineYes(devflowDir: string, version: string, options?: ArchiveConsentDeps & {
+    readonly keepProjectOff?: string;
+    readonly projectGrant?: { readonly key: string; readonly check: () => boolean };
+  }): ArchiveConsentChange;
   recommendedYes(devflowDir: string, version: string, expected: ArchiveConsentSnapshot): ArchiveConsentChange;
   machineOff(devflowDir: string, refreshRevision?: boolean): ArchiveConsentChange;
-  projectYes(devflowDir: string, projectKey: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
-  projectOff(devflowDir: string, projectKey: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
+  projectYes(devflowDir: string, projectKey: string, version: string, options?: ArchiveGrantOptions): ArchiveConsentChange;
+  projectOff(devflowDir: string, projectKey: string, options?: ArchiveConsentDeps & { readonly expectedGrantId?: string }): ArchiveConsentChange;
   projectForbidden(devflowDir: string, projectKey: string, version?: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
-  automaticYes(devflowDir: string, projectKey: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
+  automaticYes(devflowDir: string, projectKey: string, options?: ArchiveGrantOptions): ArchiveConsentChange;
   setBundleVersion(devflowDir: string, version: string, expectedVersion?: string): ArchiveConsentChange;
 }
 

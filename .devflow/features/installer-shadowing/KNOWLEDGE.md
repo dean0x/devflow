@@ -32,7 +32,7 @@ updated: 2026-10-30
 - **KB-INV-3** `agentSourceDirs(root?, switches)` and `commandSourceDirs(switches, root?)` return directories most-preferred first and every consumer takes the list as given; `tests/guards/agent-source-precedence.test.ts` pins it.
 - **KB-INV-4** The skill, command and agent registry-diff sweeps run on every install shape, partial installs included.
 - **KB-INV-5** Skills install for the closure `skills ∪ requires` of the effective selection, and the removal set is computed from `effectivePlugins`; `tests/guards/requires-closure.test.ts` guards the closure in both directions.
-- **KB-INV-6** Shadow dirs are unprefixed (`~/.devflow/skills/{name}/`), installed skills are `devflow:`-prefixed, and `~/.devflow/skills|rules` are user-owned.
+- **KB-INV-6** Shadow dirs are unprefixed (`~/.devflow/skills/{name}/`), installed skill folders use `devflow:` (`devflow.` on Windows), and `~/.devflow/skills|rules` are user-owned.
 - **KB-INV-7** Per-item failure isolation: a failed rule copy, sweep removal or overlay unit warns or is reported and the rest proceeds.
 - **KB-INV-8** The install never overwrites a user's own agent of a built-in type: devflow's `Explore` is skipped, with a warning, when any other file under the agents directory defines the exact name `Explore`; matching is byte-exact (`explore` is a different agent), the user's file is only ever read, and an unreadable agents directory installs rather than withholds.
 - **KB-INV-9** The agent registry-diff sweep runs BEFORE the commands-and-agents copy; a partial install whose sweep removed a file widens the copy to `effectivePlugins` and rebuilds the agents map for it, and an ordinary partial init that removes nothing writes only the selected plugins (`tests/agent-rename-orphan-sweep.test.ts`).
@@ -168,7 +168,7 @@ Frozen externally-referenced paths: `~/.devflow/scripts/hooks/run-hook` and `~/.
 
 ### Skill Namespace and Selection-scoped Skill Install
 
-Skills install under `~/.claude/skills/devflow:{name}`; `prefixSkillName` / `unprefixSkillName` apply the prefix at install time, source directories in `src/assets/skills/` stay unprefixed, and shadow dirs stay unprefixed at `~/.devflow/skills/{name}/`.
+Skills install under `~/.claude/skills/devflow:{name}` (`devflow.{name}` on Windows). `skillFolderName` and `skillNameOfFolder` handle folder names. Source directories in `src/assets/skills/` and shadow directories in `~/.devflow/skills/{name}/` have no prefix.
 
 Skills are plugin-scoped, as rules already were. Each `PluginDefinition` carries `requires: readonly string[]` beside `skills` — the skills it uses but does not own, hand-declared rather than derived, because a generated map cannot be reviewed and a wrong entry in it is invisible.
 
@@ -206,12 +206,12 @@ Skills are plugin-scoped, as rules already were. Each `PluginDefinition` carries
 
 | Asset | Shadow path | Install target |
 |-------|-------------|----------------|
-| Skill | `~/.devflow/skills/{name}/` (unprefixed) | `~/.claude/skills/devflow:{name}/` |
+| Skill | `~/.devflow/skills/{name}/` (unprefixed) | `~/.claude/skills/devflow:{name}/` (`devflow.{name}/` on Windows) |
 | Rule | `~/.devflow/rules/{name}.md` | `~/.claude/rules/devflow/{name}.md` |
 
 ### `devflow skills` CLI
 
-`shadow <name>` validates the name against the registry ∪ `FEATURE_OWNED_SKILLS`, then seeds `~/.devflow/skills/{name}/` from `shadowSeedDir(bareName, installedDir)`: the installed copy `~/.claude/skills/devflow:{name}/` when there is one, else the shipped source. A feature-owned skill (compliance) always seeds from the shipped source (`D-COMPLIANCE-SHADOW-SOURCE`, mirroring `seedRuleShadow`'s Tier-1 skip), because the installed compliance SKILL.md is already stamped and a token-free shadow passes composition byte-identical, so a shadow seeded from it would stop `devflow compliance --set` from ever re-stamping it. A skill outside the selection is shadowed from source and reported DORMANT. `unshadow <name>` removes `~/.devflow/skills/{name}/`; the Devflow source returns on next init. `list` pre-reads `shadowDirSet` from `~/.devflow/skills/`, uses `shadowDirSet.has(skill)` as a short-circuit before `validateSkillShadow`, and renders a provenance column per row from `skillOwners` (`installed because: …` / `not installed — provided by: …`), memoised into an owners map built once before the row loop. A feature-owned skill has no plugin owner and says `the compliance feature (every install)`. Exports: `hasShadow(skillName, devflowDir?)`, `shadowSeedDir`.
+`shadow <name>` validates the name against the registry ∪ `FEATURE_OWNED_SKILLS`, then seeds `~/.devflow/skills/{name}/` from `shadowSeedDir(bareName, installedDir)`: the installed copy under the Claude Code skills folder when there is one, else the shipped source. A feature-owned skill (compliance) always seeds from the shipped source (`D-COMPLIANCE-SHADOW-SOURCE`, mirroring `seedRuleShadow`'s Tier-1 skip), because the installed compliance SKILL.md is already stamped and a token-free shadow passes composition byte-identical, so a shadow seeded from it would stop `devflow compliance --set` from ever re-stamping it. A skill outside the selection is shadowed from source and reported DORMANT. `unshadow <name>` removes `~/.devflow/skills/{name}/`; the Devflow source returns on next init. `list` pre-reads `shadowDirSet` from `~/.devflow/skills/`, uses `shadowDirSet.has(skill)` as a short-circuit before `validateSkillShadow`, and renders a provenance column per row from `skillOwners` (`installed because: …` / `not installed — provided by: …`), memoised into an owners map built once before the row loop. A feature-owned skill has no plugin owner and says `the compliance feature (every install)`. Exports: `hasShadow(skillName, devflowDir?)`, `shadowSeedDir`.
 
 ### `devflow rules` CLI
 

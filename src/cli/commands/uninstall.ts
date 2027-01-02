@@ -35,7 +35,7 @@ import { OVERRIDE_FILE } from '../../core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../../core/routing-owned.js';
 import {
   canRemoveMovedProxyLock, inspectProxyUpdateAdmission, isRemovableMovedProxyLock, PROXY_UPDATE_LOCK_NAME, PROXY_UPDATE_LOCK_STALE_PREFIX,
-  proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock, type ProxyUpdateLockError,
+  proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock,
 } from '../../core/proxy-update-lock.js';
 import { hudCacheDir } from '../../core/cache.js';
 import {
@@ -54,8 +54,8 @@ import { reapplyAgentMappingLocked, revertExternalAgents } from '../../core/agen
 import { hooksOf, normalizeScriptCommand, type HookMatcher, type Settings } from '../../targets/claude-code/hooks.js';
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
-import { removeManagedSettings, stripUserDenyList, detectDenyState, hasDevflowDenyEntries, readManagedSettings, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { removeManagedSettings, removeWindowsTmpdir, stripUserDenyList, detectDenyState, hasDevflowDenyEntries, readManagedSettings, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
+import { readSettingsForUpdate, jsonFileText, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { stripFlags } from '../../core/flags.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
@@ -1165,7 +1165,8 @@ export async function removeDevFlowInstallArtifacts(
   verbose: boolean,
   mayChange: ChangeGuard = changeUserOwned,
   handle?: ProxyUpdateLock,
-): Promise<void> {
+): Promise<boolean> {
+  let complete = true;
   const manifestPath = path.join(devflowDir, 'manifest.json');
   if (await mayChange(manifestPath)) {
     try {
@@ -1174,12 +1175,15 @@ export async function removeDevFlowInstallArtifacts(
         p.log.success('Removed manifest.json');
       }
     } catch (error) {
-      p.log.warn(`Could not remove manifest.json: ${error}`);
+      if (process.platform === 'win32') {
+        p.log.warn(`Could not remove ${escapeName(manifestPath)}.`);
+        complete = false;
+      } else p.log.warn(`Could not remove manifest.json: ${error}`);
     }
   }
 
   // Read the port from proxy.json before the sweep removes that file.
-  if (!await mayChange(devflowDir)) return;
+  if (!await mayChange(devflowDir)) return complete;
   const keepRelayRecord = await reportRecordedRelay(devflowDir, mayChange);
 
   // All install artifacts removed non-fatally. Resolved against
@@ -1205,8 +1209,14 @@ export async function removeDevFlowInstallArtifacts(
     try {
       await fs.rm(fullPath, { force: true, recursive: artifact.isDir === true });
       if (verbose) p.log.success(`Removed ${artifact.relPath}`);
-    } catch { /* absent or unreadable — non-fatal */ }
+    } catch {
+      if (process.platform === 'win32') {
+        p.log.warn(`Could not remove ${escapeName(fullPath)}.`);
+        complete = false;
+      }
+    }
   }
+  return complete;
 }
 
 type PlannedScope = ScopeInstallPaths & { readonly scope: UninstallScope };
@@ -1429,7 +1439,7 @@ async function findDenyList(): Promise<{
 } | null> {
   const userSettingsPath = getInstallTarget().settingsPath;
   const userSettings = await readRegularFileBytes(userSettingsPath, MAX_PREFLIGHT_FILE_BYTES);
-  const userJson = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
+  const userJson = userSettings.ok ? jsonFileText(userSettings.bytes.toString('utf8')) : null;
   const { user } = detectDenyState(userJson, false, null);
   const managedSettings = await readManagedSettings();
   if (!managedSettings.ok && managedSettings.error.kind !== 'unsupported') {
@@ -1447,6 +1457,10 @@ async function findSafeDeleteProfiles(): Promise<string[]> {
   const candidates = allProfilePaths();
   const holdsBlock = await Promise.all(candidates.map(isAlreadyInstalled));
   return candidates.filter((_, index) => holdsBlock[index]);
+}
+
+function removesAmbientPlugin(plugins: readonly PluginDefinition[]): boolean {
+  return plugins.some(plugin => plugin.name === 'devflow-ambient');
 }
 
 /** List on-disk assets through the same plan as the removal. */
@@ -1486,7 +1500,7 @@ export async function runDryRunPhase(opts: {
     else logLinkReport(selective.links);
     if (prepared.deferred) {
       extras.push('The routing check or update must finish before Devflow can remove the other files.');
-    } else if (selective === null || selectedPlugins.some(plugin => plugin.name === 'devflow-ambient')) {
+    } else if (selective === null || removesAmbientPlugin(selectedPlugins)) {
       const ok = await removeScopeSettings(scope, paths, false, {
         mode: selective === null ? 'full' : 'ambient', mayChange: assets.mayRead, preview: extras,
       });
@@ -1673,24 +1687,31 @@ export async function runSelectivePhaseForScope(opts: {
   scope?: UninstallScope;
   workflowFolders?: readonly WorkflowFolder[];
   prepared?: PreparedScope;
+  handle?: ProxyUpdateLock;
 }): Promise<LinkReport | null> {
-  const { claudeDir, devflowDir, selectedPlugins, verbose } = opts;
+  const { claudeDir, devflowDir, selectedPlugins, verbose, handle } = opts;
   const scope = opts.scope ?? 'user';
   const prepared = opts.prepared ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], false,
     selectedPlugins, opts.workflowFolders))?.get(scope);
   if (prepared?.selective == null || (opts.prepared === undefined && !await prepared.assets.saveCopies())) return null;
   const { assets, selective: { links, retained } } = prepared;
-  const mayChange = assets.mayRead;
-  if (selectedPlugins.some(sp => sp.name === 'devflow-ambient') &&
-    !await removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'ambient', mayChange })) return null;
+  const mayChange: ChangeGuard = handle === undefined ? assets.mayRead : async (target, onError) =>
+    await assets.mayRead(target, onError) && handle.stillHeld();
+  if (removesAmbientPlugin(selectedPlugins) &&
+    !await removeScopeSettings(scope, { claudeDir, devflowDir }, verbose, { mode: 'ambient', mayChange, stillHeld: handle?.stillHeld })) return null;
   const agentsInstallDir = path.join(claudeDir, 'agents', 'devflow');
   // Revert only the surviving agents, before the removal.
   if (await mayChange(agentsInstallDir) && await mayChange(path.join(devflowDir, 'agent-models.json')) &&
       await fs.access(agentsInstallDir).then(() => true, () => false)) {
-    await revertExternalAgents({ installDir: agentsInstallDir, devflowDir, linkPolicy: 'skip',
-      includeAgent: name => !assets.removesAgent(name),
-      onWarning: msg => { if (verbose) p.log.warn(msg); },
-    });
+    const reapply = { installDir: agentsInstallDir, devflowDir, linkPolicy: 'skip' as const,
+      includeAgent: (name: string) => !assets.removesAgent(name),
+      onWarning: (msg: string) => { if (verbose) p.log.warn(msg); },
+    };
+    if (handle?.devflowDir === path.resolve(devflowDir)) {
+      await reapplyAgentMappingLocked(handle, { ...reapply, proxyEnabled: false });
+    } else {
+      await revertExternalAgents(reapply);
+    }
   }
   const removed = await assets.remove(mayChange);
 
@@ -1790,19 +1811,27 @@ async function removeScopeSettings(
     p.log.warn(`Could not read settings.json (${scope}).`);
     return false;
   }
-  const original = read.bytes.toString('utf8');
+  const original = jsonFileText(read.bytes.toString('utf8'));
   try {
     const { devflowDir } = paths;
     const state = mode === 'full' && await mayChange(path.join(devflowDir, 'proxy.json')) && await proxyJsonExists(devflowDir)
       ? await readProxyState(devflowDir) : undefined;
-    const content = await stripScopeSettings(original, mode, state?.ok ? state.value.port : undefined);
+    let content = await stripScopeSettings(original, mode, state?.ok ? state.value.port : undefined);
+    if (path.sep === path.win32.sep && scope === 'user' && mode === 'full' && await mayChange(path.join(devflowDir, 'manifest.json'))) {
+      const saved = (await readManifest(devflowDir, { heal: false, allowUnknownVersion: true }))?.windowsTmpdir;
+      if (saved !== undefined) {
+        const settings = JSON.parse(content) as Settings;
+        const updated = removeWindowsTmpdir(settings, saved);
+        if (updated !== settings) content = JSON.stringify(updated, null, 2) + '\n';
+      }
+    }
     if (content === original) return true;
     if (preview !== undefined) {
       for (const line of settingsRemovalLines(original, content, scope)) preview.push(line);
     } else {
       if (!await mayChange(settingsPath, onError)) return !checkFailed;
-      if (stillHeld?.() === false) return false;
-      await writeTargetSettings(settingsPath, content);
+      if (stillHeld === undefined) await writeTargetSettings(settingsPath, content);
+      else if (!stillHeld() || !await writeTargetSettings(settingsPath, content, stillHeld)) return false;
       if (verbose) p.log.success(mode === 'ambient' ? 'Ambient mode hooks removed from settings.json'
         : `Devflow hooks removed from settings.json (${scope})`);
     }
@@ -1847,6 +1876,7 @@ export async function runFullPhaseForScope(opts: {
   wipeEntryCap?: number;
   assets?: UninstallPlan;
   localAssets?: UninstallPlan;
+  localHandle?: ProxyUpdateLock;
 }): Promise<FullUninstallOutcome> {
   const { scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs, isTTY } = opts;
   const assets = opts.assets ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], false))?.get(scope)?.assets;
@@ -1880,8 +1910,9 @@ export async function runFullPhaseForScope(opts: {
           includeAgent: (name: string) => !assets.removesAgent(name),
           onWarning: (msg: string) => { if (verbose) p.log.warn(msg); },
         };
-        const result = handle === undefined ? await revertExternalAgents(reapply) :
-          await reapplyAgentMappingLocked(handle, { ...reapply, proxyEnabled: false });
+        const result = handle?.devflowDir === path.resolve(devflowDir)
+          ? await reapplyAgentMappingLocked(handle, { ...reapply, proxyEnabled: false })
+          : await revertExternalAgents(reapply);
         if (result.failed.length > 0 && !verbose) p.log.warn('Cannot reapply the saved agent mapping.');
       }
     }
@@ -1890,20 +1921,27 @@ export async function runFullPhaseForScope(opts: {
       try {
         await fs.rm(devflowScriptsDir, { recursive: true, force: true });
         if (verbose) p.log.success('Removed Devflow scripts');
-      } catch { p.log.warn(`Could not remove ${escapeName(devflowScriptsDir)}.`); }
+      } catch {
+        p.log.warn(`Could not remove ${escapeName(devflowScriptsDir)}.`);
+        if (process.platform === 'win32') return false;
+      }
     }
-    if (wipe && handle !== undefined) {
-      await wipeDevflowChildren(handle, opts.localAssets?.backupRun());
-    } else {
-      await removeDevFlowInstallArtifacts(devflowDir, verbose, guard, defer ? undefined : handle);
-    }
-    return true;
+    if (wipe && handle !== undefined) return wipeDevflowChildren(handle, opts.localAssets?.backupRun());
+    return removeDevFlowInstallArtifacts(devflowDir, verbose, guard, defer ? undefined : handle);
+  };
+
+  const saveLocalCopies = async (handle?: ProxyUpdateLock): Promise<boolean> => {
+    const local = opts.localAssets;
+    if (local === undefined) return true;
+    return local.saveCopies(process.platform === 'win32' && handle !== undefined
+      ? async (file, onError) => await local.mayRead(file, onError) && handle.stillHeld()
+      : undefined);
   };
 
   const deferRemoval = async (
     handle?: ProxyUpdateLock, state: 'busy' | 'unknown' = 'busy', archiveChecked = false,
   ): Promise<FullUninstallOutcome> => {
-    if (!archiveChecked && (await opts.localAssets?.saveCopies() === false || !await assets.saveCopies(assetGuard(handle, true)))) return 'failed';
+    if (!archiveChecked && (!await saveLocalCopies(handle) || !await assets.saveCopies(assetGuard(handle, true)))) return 'failed';
     if (!archiveChecked && (await beginArchiveUninstall(devflowDir, handle?.stillHeld)).kind === 'failed') return 'failed';
     await remove(handle, true);
     p.log.warn(state === 'unknown' ? DOCTOR_UNKNOWN_MESSAGE :
@@ -1911,17 +1949,25 @@ export async function runFullPhaseForScope(opts: {
     return 'deferred';
   };
 
-  const lockFailure = async (error: ProxyUpdateLockError): Promise<FullUninstallOutcome> => {
-    if (error === 'busy') return deferRemoval();
+  const lockFailure = async (
+    failure: Extract<Awaited<ReturnType<typeof withProxyUpdateLock>>, { ok: false }>,
+  ): Promise<FullUninstallOutcome> => {
+    if (failure.error === 'busy') return deferRemoval();
     // A linked root cannot take the update lock. Show the archive refusal if it applies.
-    const inspected = error === 'unverified' ? await inspectArchiveUninstall(devflowDir) : undefined;
-    p.log.error(inspected?.kind === 'failed' ? inspected.message : proxyUpdateLockMessage(error));
+    const inspected = failure.error === 'unverified' ? await inspectArchiveUninstall(devflowDir) : undefined;
+    p.log.error(inspected?.kind === 'failed' ? inspected.message : proxyUpdateLockMessage(failure));
+    return 'failed';
+  };
+
+  const reportLoss = (handle: ProxyUpdateLock, status: FullUninstallOutcome): FullUninstallOutcome => {
+    if (process.platform !== 'win32' || handle.stillHeld()) return status;
+    p.log.error('Uninstall ran in part. Devflow no longer holds the update lock. Run `devflow uninstall` again.');
     return 'failed';
   };
 
   const applyRemoval = async (handle: ProxyUpdateLock, wipe: boolean): Promise<FullUninstallOutcome> => {
     // The wipe covers only the user scope, never edits from a separate local install.
-    if (await opts.localAssets?.saveCopies() === false || (!wipe && !await assets.saveCopies(assetGuard(handle)))) return 'failed';
+    if (!await saveLocalCopies(handle) || (!wipe && !await assets.saveCopies(assetGuard(handle)))) return 'failed';
     let copyDir: string | null = null;
     if (!wipe) {
       try {
@@ -1940,18 +1986,20 @@ export async function runFullPhaseForScope(opts: {
     if (!await removeSettings(handle)) return 'failed';
     if (archive.kind === 'ready' && !await removeArchiveInstall(archive, handle.stillHeld)) return 'failed';
     const cleanup = cleanupProviderState(handle, devflowDir, 'uninstall');
+    if (process.platform === 'win32' && !handle.stillHeld()) return 'failed';
     if (cleanup !== 'done') return deferRemoval(handle, cleanup, true);
     const removed = await remove(handle, false, wipe);
-    if (!handle.stillHeld()) return deferRemoval(undefined, 'busy', true);
+    if (!handle.stillHeld()) return process.platform === 'win32' ? 'failed' : deferRemoval(undefined, 'busy', true);
     if (!removed) return 'incomplete';
     if (copyDir !== null) p.log.info(`Your choices are saved in ${copyDir}. To come back to them, run \`devflow init\`.`);
     return 'complete';
   };
 
   if (scope === 'local') {
-    if (opts.localAssets === undefined && !await assets.saveCopies()) return 'failed';
-    if (!await removeSettings()) return 'failed';
-    if (!await remove()) return 'incomplete';
+    const handle = opts.localHandle;
+    if (opts.localAssets === undefined && !await assets.saveCopies(handle === undefined ? undefined : assetGuard(handle))) return 'failed';
+    if (!await removeSettings(handle)) return 'failed';
+    if (!await remove(handle)) return 'incomplete';
     p.log.info('Local project data (memory, curation, features, docs) preserved');
     return 'complete';
   }
@@ -1965,20 +2013,20 @@ export async function runFullPhaseForScope(opts: {
   const plan = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
     // Inspect without deleting. A full wipe needs confirmation and a fresh check.
     const marker = peekDoctorMarker(devflowDir);
-    if (marker !== 'free') return { status: await deferRemoval(handle, marker) };
+    if (marker !== 'free') return { status: reportLoss(handle, await deferRemoval(handle, marker)) };
     const userContent = await enumerateUserDevFlowContent(devflowDir);
     if (resolveDevflowDirCleanup({ isTTY, userContent, devflowDir, homeDir: os.homedir(), keepDocs }) === 'prompt') {
       const { dev, ino } = await fs.lstat(devflowDir);
       return { status: 'confirm' as const, userContent, dev, ino, inventory: await wipeInventory() };
     }
-    const status = await applyRemoval(handle, false);
+    const status = reportLoss(handle, await applyRemoval(handle, false));
     if (status === 'complete' && !isTTY && userContent.length > 0) {
       p.log.info(`${devflowDir} preserved (non-interactive mode — removing scripts and install artifacts only)`);
     }
     return { status };
   });
   if (!plan.ok) {
-    const status = await lockFailure(plan.error);
+    const status = await lockFailure(plan);
     if (created && status === 'failed') await removeEmptyDevflowRoot(devflowDir);
     return status;
   }
@@ -2012,18 +2060,20 @@ export async function runFullPhaseForScope(opts: {
         p.log.info(`${escapeName(devflowDir)} stays: ${reason}`);
       }
     }
-    const status = await applyRemoval(handle, wipe);
+    const status = reportLoss(handle, await applyRemoval(handle, wipe));
     if (status === 'complete' && answer !== true) {
       const reason = p.isCancel(answer) ? 'full removal cancelled; ' : '';
       p.log.info(`${devflowDir} preserved (${reason}removing scripts and install artifacts only)`);
     }
     return { status, wipe };
   });
-  if (!applied.ok) return lockFailure(applied.error);
+  if (!applied.ok) return lockFailure(applied);
   if (applied.value.status === 'complete' && applied.value.wipe && !opts.localAssets?.backupRun() &&
     !await archiveLstat(path.join(devflowDir, ARCHIVE_DIR)).catch(() => true) &&
-    !await archiveLstat(path.join(devflowDir, RELAY_PID_FILE)).catch(() => true) && await removeEmptyDevflowRoot(devflowDir)) {
-    p.log.success(`${devflowDir} removed`);
+    !await archiveLstat(path.join(devflowDir, RELAY_PID_FILE)).catch(() => true)) {
+    const removal = await removeEmptyDevflowRoot(devflowDir);
+    if (removal === 'removed') p.log.success(`${devflowDir} removed`);
+    if (removal === 'failed' && process.platform === 'win32') return 'failed';
   }
   return applied.value.status;
 }
@@ -2086,8 +2136,12 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
     }
     if (!stat.isDirectory()) return { kind: 'failed', message: `The archive needs a regular folder at ${archivePathText(dir)}.` };
     const consent = loadArchiveConsent();
+    if (!consent.ok) return { kind: 'failed', message: 'Archive scripts are not available.' };
+    if (process.platform === 'win32' && await archiveLstat(consent.value.consentPath(devflowDir)) === undefined) {
+      return { kind: 'none' };
+    }
     const runtime = loadArchiveRuntime();
-    if (!consent.ok || !runtime.ok) return { kind: 'failed', message: 'Archive scripts are not available.' };
+    if (!runtime.ok) return { kind: 'failed', message: 'Archive scripts are not available.' };
     const selected = consent.value.readConsent(devflowDir);
     if (!selected.ok) {
       return { kind: 'failed', message: `The archive consent file is invalid. Delete ${archivePathText(consent.value.consentPath(devflowDir))}. ` +
@@ -2326,11 +2380,12 @@ async function removeArchiveFiles(
 }
 
 /** @D-PROVIDER-CLEANUP-OWNER Keep the lock's parent until all recursive removals finish. */
-async function wipeDevflowChildren(handle: ProxyUpdateLock, localRun?: string | null): Promise<void> {
+async function wipeDevflowChildren(handle: ProxyUpdateLock, localRun?: string | null): Promise<boolean> {
   const keepRelayRecord = await reportRecordedRelay(handle.devflowDir);
+  let complete = true;
   try {
     for (const name of await fs.readdir(handle.devflowDir)) {
-      if (!handle.stillHeld()) return;
+      if (!handle.stillHeld()) return false;
       if (name === PROXY_UPDATE_LOCK_NAME || name === DOCTOR_MARKER_NAME || name === ARCHIVE_DIR) continue;
       if (name === RELAY_PID_FILE && keepRelayRecord) continue;
       if (name.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) && !canRemoveMovedProxyLock(handle, name)) continue;
@@ -2340,24 +2395,39 @@ async function wipeDevflowChildren(handle: ProxyUpdateLock, localRun?: string | 
           // This run did not exist when the user chose to wipe the old backups.
           if (path.dirname(localRun) !== target || !await isRealDirectory(handle.devflowDir, name)) continue;
           for (const run of await fs.readdir(target)) {
-            if (!handle.stillHeld()) return;
+            if (!handle.stillHeld()) return false;
             if (run !== path.basename(localRun)) await fs.rm(path.join(target, run), { recursive: true, force: true });
           }
         } else await fs.rm(target, { recursive: true, force: true });
-      } catch { p.log.warn('Could not remove an item from the Devflow folder.'); }
+      } catch {
+        if (process.platform === 'win32') {
+          p.log.warn(`Could not remove ${escapeName(path.join(handle.devflowDir, name))}.`);
+          complete = false;
+        } else p.log.warn('Could not remove an item from the Devflow folder.');
+      }
     }
-  } catch { p.log.warn('Could not list the Devflow folder for removal.'); }
+  } catch {
+    p.log.warn('Could not list the Devflow folder for removal.');
+    if (process.platform === 'win32') return false;
+  }
+  return complete;
 }
 
-async function removeEmptyDevflowRoot(devflowDir: string): Promise<boolean> {
+async function removeEmptyDirectory(dir: string): Promise<'removed' | 'kept' | 'failed'> {
   try {
-    // Non-recursive by design. If reinstall acquired its lock, the directory is not empty.
-    await fs.rmdir(devflowDir);
-    return true;
-  } catch {
-    p.log.warn('The Devflow folder was not empty or could not be removed.');
-    return false;
+    await fs.rmdir(dir);
+    return 'removed';
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (process.platform === 'win32' && (code === 'ENOENT' || code === 'ENOTEMPTY' || code === 'EEXIST')) return 'kept';
+    return 'failed';
   }
+}
+
+async function removeEmptyDevflowRoot(devflowDir: string): ReturnType<typeof removeEmptyDirectory> {
+  const removal = await removeEmptyDirectory(devflowDir);
+  if (removal !== 'removed') p.log.warn('The Devflow folder was not empty or could not be removed.');
+  return removal;
 }
 
 /**
@@ -2372,21 +2442,21 @@ async function removeEmptyDevflowRoot(devflowDir: string): Promise<boolean> {
 async function runProjectDataStep(
   plan: ProjectDataPlan,
   gates: { keepDocs: boolean; isTTY: boolean; confirm: ConfirmPrompt },
-): Promise<void> {
+): Promise<boolean> {
   const shown = `${plan.dir}/`;
   if (plan.remove.length === 0) {
     p.log.info(plan.keepPaused.length === 0
       ? `${shown} preserved (holds only files shared via git)`
       : `${shown} preserved (holds only files shared via git, and ${entryList(plan.keepPaused)}, which stay: ${KEEP_PAUSED_REASON})`);
-    return;
+    return true;
   }
   if (gates.keepDocs) {
     p.log.info(`${shown} preserved (--keep-docs)`);
-    return;
+    return true;
   }
   if (!gates.isTTY) {
     p.log.info(`${shown} preserved (non-interactive mode)`);
-    return;
+    return true;
   }
 
   for (const line of formatProjectDataPlan(plan)) p.log.info(line);
@@ -2398,7 +2468,7 @@ async function runProjectDataStep(
     p.log.info(p.isCancel(answer)
       ? `${shown} preserved (prompt cancelled — continuing cleanup)`
       : `${shown} preserved`);
-    return;
+    return true;
   }
 
   // Each removal is non-fatal: a failure is reported and the remaining cleanup
@@ -2416,12 +2486,14 @@ async function runProjectDataStep(
   if (plan.keep.length === 0 && plan.keepPaused.length === 0 && failed.length === 0) {
     // Nothing tracked was there: drop the now-empty directory. rmdir refuses a
     // directory something wrote into meanwhile, which is then left in place.
-    await fs.rmdir(plan.dir).catch(() => undefined);
+    const removal = await removeEmptyDirectory(plan.dir);
+    if (process.platform === 'win32' && removal === 'failed') failed.push('Could not remove the empty folder');
   }
   if (removed.length > 0) p.log.success(`Removed from ${shown}: ${entryList(removed)}`);
   if (failed.length > 0) p.log.warn(`Could not remove from ${shown}: ${failed.join(', ')}`);
   if (plan.keep.length > 0) p.log.info(`Kept: ${entryList(plan.keep)}`);
   if (plan.keepPaused.length > 0) p.log.info(`Kept: ${entryList(plan.keepPaused)} (${KEEP_PAUSED_REASON})`);
+  return failed.length === 0;
 }
 
 /**
@@ -2465,9 +2537,11 @@ export async function runCleanupPhase(opts: {
   settingsAlreadyRemoved?: boolean;
   /** The prompt every confirm in this phase goes through (default `p.confirm`). */
   confirm?: ConfirmPrompt;
-}): Promise<void> {
+  onSettingsFailure?: () => void;
+}): Promise<boolean> {
   const { scopesToUninstall, keepDocs, verbose, cwd, isTTY } = opts;
   const confirm: ConfirmPrompt = opts.confirm ?? p.confirm;
+  let complete = true;
   // Resolve the git root from the injected cwd, not process.cwd(): otherwise
   // .devflow/ resolves under `cwd` while .claudeignore resolves under the process
   // directory, and the two halves of this phase act on different repositories.
@@ -2480,7 +2554,7 @@ export async function runCleanupPhase(opts: {
     machineDevflowDir: getDevFlowDirectory(),
   });
   if (projectData.kind === 'plan') {
-    await runProjectDataStep(projectData.plan, { keepDocs, isTTY, confirm });
+    complete = await runProjectDataStep(projectData.plan, { keepDocs, isTTY, confirm });
   } else {
     const skipped = formatProjectDataSkip(projectData.reason, gitRoot);
     if (skipped !== null) p.log.info(skipped);
@@ -2516,7 +2590,7 @@ export async function runCleanupPhase(opts: {
 
   // Steps 4 and 5 edit the user's settings.json and shell profile: a legacy
   // local-only uninstall stops here (D-LEGACY-LOCAL-CLEANUP).
-  if (!scopesToUninstall.includes('user')) return;
+  if (!scopesToUninstall.includes('user')) return complete;
 
   // 4. Security deny list
   const denyList = keepDocs ? null : await findDenyList();
@@ -2542,8 +2616,10 @@ export async function runCleanupPhase(opts: {
     }
 
     if (shouldRemoveSecurity) {
-      if (denyList.user && denyList.userJson !== null) {
-        await removeConfirmedUserDenyList(denyList.userSettingsPath, denyList.userJson);
+      if (denyList.user && denyList.userJson !== null &&
+          !await removeConfirmedUserDenyList(denyList.userSettingsPath, denyList.userJson)) {
+        complete = false;
+        opts.onSettingsFailure?.();
       }
       // Strip from managed settings (ENOENT-tolerant via removeManagedSettings)
       if (denyList.managedExists) {
@@ -2568,6 +2644,7 @@ export async function runCleanupPhase(opts: {
             p.log.success(`Safe-delete removed from ${removal.profilePath}`);
           } else {
             p.log.warn(`Could not remove safe-delete from ${removal.profilePath}: ${removal.reason}`);
+            complete = false;
           }
         }
       } else {
@@ -2577,26 +2654,29 @@ export async function runCleanupPhase(opts: {
       p.log.info(`Safe-delete function preserved in ${files} (non-interactive mode)`);
     }
   }
+  return complete;
 }
 
 /** A reinstall can change settings during the deny-list prompt. Never replace its settings with the preview. */
-async function removeConfirmedUserDenyList(settingsPath: string, preview: string): Promise<void> {
+async function removeConfirmedUserDenyList(settingsPath: string, preview: string): Promise<boolean> {
   const { devflowDir } = getInstallationPaths();
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
   const result = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
     const current = await readRegularFileBytes(settingsPath, MAX_PREFLIGHT_FILE_BYTES);
     const marker = peekDoctorMarker(devflowDir);
     if (marker === 'unknown') return 'unknown';
-    if (!current.ok || current.bytes.toString('utf8') !== preview || marker !== 'free') return 'refused';
+    if (!current.ok) return current.code === 'ENOENT' ? 'kept' : 'failed';
+    if (jsonFileText(current.bytes.toString('utf8')) !== preview || marker !== 'free') return 'kept';
     const { json, removed } = stripUserDenyList(preview, DEVFLOW_HISTORICAL_DENY);
-    if (!handle.stillHeld()) return 'refused';
-    await writeSettingsFileAtomic(settingsPath, json);
+    if (!handle.stillHeld() || !await writeSettingsFileAtomic(settingsPath, json, handle.stillHeld)) return 'failed';
     p.log.success(`Security deny list removed from user settings (${removed.length} entries)`);
     return 'removed';
   });
   if (result.ok && result.value === 'unknown') p.log.warn(`The user deny list stays in place. ${DOCTOR_UNKNOWN_MESSAGE}`);
+  else if (!result.ok && result.error === 'refused') p.log.warn(proxyUpdateLockMessage(result, 'diagnostic'));
   else if (!result.ok || result.value !== 'removed') p.log.warn('Could not confirm the change. The user deny list stays in place.');
-  if (created) await removeEmptyDevflowRoot(devflowDir);
+  const rootRemoval = created ? await removeEmptyDevflowRoot(devflowDir) : 'kept';
+  return result.ok && result.value !== 'failed' && rootRemoval !== 'failed';
 }
 
 export const uninstallCommand = new Command('uninstall')
@@ -2728,77 +2808,128 @@ export const uninstallCommand = new Command('uninstall')
     let incomplete = false;
     const both = scopesToUninstall.includes('local') && scopesToUninstall.includes('user');
     const scopes = await resolveScopes(both && !isSelectiveUninstall ? ['user', 'local'] : scopesToUninstall, gitRoot);
+    const allowEmpty = isSelectiveUninstall && !removesAmbientPlugin(selectedPlugins);
+    for (const { claudeDir } of scopes) {
+      const checkedSettings = await readSettingsForUpdate(getInstallTarget(claudeDir).settingsPath, { beforeChanges: true, allowEmpty });
+      if (!checkedSettings.ok) {
+        p.log.error(checkedSettings.error);
+        process.exitCode = 1;
+        return;
+      }
+    }
     const plans = await prepareScopes(scopes, false, isSelectiveUninstall ? selectedPlugins : undefined, undefined,
       !isSelectiveUninstall && !options.keepDocs && process.stdin.isTTY ? gitRoot : null);
     if (plans === null) {
       process.exitCode = 1;
       return;
     }
-    if (isSelectiveUninstall) {
-      for (const { assets } of plans.values()) {
-        if (!await assets.saveCopies()) {
-          process.exitCode = 1;
-          return;
-        }
-      }
-    }
-    const localAssets = both ? plans.get('local')?.assets : undefined;
-    for (const { scope, claudeDir, devflowDir } of scopes) {
-      const prepared = plans.get(scope);
-      if (prepared === undefined) continue;
-      const devflowScriptsDir = path.join(devflowDir, 'scripts');
-
-      if (scope === 'user') {
-        p.log.step(`Uninstalling user scope (${claudeDir})`);
-      } else {
-        p.log.step('Uninstalling legacy local scope (git-root/.claude/)');
-      }
-
-      const scopeRefused = new Set<string>();
+    let copyFailed = false;
+    const apply = async (handle?: ProxyUpdateLock): Promise<void> => {
       if (isSelectiveUninstall) {
-        const links = await runSelectivePhaseForScope({
-          claudeDir,
-          devflowDir,
-          selectedPlugins,
-          verbose,
-          scope, prepared,
-        });
-        if (links === null) {
-          incomplete = true;
-          break;
-        }
-        for (const folder of links.refusedFolders) {
-          scopeRefused.add(folder);
-          refusedFolders.add(folder);
-        }
-      } else {
-        const outcome = await runFullPhaseForScope({
-          scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs: !!options.keepDocs, isTTY: !!process.stdin.isTTY,
-          assets: prepared.assets, localAssets,
-        });
-        if (outcome !== 'complete') {
-          incomplete = true;
-          if (outcome === 'failed') break;
-          continue;
+        for (const { assets } of plans.values()) {
+          const guard: ChangeGuard | undefined = handle === undefined ? undefined : async (file, onError) =>
+            await assets.mayRead(file, onError) && handle.stillHeld();
+          if (!await assets.saveCopies(guard)) {
+            copyFailed = true;
+            return;
+          }
         }
       }
+      const localAssets = both ? plans.get('local')?.assets : undefined;
+      for (const { scope, claudeDir, devflowDir } of scopes) {
+        if (handle?.stillHeld() === false) return;
+        const prepared = plans.get(scope);
+        if (prepared === undefined) continue;
+        const devflowScriptsDir = path.join(devflowDir, 'scripts');
 
-      const pluginLabel = isSelectiveUninstall
-        ? ` (${selectedPluginNames.join(', ')})`
-        : '';
-      const removed = formatPluginRemovedLine(pluginLabel, scopeRefused.size);
-      p.log[removed.level](removed.message);
+        if (scope === 'user') {
+          p.log.step(`Uninstalling user scope (${claudeDir})`);
+        } else {
+          p.log.step('Uninstalling legacy local scope (git-root/.claude/)');
+        }
+
+        const scopeRefused = new Set<string>();
+        if (isSelectiveUninstall) {
+          const links = await runSelectivePhaseForScope({
+            claudeDir,
+            devflowDir,
+            selectedPlugins,
+            verbose,
+            scope, prepared, handle,
+          });
+          if (links === null) {
+            incomplete = true;
+            break;
+          }
+          for (const folder of links.refusedFolders) {
+            scopeRefused.add(folder);
+            refusedFolders.add(folder);
+          }
+        } else {
+          const outcome = await runFullPhaseForScope({
+            scope, claudeDir, devflowDir, devflowScriptsDir, verbose, keepDocs: !!options.keepDocs, isTTY: !!process.stdin.isTTY,
+            assets: prepared.assets, localAssets, localHandle: handle,
+          });
+          if (outcome !== 'complete') {
+            incomplete = true;
+            if (outcome === 'failed') break;
+            continue;
+          }
+        }
+        if (handle?.stillHeld() === false) return;
+
+        const pluginLabel = isSelectiveUninstall
+          ? ` (${selectedPluginNames.join(', ')})`
+          : '';
+        const removed = formatPluginRemovedLine(pluginLabel, scopeRefused.size);
+        p.log[removed.level](removed.message);
+      }
+    };
+
+    if (process.platform === 'win32' && (isSelectiveUninstall || !plans.has('user'))) {
+      const devflowDir = getDevFlowDirectory();
+      const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
+      let started = false;
+      const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, async handle => {
+        started = true;
+        await apply(handle);
+        if (handle.stillHeld()) return;
+        p.log.error('Uninstall ran in part. Devflow no longer holds the update lock. Run `devflow uninstall` again.');
+        incomplete = true;
+      });
+      if (!lock.ok) {
+        if (started) {
+          p.log.error('Uninstall ran in part. Run `devflow uninstall` again.');
+          incomplete = true;
+        } else if (lock.error === 'refused') {
+          p.log.error(proxyUpdateLockMessage(lock));
+          incomplete = true;
+        } else {
+          await apply();
+        }
+      }
+      if (created) await fs.rmdir(devflowDir).catch(() => { /* Leave backup copies in place. */ });
+    } else {
+      await apply();
     }
 
     // === CLEANUP EXTRAS (only for full uninstall) ===
-    if (incomplete) {
+    if (!incomplete && !copyFailed && !isSelectiveUninstall) {
+      const complete = await runCleanupPhase({
+        scopesToUninstall, keepDocs: !!options.keepDocs, verbose, cwd: process.cwd(), isTTY: !!process.stdin.isTTY,
+        settingsAlreadyRemoved: true, onSettingsFailure: () => { incomplete = true; },
+      });
+      incomplete ||= process.platform === 'win32' && !complete;
+    }
+    if (incomplete || copyFailed) {
       process.exitCode = 1;
-      p.outro(color.yellow('Devflow uninstall did not complete.'));
+      if (incomplete) {
+        if (process.platform === 'win32' && !isSelectiveUninstall) {
+          for (const scope of scopesToUninstall) p.log.info(`To finish, run: npx devflow-kit uninstall --scope ${scope}`);
+        }
+        p.outro(color.yellow('Devflow uninstall did not complete.'));
+      }
       return;
     }
-    if (!isSelectiveUninstall) {
-      await runCleanupPhase({ scopesToUninstall, keepDocs: !!options.keepDocs, verbose, cwd: process.cwd(), isTTY: !!process.stdin.isTTY, settingsAlreadyRemoved: true });
-    }
-
     p.outro(formatUninstallOutro(refusedFolders.size));
   });

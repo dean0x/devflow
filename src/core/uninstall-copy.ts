@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { jsonFileText, writeFileAtomicExclusive } from './fs-atomic.js';
 import { readManifest, type ManifestData } from './manifest.js';
 import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from './read-file-bytes.js';
 
@@ -39,7 +39,7 @@ function writeCopy(filePath: string, data: string): Promise<void> {
 function isJson(text: string | null): boolean {
   if (text === null) return false;
   try {
-    JSON.parse(text);
+    JSON.parse(jsonFileText(text));
     return true;
   } catch {
     return false;

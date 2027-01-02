@@ -232,7 +232,7 @@ function parseArgs(argv) {
   /** @type {string[]} */
   const positionals = [];
   for (const arg of rest) {
-    if (typeof arg !== 'string' || arg.startsWith('-')) {
+    if (typeof arg !== 'string' || arg.startsWith('-') || (process.platform === 'win32' && /^[\\/]{2}/.test(arg))) {
       return {
         kind: 'usage',
         usage: 'resolve-evidence-policy: unrecognised argument ' + JSON.stringify(String(arg)).slice(0, 80) + '\n' + USAGE,
@@ -1112,6 +1112,10 @@ function main(argv, deps) {
 // ---------------------------------------------------------------------------
 
 if (require.main === module) {
+  if (process.platform === 'win32') {
+    try { require('./lib/program-path.cjs').useSystemProgramPath(process.platform, process.env); }
+    catch { process.env.NoDefaultCurrentDirectoryInExePath = '1'; }
+  }
   let outcome;
   try {
     outcome = main(process.argv);

@@ -2614,7 +2614,8 @@ describe('formatSafeDeleteStatus', () => {
     expect(stop).toBeGreaterThan(status);
     expect(source.slice(stop, earlyReturn)).toContain(report);
     expect(source.slice(earlyReturn)).toContain(report);
-    expect(source.split(report)).toHaveLength(3);
+    // One report on each way out after the write: two Windows stops, a stopped settlement and the normal end.
+    expect(source.split(report)).toHaveLength(5);
   });
   // The lines as the terminal shows them. picocolors colours the profile path
   // whenever CI or FORCE_COLOR is set, so a phrase that runs into the path

@@ -17,9 +17,10 @@ import {
   loadTemplateDenyEntries,
   stripUserSecurityDenyList,
 } from '../../targets/claude-code/post-install.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { promises as fs } from 'fs';
 import { getPackageRoot } from '../../core/paths.js';
+import { limitHere } from '../../core/windows-limits.js';
 
 interface SecurityOptions {
   status?: boolean;
@@ -128,6 +129,13 @@ export const securityCommand = new Command('security')
   .option('--disable', 'Remove the deny list from all locations')
   .addHelpText('after', '\nExamples:\n  $ devflow security --status\n  $ devflow security --enable\n  $ devflow security --enable --managed\n  $ devflow security --disable')
   .action(async (options: SecurityOptions) => {
+    const managedLimit = limitHere('managed');
+    if (managedLimit && !options.status && options.enable && options.managed) {
+      p.log.error(managedLimit);
+      process.exitCode = 1;
+      return;
+    }
+
     const claudeDir = getClaudeDirectory();
     const devflowDir = getDevFlowDirectory();
     const userSettingsPath = path.join(claudeDir, 'settings.json');
@@ -135,7 +143,17 @@ export const securityCommand = new Command('security')
 
     // ── Load current state ──────────────────────────────────────────────────
     let userSettingsJson: string | null = null;
-    try { userSettingsJson = await fs.readFile(userSettingsPath, 'utf-8'); } catch { /* absent */ }
+    if (!options.status && (options.enable || options.disable)) {
+      const checkedSettings = await readSettingsForUpdate(userSettingsPath, { beforeChanges: true });
+      if (!checkedSettings.ok) {
+        p.log.error(checkedSettings.error);
+        process.exitCode = 1;
+        return;
+      }
+      userSettingsJson = checkedSettings.text;
+    } else {
+      try { userSettingsJson = await readSettingsFile(userSettingsPath); } catch { /* absent */ }
+    }
 
     let managedPath: string | null = null;
     let managedExists = false;
@@ -162,6 +180,7 @@ export const securityCommand = new Command('security')
 
     // ── --status ────────────────────────────────────────────────────────────
     if (options.status) {
+      if (managedLimit) p.log.info(managedLimit);
       const both = detected.user && detected.managed;
 
       if (!detected.user && !detected.managed) {

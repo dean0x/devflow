@@ -200,7 +200,7 @@ function publish(devflowDir, consent, stillHeld, previous, maxBytes, includeRevi
   return null;
 }
 
-function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES, guard) {
+function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES, { grantKey, guard } = {}) {
   // All mutations re-read under the lock. A guarded write cannot replace an invalid file.
   try {
     const dir = join(devflowDir, 'archive');
@@ -225,8 +225,11 @@ function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES, guard) 
       const result = transform(base);
       if (!result.ok) return result;
       if (result.value === old) return unchanged;
-      return publish(devflowDir, result.value, lock.value.stillHeld, read, maxBytes, includeRevision) ??
-        { ok: true, value: { changed: true, resetInvalid: !read.ok } };
+      const grant = grantKey === undefined ? undefined : result.value.projects[grantKey];
+      const grantId = grant?.state === 'on' && base.projects[grantKey]?.id !== grant.id ? grant.id : undefined;
+      return publish(devflowDir, result.value, lock.value.stillHeld, read, maxBytes, includeRevision) ?? {
+        ok: true, value: { changed: true, resetInvalid: !read.ok, ...(grantId === undefined ? {} : { grantId }) },
+      };
     } finally {
       lock.value.release();
     }
@@ -238,18 +241,19 @@ function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES, guard) 
 function machineYes(devflowDir, version, deps = defaults) {
   if (!bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
   return change(devflowDir, version, base => {
-    const off = Object.entries(base.projects).filter(([, entry]) => entry.state === 'off');
+    const off = Object.entries(base.projects).filter(([key, entry]) => entry.state === 'off' && key !== deps.keepProjectOff &&
+      (key !== deps.projectGrant?.key || deps.projectGrant.check()));
     if (base.all && base.bundle === version && off.length === 0) return { ok: true, value: base };
     const revived = Object.fromEntries(off.map(([key]) => [key, newEntry('on', deps)]));
     return { ok: true, value: { ...base, all: true, bundle: version, projects: { ...base.projects, ...revived } } };
-  }, MAX_GRANT_BYTES);
+  }, MAX_GRANT_BYTES, { grantKey: deps.projectGrant?.key });
 }
 
 function recommendedYes(devflowDir, version, expected) {
   if (!bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
   return change(devflowDir, version, base => ({ ok: true, value: { ...base, all: true, bundle: version } }),
-    MAX_GRANT_BYTES, current => isDeepStrictEqual(current, expected) &&
-      (current.kind === 'missing' || Object.keys(current.consent.projects).length === 0));
+    MAX_GRANT_BYTES, { guard: current => isDeepStrictEqual(current, expected) &&
+      (current.kind === 'missing' || Object.keys(current.consent.projects).length === 0) });
 }
 
 function machineOff(devflowDir, refreshRevision = false) {
@@ -266,13 +270,19 @@ function projectChange(devflowDir, key, state, version, deps, automatic = false)
   return change(devflowDir, version, base => {
     const prior = Object.hasOwn(base.projects, key) ? base.projects[key] : undefined;
     if (automatic && (!base.all || prior !== undefined)) return { ok: true, value: base };
+    if (state === 'no' && deps.expectedGrantId !== undefined && (prior?.state !== 'on' || prior.id !== deps.expectedGrantId)) {
+      return { ok: true, value: base };
+    }
     const bundle = version ?? base.bundle;
     if (prior?.state === state && bundle === base.bundle) return { ok: true, value: base };
+    if (state === 'on' && prior?.state !== 'on' && deps.check !== undefined && !deps.check()) {
+      return { ok: false, error: 'GRANT_BLOCKED' };
+    }
     const entry = prior && (state === 'no' || prior.state === state)
       ? { ...prior, state }
       : newEntry(state, deps);
     return { ok: true, value: { ...base, bundle, projects: { ...base.projects, [key]: entry } } };
-  }, state === 'on' ? MAX_GRANT_BYTES : MAX_BYTES);
+  }, state === 'on' ? MAX_GRANT_BYTES : MAX_BYTES, { grantKey: state === 'on' && deps.check !== undefined ? key : undefined });
 }
 
 function projectYes(devflowDir, key, version, deps = defaults) {

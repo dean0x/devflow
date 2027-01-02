@@ -51,8 +51,11 @@ function looksUpTokenmeter({ relPath, content }: CorpusEntry): boolean {
 }
 
 const privatePath = (...parts: string[]): string => ['', ...parts].join('/');
-// Pre-existing dummy paths in older tests. Do not exempt a whole file or folder prefix.
+// Dummy paths in tests and in the docs for users. Do not exempt a whole file or folder prefix.
+const WINDOWS_DOCS_EXAMPLE = ['C:', 'Users', 'Name', 'claude-tmp'].join('\\');
 const DUMMY_PATHS: Readonly<Record<string, readonly string[]>> = {
+  'docs/cli-reference.md': [WINDOWS_DOCS_EXAMPLE],
+  'CHANGELOG.md': [WINDOWS_DOCS_EXAMPLE],
   'tests/hud-components.test.ts': [privatePath('home', 'user', 'projects', 'my-app')],
   'tests/hud-render.test.ts': [privatePath('home', 'user', 'project')],
   'tests/uninstall-logic.test.ts': [

@@ -1,3 +1,4 @@
+import { readSettingsForUpdate, readSettingsFile } from '../../core/fs-atomic.js';
 import { Command, Option } from 'commander';
 import { existsSync, promises as fs } from 'fs';
 import * as path from 'path';
@@ -5,6 +6,7 @@ import { execSync } from 'child_process';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { resolveInstallationPaths } from '../../targets/claude-code/claude-paths.js';
+import { checkWindowsGitBash } from '../../targets/claude-code/windows-git-bash.js';
 import { getGitRoot } from '../../core/git.js';
 import { loadArchiveConsent } from '../../core/archive-consent.js';
 import { resolveArchivePackage, sameArchiveConsentTerms, updateArchiveBundle, type ArchivePackage } from '../../core/archive-bundle.js';
@@ -35,6 +37,7 @@ import { removeRulesFolder, rulesFolderRefusedMessage } from '../../targets/clau
 import { convergeTrackerArtifacts, SETUP_AGENT_NAME, type ConvergeTrackerArtifactsResult, type TrackerAgentState } from '../../targets/claude-code/tracker-install.js';
 import {
   installSettings,
+  configureWindowsTmpdir,
   installManagedSettings,
   discoverProjectGitRoots,
   ensureDevflowGitignore,
@@ -65,6 +68,10 @@ import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, t
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
 import { limitHere } from '../../core/windows-limits.js';
+import { firstSymbolicLink } from '../../core/linked-path.js';
+import { getMemoryDir, getPendingTurnsPath, getPendingTurnsProcessingPath } from '../../core/project-paths.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { probeTrackedArea } from '../../core/tracked-areas.js';
 import { launchRefreshAfterInit } from '../../provider-session-start.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
@@ -459,8 +466,7 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   const provider = manifestData.features.tracker.provider;
   const messages: InitLifecycleMessage[] = [];
 
-  // The gate. Non-fatal for the install (which has already succeeded) but
-  // decisive for the tracker artifacts: an unpersisted selection converges none
+  // The tracker depends on a saved selection. An unpersisted selection converges none
   // of them, so the on-disk state stays internally consistent and the next
   // `devflow init` retries the whole transition from an unchanged starting point.
   try {
@@ -468,7 +474,9 @@ export async function persistManifestThenConvergeTracker(opts: ManifestTrackerOp
   } catch (error) {
     messages.push({
       level: 'warn',
-      text: `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
+      text: process.platform === 'win32'
+        ? `Failed to write installation manifest: ${fileFailureDetails(path.join(devflowDir, 'manifest.json'), error)}`
+        : `Failed to write installation manifest (install succeeded): ${error instanceof Error ? error.message : error}`,
     });
     messages.push({
       level: 'warn',
@@ -696,6 +704,44 @@ export interface DisabledQueueDrainIO {
 
 const defaultQueueDrainIO: DisabledQueueDrainIO = { drainMemoryQueue, drainCurationQueue: drainDisabledCurationQueue };
 
+async function waitingMemoryLines(gitRoot: string): Promise<readonly string[]> {
+  const { answer } = await probeTrackedArea(gitRoot, 'memory');
+  if (answer !== 'untracked') return [formatMemoryNotDrained({ drained: false, skipped: answer })];
+  const memoryDir = getMemoryDir(gitRoot);
+  const clear = 'Run `devflow memory --clear` to remove waiting prompts. With no terminal, it clears all projects.';
+  try {
+    const linked = await firstSymbolicLink([path.dirname(memoryDir), memoryDir]);
+    if (linked !== null) return [formatMemoryNotDrained({ drained: false, linkedFolder: linked })];
+  } catch {
+    return [`Could not check the memory folder at ${escapeName(memoryDir)}.`];
+  }
+  const lines: string[] = [];
+  for (const file of [getPendingTurnsPath(gitRoot), getPendingTurnsProcessingPath(gitRoot)]) {
+    let count = 0;
+    let hasText = false;
+    const result = await readRegularFileBytes(file, MAX_PREFLIGHT_FILE_BYTES, { noFollow: true, onChunk(bytes) {
+      for (const byte of bytes) {
+        if (byte === 10) {
+          if (hasText) count++;
+          hasText = false;
+        } else if (byte !== 13) {
+          hasText = true;
+        }
+      }
+    } });
+    if (!result.ok) {
+      if (result.code !== 'ENOENT' && result.code !== 'ENOTDIR') {
+        lines.push(`Could not count waiting prompts in ${escapeName(file)} (${escapeName(result.code)}).`);
+      }
+      continue;
+    }
+    if (hasText) count++;
+    if (count > 0) lines.push(`Kept ${count} waiting ${count === 1 ? 'prompt' : 'prompts'} in ${escapeName(file)}.`);
+  }
+  if (lines.length > 0) lines.push(clear);
+  return lines;
+}
+
 /**
  * Drain this repo's memory and curation queues for each feature init switched
  * off, so stale turns are not processed on a future re-enable — the same drains
@@ -731,6 +777,7 @@ export async function drainDisabledFeatureQueues(
     gitRoot: string | null;
     ledgerRoot: string | null;
     memoryEnabled: boolean;
+    keepMemoryQueue?: boolean;
     curationEnabled: boolean;
     manifestWritten: boolean;
     shownSkip?: MoveSkipReason | null;
@@ -738,17 +785,21 @@ export async function drainDisabledFeatureQueues(
   io: DisabledQueueDrainIO = defaultQueueDrainIO,
 ): Promise<readonly string[]> {
   if (!opts.manifestWritten) return [];
-  const refused: string[] = [];
+  const notices: string[] = [];
   if (!opts.memoryEnabled && opts.gitRoot !== null) {
-    const memory = await io.drainMemoryQueue(opts.gitRoot);
-    if (!memory.drained) refused.push(formatMemoryNotDrained(memory));
+    if (opts.keepMemoryQueue) {
+      notices.push(...await waitingMemoryLines(opts.gitRoot));
+    } else {
+      const memory = await io.drainMemoryQueue(opts.gitRoot);
+      if (!memory.drained) notices.push(formatMemoryNotDrained(memory));
+    }
   }
   if (!opts.curationEnabled && opts.ledgerRoot !== null) {
     const curation = await io.drainCurationQueue(opts.ledgerRoot);
-    if (!curation.drained) refused.push(formatCurationNotDrained(curation, opts.shownSkip ?? null));
-    else if (curation.warning !== undefined) refused.push(curation.warning);
+    if (!curation.drained) notices.push(formatCurationNotDrained(curation, opts.shownSkip ?? null));
+    else if (curation.warning !== undefined) notices.push(curation.warning);
   }
-  return refused;
+  return notices;
 }
 
 /** What init prints when the install stops in the middle: the files it wrote stay on disk. */
@@ -777,6 +828,7 @@ export async function settleManifestStep<T>(input: {
   readonly settingsPath: string;
   readonly gitRoot: string | null;
   readonly memoryEnabled: boolean;
+  readonly keepMemoryQueue?: boolean;
   readonly curationEnabled: boolean;
   readonly curationMove: Pick<InitCurationMoveReport, 'leftAlone'>;
 }, io: ManifestSettlementIO): Promise<
@@ -789,8 +841,8 @@ export async function settleManifestStep<T>(input: {
   let captureMayBeOn = false;
   if (value === null) {
     io.stopSpinner();
-    const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock.error, 'init');
-    io.error(`${reason}\nDevflow installed files. Run \`devflow init\` again to finish.`);
+    const reason = lock.ok ? routingConfigWriteMessage('lock-lost') : proxyUpdateLockMessage(lock, 'init');
+    io.error(`${reason}\n${lock.ok ? 'Init ran in part. ' : ''}Devflow installed files. Run \`devflow init\` again to finish.`);
     io.setExitCode(1);
 
     if (!persisted && !priorReadable) {
@@ -814,8 +866,8 @@ export async function settleManifestStep<T>(input: {
       const drainRoot = await io.lookupDrainLedgerRoot({ gitRoot, curationEnabled, manifestWritten: persisted });
       if (drainRoot.warning !== null) io.warn(drainRoot.warning);
       const refused = await drainDisabledFeatureQueues({
-        gitRoot, ledgerRoot: drainRoot.ledgerRoot, memoryEnabled, curationEnabled, manifestWritten: persisted,
-        shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
+        gitRoot, ledgerRoot: drainRoot.ledgerRoot, memoryEnabled, keepMemoryQueue: input.keepMemoryQueue,
+        curationEnabled, manifestWritten: persisted, shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
       }, io.drain);
       for (const line of refused) io.warn(line);
     },
@@ -1043,8 +1095,40 @@ async function reportClaudeignoreIfPresent(root: string): Promise<void> {
   if (file?.isFile()) logSummaryLines(formatClaudeignoreNotice());
 }
 
+export async function hasJqOnWindows(
+  searchPath: string,
+  isFile: (file: string) => Promise<boolean> = file => fs.stat(file).then(stat => stat.isFile(), () => false),
+): Promise<boolean> {
+  const windows = path.win32;
+  for (const entry of searchPath.split(windows.delimiter)) {
+    const dir = entry.replace(/^"([^"]*)"$/, '$1');
+    if (!windows.isAbsolute(dir) || windows.parse(dir).root.length < 2) continue;
+    if (await isFile(windows.join(dir, 'jq.exe')) || await isFile(windows.join(dir, 'jq'))) return true;
+  }
+  return false;
+}
+
+function fileFailureDetails(file: string, error: unknown): string {
+  if (process.platform !== 'win32') return error instanceof Error ? error.message : String(error);
+  const label = escapeName(file);
+  if (error instanceof SyntaxError) return `${label} is not valid JSON`;
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+  return `${label} (${typeof code === 'string' && /^E[A-Z0-9_]{1,24}$/.test(code) ? code : 'UNKNOWN'})`;
+}
+
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function checkInitUpdateLock(devflowDir: string): Promise<boolean> {
+  if (process.platform !== 'win32') return true;
+  const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
+  const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded', requireRelease: true }, () => undefined);
+  if (created) await fs.rmdir(devflowDir).catch(() => { /* Leave any new entries in place. */ });
+  if (lock.ok || lock.error !== 'refused') return true;
+  p.log.error(proxyUpdateLockMessage(lock, 'init'));
+  process.exitCode = 1;
+  return false;
 }
 
 export const initCommand = new Command('init')
@@ -1054,28 +1138,28 @@ export const initCommand = new Command('init')
   .option('--plugin <names>', 'Install specific plugin(s), comma-separated (e.g., implement,code-review)')
   .option('--ambient', 'Enable ambient mode (orchestrator charter + per-prompt reminder)')
   .option('--no-ambient', 'Disable ambient mode')
-  .option('--memory', 'Enable working memory (session context preservation)')
+  .option('--memory', 'Enable working memory (session context preservation; not available on Windows)')
   .option('--no-memory', 'Disable working memory hooks')
   .option('--hud', 'Enable HUD (git info, context usage, session stats)')
   .option('--no-hud', 'Disable HUD status line')
-  .option('--knowledge', 'Enable feature knowledge bases')
+  .option('--knowledge', 'Enable feature knowledge bases (not available on Windows)')
   .option('--no-knowledge', 'Disable feature knowledge bases')
   .option('--curation', 'Enable curation (decision/pitfall tracking)')
   .option('--no-curation', 'Disable curation (decision/pitfall tracking)')
   .option('--rules', 'Enable rules (always-on engineering principles)')
   .option('--no-rules', 'Disable rules')
-  .option('--proxy', 'Enable external model routing (GPT models via your OpenAI/Codex subscription)')
+  .option('--proxy', 'Enable external model routing (GPT models via your OpenAI/Codex subscription; not available on Windows)')
   .option('--no-proxy', 'Disable external model routing')
   .option('--behavior', 'Enable the behavior rule (agents reply in ASD-STE100 Simplified Technical English; off by default)')
   .option('--no-behavior', 'Disable the behavior rule')
   .option('--compliance <list>', 'Enable compliance with comma-separated framework IDs (e.g., gdpr,hipaa); installs the steps that post evidence and summaries to GitHub or a tracker')
   .option('--no-compliance', 'Disable compliance (removes the rule and every step that posts evidence or summaries to GitHub or a tracker; the skill and framework references stay installed; frameworks remembered for re-enable)')
-  .option('--archive', `Turn on ${ARCHIVE_NAME} for this computer`)
+  .option('--archive', `Turn on ${ARCHIVE_NAME} for this computer (macOS and Linux only)`)
   .option('--no-archive', `Turn off ${ARCHIVE_NAME} and keep the stores`)
   .on('option:no-archive', function (this: Command) { this.setOptionValue('archiveOff', true); })
   .option('--tracker <id>', 'The machine\'s default issue tracker provider: github, jira, or linear')
   .option('--gate-level <full|standard|lean>', 'Set the machine gate level to full, standard or lean without a prompt. Recommended sets lean on a new install. With no saved choice, other runs use standard.')
-  .option('--security <mode>', 'Set the deny list location: user, managed, or none. Start: user. Recommended leaves it off on a new install if there is no list to keep.')
+  .option('--security <mode>', 'Set the deny list location: user, managed, or none (managed uses user settings on Windows). Start: user. Recommended leaves it off on a new install if there is no list to keep.')
   .option('--hud-only', 'Install only the HUD (no plugins, hooks, or extras); cannot be used with --reset or --gate-level')
   .option('--recommended', 'Ask no questions. Keep saved choices or use Recommended values and matching language plugins on a new install.')
   .option('--customize', 'Ask all applicable setup questions. Requires a terminal.')
@@ -1154,11 +1238,27 @@ export const initCommand = new Command('init')
     }
     const { homeDir, claudeDir, devflowDir } = resolvedPaths.value;
     const archiveOverride = options.archiveOff ? false : options.archive;
+    if (path.sep === path.win32.sep) {
+      const check = checkWindowsGitBash(homeDir);
+      if (!check.ok) {
+        p.log.error(check.error);
+        process.exitCode = 1;
+        return;
+      }
+      if (check.value) p.log.warn(check.value);
+    }
     const target = getInstallTarget(claudeDir);
+    const checkedSettings = await readSettingsForUpdate(target.settingsPath, { beforeChanges: true });
+    if (!checkedSettings.ok) {
+      p.log.error(checkedSettings.error);
+      process.exitCode = 1;
+      return;
+    }
     const retiredHudReader = path.join(devflowDir, 'scripts', 'hud', 'codex-usage.js');
 
     // --hud-only: install only HUD (skip plugins, hooks, extras)
     if (options.hudOnly) {
+      if (!await checkInitUpdateLock(devflowDir)) return;
       const stoppedArchive = archiveOverride === false ? saveInitArchiveOff(devflowDir) : undefined;
       const { settingsPath } = target;
       const checked = await readUserDenySettings(settingsPath);
@@ -1175,7 +1275,7 @@ export const initCommand = new Command('init')
         const updated = addHudStatusLine(content, devflowDir);
         await writeTargetSettings(settingsPath, updated);
       } catch (error) {
-        p.log.error(`Failed to update settings: ${error instanceof Error ? error.message : error}`);
+        p.log.error(`Failed to update settings: ${fileFailureDetails(settingsPath, error)}`);
         process.exit(1);
       }
 
@@ -1222,6 +1322,13 @@ export const initCommand = new Command('init')
         );
         hudManifestWritten = true;
       } catch {
+        if (process.platform === 'win32') {
+          p.log.error('Could not save the install record.');
+          p.log.info(INCOMPLETE_INSTALL_HELP);
+          process.exitCode = 1;
+          return;
+        }
+        // A non-Windows install can still use the HUD.
         p.log.warn('Could not save the HUD choice. Run npx devflow-kit init --hud-only again.');
       }
       if (hudStoredGate.origin !== 'manifest') {
@@ -1666,11 +1773,16 @@ export const initCommand = new Command('init')
       if (!(choice.value === 'managed' && (disk === 'managed' || disk === 'both'))) denyAnswer = choice.value;
     }
 
+    // Windows has no managed settings. User settings take a managed choice there.
+    const managedLimit = limitHere('managed');
+    const moveToUser = managedLimit !== null && (securityOverride ?? denyAnswer ?? savedDeny) === 'managed';
+    if (moveToUser) p.log.warn(managedLimit);
+    const denyFlag = moveToUser ? 'user' : securityOverride;
     const deferNewDeny = seedManifest !== null && newSettingIds.has(INIT_SETTINGS.security.id) &&
       !answeredSettings.has(INIT_SETTINGS.security.id) && !Object.hasOwn(storedFeatures ?? {}, 'security');
     const denyAction = denyFilesChecked || partialUserDenyFlag !== undefined
       ? resolveSecurityAction({
-        flag: denyFilesChecked ? securityOverride : partialUserDenyFlag, answer: denyAnswer, saved: savedDeny, disk,
+        flag: denyFilesChecked ? denyFlag : partialUserDenyFlag, answer: denyAnswer, saved: savedDeny, disk,
         userFile: checkedUserSettings !== null,
         start: deferNewDeny ? 'none' : INIT_SETTINGS.security[profile],
         uninstallCopy: savedChoices !== null,
@@ -1703,6 +1815,11 @@ export const initCommand = new Command('init')
     // ╭──────────────────────────────────────────────────────────╮
     // │  All prompts collected — installation begins             │
     // ╰──────────────────────────────────────────────────────────╯
+
+    if (!await checkInitUpdateLock(devflowDir)) {
+      p.log.info('Installation failed');
+      return;
+    }
 
     const stoppedArchive = answers.archive.kind === 'disable' ? saveInitArchiveOff(devflowDir) : undefined;
     if (archivePackage !== undefined && !archivePackage.ok && answers.archive.kind === 'disable' && existingManifest === null) {
@@ -2070,6 +2187,12 @@ export const initCommand = new Command('init')
     // Do not create settings over a file that init could not read or parse.
     const installedSettings = canConfigureUserSettings
       ? await installSettings(claudeDir, rootDir, devflowDir, verbose) : null;
+    if (process.platform === 'win32' && installedSettings?.ok !== true) {
+      s.stop('Installation failed');
+      p.log.error('Could not configure settings.json. Check the file and run devflow init again.');
+      process.exitCode = 1;
+      return;
+    }
     if (installedSettings?.ok === false && !verbose) p.log.warn('Could not install Devflow hooks in settings.json.');
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
@@ -2114,7 +2237,7 @@ export const initCommand = new Command('init')
     }
     const finalSafeDeleteStates = safeDeleteChanges.length === 0
       ? safeDeleteSetup.states
-      : await Promise.all(safeDeleteSetup.paths.map(readSafeDeleteState));
+      : await Promise.all(safeDeleteSetup.files.map(({ profilePath, shell }) => readSafeDeleteState(profilePath, shell)));
     const partialSafeDelete = hasPartialSafeDelete(finalSafeDeleteStates);
     const safeDeleteLines = formatSafeDeleteStatus({
       interactive: isTTY,
@@ -2135,8 +2258,19 @@ export const initCommand = new Command('init')
     let securitySucceeded = true;
     let managedStays = managedDenyDetected;
     let denyListChanged = false;
+    const stopWindowsInstall = (reason: string) => {
+      s.stop('Installation failed');
+      p.log.error(reason);
+      logSummaryLines(safeDeleteLines);
+      p.log.info(INCOMPLETE_INSTALL_HELP);
+      process.exitCode = 1;
+    };
     if (denyAction.action === 'merge') {
       const templateDeny = await loadTemplateDenyEntries(rootDir);
+      if (process.platform === 'win32' && templateDeny.length === 0) {
+        stopWindowsInstall('Could not read the settings template or it is empty.');
+        return;
+      }
       try {
         if (templateDeny.length === 0) throw new Error('Could not load the deny list.');
         assertHistoricalDenySuperset(templateDeny);
@@ -2161,8 +2295,14 @@ export const initCommand = new Command('init')
           if (userDenyDetected && added > 0) p.log.info(`Added ${added} missing entries.`);
         }
       } catch (error) {
+        if (process.platform === 'win32') {
+          stopWindowsInstall(`Could not update settings: ${fileFailureDetails(target.settingsPath, error)}`);
+          return;
+        }
         securitySucceeded = false;
         securityMode = userDenyDetected ? 'user' : 'none';
+        // Managed settings have the list now, but user settings still hold a copy.
+        if (writeManaged && managedStays) process.exitCode = 1;
         p.log.warn(`Could not update the deny list: ${error instanceof Error ? error.message : error}`);
       }
     }
@@ -2189,8 +2329,13 @@ export const initCommand = new Command('init')
         const stripped = await stripUserSecurityDenyList(target.settingsPath);
         denyListChanged ||= stripped !== null && stripped.removed.length > 0;
       } catch (error) {
+        if (process.platform === 'win32') {
+          stopWindowsInstall(`Could not update settings: ${fileFailureDetails(target.settingsPath, error)}`);
+          return;
+        }
         securitySucceeded = false;
         securityMode = userDenyDetected ? 'user' : 'none';
+        process.exitCode = 1;
         p.log.warn(`Could not remove the deny list: ${error instanceof Error ? error.message : error}`);
       }
     }
@@ -2345,6 +2490,7 @@ export const initCommand = new Command('init')
         proxyEnabled, claudeDir, devflowDir, verbose, curateFailed: variantConverge.curateAgent === 'failed',
       }, handle);
 
+      let installedTmpdir = existingManifest?.windowsTmpdir;
       // Keep the prior ownership record until the settings pass succeeds.
       let recordedFlags = ownedFlags ?? {};
       let reportedFlagKeys: readonly string[] = [];
@@ -2352,7 +2498,7 @@ export const initCommand = new Command('init')
       let hudConfigured: boolean | null = null;
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass.
       if (canConfigureUserSettings) try {
-        let content = await fs.readFile(settingsPath, 'utf-8');
+        let content = await readSettingsFile(settingsPath);
         const original = content;
 
         // Ambient hooks — remove-then-add, upgrading a legacy ambient-prompt hook to preamble
@@ -2399,7 +2545,7 @@ export const initCommand = new Command('init')
         content = flagWrite.settings;
 
         // Proxy hooks (SessionStart + UserPromptSubmit) — strip-then-add, idempotent.
-        // Parse Settings once for the hook mutation; env mutation stays in string space.
+        let nextTmpdir = installedTmpdir;
         {
           const parsedSettings = JSON.parse(content) as Settings;
           const env = isJsonObject(parsedSettings.env) ? parsedSettings.env : undefined;
@@ -2409,7 +2555,10 @@ export const initCommand = new Command('init')
 
           removeProxyHooks(parsedSettings);
           if (proxyEnabled) addProxyHooks(parsedSettings, devflowDir);
-          content = JSON.stringify(parsedSettings, null, 2) + '\n';
+          const temp = path.sep === path.win32.sep ? configureWindowsTmpdir(parsedSettings, installedTmpdir) : undefined;
+          if (temp?.message) p.log.info(temp.message);
+          if (temp) nextTmpdir = temp.installed;
+          content = JSON.stringify(temp?.settings ?? parsedSettings, null, 2) + '\n';
         }
         // Proxy env: ANTHROPIC_BASE_URL strip-then-add, scoped to managed port.
         // D-STRIP-1: only strip when proxy.json exists — evidence that Devflow previously
@@ -2432,12 +2581,13 @@ export const initCommand = new Command('init')
         } else if (verbose && content !== original) {
           p.log.info(`HUD ${hudConfigured ? 'enabled' : 'disabled'}`);
         }
+        installedTmpdir = nextTmpdir;
         recordedFlags = flagWrite.record;
         reportedFlagKeys = flagWrite.reportedKeys;
         settingsSucceeded = true;
       } catch (err) {
         p.log.warn(
-          `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
+          `Could not configure settings.json: ${fileFailureDetails(settingsPath, err)}. ` +
           'New flag choices were not recorded. Run devflow init again to retry.',
         );
       }
@@ -2519,6 +2669,7 @@ export const initCommand = new Command('init')
         },
         installedAt: existingManifest?.installedAt ?? now,
         updatedAt: now,
+        ...(installedTmpdir !== undefined ? { windowsTmpdir: installedTmpdir } : {}),
         // The install record, written only after a converge that finished clean (AC-29): an
         // unclean one leaves the field out, which reads as unknown and names `devflow init`.
         ...(installRecord !== null ? { installedVariants: installRecord } : {}),
@@ -2541,7 +2692,7 @@ export const initCommand = new Command('init')
           existingManifest?.features.tracker.provider === answers.tracker,
         io: buildTrackerLifecycleIO(),
         captureIO: {
-          readFile: canConfigureUserSettings ? fs.readFile : () => Promise.reject(new Error('Cannot read settings.json')),
+          readFile: canConfigureUserSettings ? readSettingsFile : () => Promise.reject(new Error('Cannot read settings.json')),
           writeSettings: writeTargetSettings,
         },
       }, manifestState);
@@ -2599,6 +2750,7 @@ export const initCommand = new Command('init')
       settingsPath,
       gitRoot,
       memoryEnabled: manifestState.intended.memory,
+      keepMemoryQueue: memoryLimit !== null && options.memory !== false,
       curationEnabled,
       curationMove,
     }, {
@@ -2606,7 +2758,7 @@ export const initCommand = new Command('init')
       warn: p.log.warn,
       error: p.log.error,
       setExitCode: code => { process.exitCode = code; },
-      readSettings: fs.readFile,
+      readSettings: readSettingsFile,
       lookupDrainLedgerRoot,
       drain: defaultQueueDrainIO,
     });
@@ -2616,6 +2768,14 @@ export const initCommand = new Command('init')
       return;
     }
     const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures, settingsSucceeded, hudConfigured } = settlement.value;
+    if (process.platform === 'win32' && (!settingsSucceeded || !manifestState.persisted)) {
+      if (!waitedForProxyUpdate) s.stop('Installation failed');
+      logSummaryLines(safeDeleteLines);
+      logSummaryLines(archiveLines);
+      p.log.info(INCOMPLETE_INSTALL_HELP);
+      process.exitCode = 1;
+      return;
+    }
 
     if (verbose) {
       if (waitedForProxyUpdate) p.log.success('Installation complete');
@@ -2626,12 +2786,19 @@ export const initCommand = new Command('init')
     // or when an agent still waits for its saved model: the refresh checks the sign-in, which init does not.
     await launchRefreshAfterInit(proxyEnabled, devflowDir, claudeDir, p.log.warn, undefined, undefined, undefined, (unapplied?.apply.length ?? 0) > 0);
 
-    // Check for jq (hooks degrade gracefully without it, but features are reduced)
-    try {
-      execSync(process.platform === 'win32' ? 'where jq' : 'command -v jq', { stdio: 'ignore' });
-    } catch {
+    const windows = process.platform === 'win32';
+    let jqFound = false;
+    if (windows) {
+      jqFound = await hasJqOnWindows(process.env.PATH ?? '');
+    } else {
+      try {
+        execSync('command -v jq', { stdio: 'ignore' });
+        jqFound = true;
+      } catch { /* jq is optional. */ }
+    }
+    if (!jqFound) {
       p.log.warn('jq not found — some hook features will have reduced functionality');
-      p.log.info(`Install: ${color.cyan(process.platform === 'win32' ? 'winget install jqlang.jq' : 'brew install jq')}`);
+      p.log.info(`Install: ${color.cyan(windows ? 'winget install jqlang.jq' : 'brew install jq')}`);
     }
 
     // === Summary ===

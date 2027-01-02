@@ -10,7 +10,7 @@ import {
 } from './flags.js';
 import { normalizeComplianceFeature, type ComplianceFeatureState } from './compliance.js';
 import { normalizeTrackerFeature, type TrackerFeatureState } from './tracker.js';
-import { writeFileAtomicExclusive } from './fs-atomic.js';
+import { jsonFileText, writeFileAtomicExclusive } from './fs-atomic.js';
 import { isMachineFeatureOn } from './feature-switch.js';
 import { withManifestLock } from './manifest-lock.js';
 import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from './read-file-bytes.js';
@@ -185,6 +185,8 @@ export interface ManifestData {
   installedVariants?: unknown;
   installedAt: string;
   updatedAt: string;
+  /** The TMPDIR Devflow last wrote to user settings on Windows. */
+  windowsTmpdir?: string;
 }
 
 /**
@@ -319,7 +321,7 @@ export async function readManifest(
     } else {
       content = await fs.readFile(manifestPath, 'utf-8');
     }
-    const raw: unknown = JSON.parse(content);
+    const raw: unknown = JSON.parse(jsonFileText(content));
     if (typeof raw !== 'object' || raw === null || !('features' in raw)) return null;
     const rawFeatures = raw.features;
     if (typeof rawFeatures !== 'object' || rawFeatures === null || Array.isArray(rawFeatures)) return null;
@@ -442,6 +444,7 @@ export async function readManifest(
       },
       installedAt: data.installedAt as string,
       updatedAt: data.updatedAt as string,
+      ...(typeof data.windowsTmpdir === 'string' && /^\/[a-z]\//.test(data.windowsTmpdir) ? { windowsTmpdir: data.windowsTmpdir } : {}),
       // The install record of the prompt variants, raw (see the field's doc comment). Last, where
       // the writer that records it puts it, so a read and a write never move the key.
       ...(Object.hasOwn(data, 'installedVariants') ? { installedVariants: data.installedVariants } : {}),
@@ -590,7 +593,7 @@ export async function removeManifestPlugins(
   try {
     const read = await readRegularFileBytes(manifestPath, MAX_PREFLIGHT_FILE_BYTES);
     if (!read.ok) return { ok: true, removed: [] };
-    raw = JSON.parse(read.bytes.toString('utf8'));
+    raw = JSON.parse(jsonFileText(read.bytes.toString('utf8')));
   } catch {
     // ENOENT, EACCES or SyntaxError — no usable manifest, so nothing to record.
     return { ok: true, removed: [] };
@@ -623,7 +626,7 @@ export async function readManifestPlugins(devflowDir: string): Promise<string[] 
   try {
     const read = await readRegularFileBytes(path.join(devflowDir, 'manifest.json'), MAX_PREFLIGHT_FILE_BYTES);
     if (!read.ok) return null;
-    raw = JSON.parse(read.bytes.toString('utf8'));
+    raw = JSON.parse(jsonFileText(read.bytes.toString('utf8')));
   } catch {
     return null;
   }

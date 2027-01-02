@@ -22,15 +22,17 @@ With `--recommended` or without a terminal, init asks no questions. On a repeat 
 | Issue tracker | GitHub | GitHub |
 | External models and compliance | Off | Off |
 
+On Windows, workflows can read feature knowledge but do not update it. See [Windows](../cli-reference.md#windows) for the requirements of init and the options that it omits there.
+
 Without a terminal and without `--recommended`, a new install uses the start values. Recommended sets the gate level to `lean` unless a HUD-only record already has a level. The box above the recommended settings question names the level, if valid. Use `--gate-level <full|standard|lean>` to set the level without a question. This flag takes priority over the recommended and saved values. If you choose each setting, the gate question starts on the saved level or on `standard` if none is set. If no level is set, `standard` applies.
 
-Ambient mode, curation, working memory (`devflow memory`), the behavior rule and AI label suppression are off on a new install. Init keeps saved values for these settings and does not ask about them. Test-driven development is on by default and the design check is off.
+Ambient mode, curation, working memory (`devflow memory`), the behavior rule and AI label suppression are off on a new install. Init keeps saved values for these settings and does not ask about them. On Windows, working memory stays off. Test-driven development is on by default and the design check is off.
 
 **Unified long-term memory wizard step.** Unified long-term memory is opt-in only. Init asks for consent when you choose each available setting or when the setting is new. Use `--archive` to turn it on without a prompt, or run `devflow archive --enable` later. Use `--no-archive` to turn it off and keep the stores. It needs macOS or Linux, Node.js 22.22 or later and the optional archive package. It needs Claude Code 2.1.286 or later, with `claude` on PATH. See [Unified long-term memory](../cli-reference.md#unified-long-term-memory).
 
 **Safe-delete.** If you say Yes, init adds an `rm` function to the startup files for your login shell and Claude Code. The function moves files to the trash. On a repeat install without a safe-delete question, init updates existing copies only. Init lists the files it changes. For files in your home folder, it uses `~/` in the path. If it cannot read or change a file, it names the file and continues. It leaves files larger than 16 MiB unchanged. Run `npx devflow-kit safe-delete --disable` to remove the function. Restart open shells to apply the change.
 
-**Deny list.** An existing list stays in place, also with `--recommended`. Use `--security <user|managed|none>` to choose a location or remove the list. If init cannot read a file it needs for the list, it leaves the saved choice alone. With no explicit flag, it also leaves the list alone. Init does not create or change `.claudeignore`. Claude Code does not read it. See [Privacy](../privacy.md#what-init-sets-up) for the limits of the shipped `Read` rules.
+**Deny list.** An existing list stays in place, also with `--recommended`. Use `--security <user|managed|none>` to choose a location or remove the list. On Windows, `managed` uses user settings instead. If init cannot read a file it needs for the list, it leaves the saved choice alone. With no explicit flag, it also leaves the list alone. Init does not create or change `.claudeignore`. Claude Code does not read it. See [Privacy](../privacy.md#what-init-sets-up) for the limits of the shipped `Read` rules.
 
 ## Saved choices
 
@@ -46,9 +48,9 @@ Use `--reset` to start again from the defaults. It ignores the saved Devflow cho
 
 A new install shows the commands, languages and settings that it installed, with the gate level. A repeat install shows the version and how to change the settings with `devflow init --customize`. When all settings stay the same, it says `Settings unchanged`. If init asks about a new setting and the other settings stay the same, it says `Other settings unchanged`. On a repeat install, init shows the gate level if its recorded value changes or the stored value is invalid. Use `--verbose` for routine install details, such as the count of applied migrations. Warnings and next steps appear without it.
 
-If init cannot read or parse a Claude Code settings file, it leaves that file alone and reports what it skips. For example, an unreadable user settings file prevents changes to hooks and the status line. An explicit `--no-proxy` still turns off routing. Init still installs files that do not need that setting file.
+If init cannot read your Claude Code user settings file, or the file is not valid JSON, init stops with exit code 1 before it changes anything. It names the file and the next step. If the file is empty, is larger than 1 MB or does not hold a JSON object, init leaves it alone and reports what it skips, for example changes to hooks and the status line. An explicit `--no-proxy` still turns off routing. Init still installs files that do not need that setting file.
 
-`--hud-only` installs the status line without workflow plugins. Over a prior install, it keeps the saved choices other than the HUD. It records the scripts version separately when it differs from the plugin version. It cannot be used with `--gate-level`. If it cannot read or parse the user settings file, it leaves that file alone.
+`--hud-only` installs the status line without workflow plugins. Over a prior install, it keeps the saved choices other than the HUD. It records the scripts version separately when it differs from the plugin version. It cannot be used with `--gate-level`. If it cannot read or parse the user settings file, it stops with exit code 1 before it changes anything.
 
 Init checks `@path` imports in your Claude Code and project `CLAUDE.md` files. It reports an import over 10,000 bytes or a chain over 40,000 bytes.
 

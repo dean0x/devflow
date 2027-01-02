@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, realpathSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, realpathSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { ManifestData } from '../src/core/manifest.js';
@@ -157,6 +157,18 @@ describe('init --recommended in a terminal', () => {
     expect(result.out).not.toContain('Settings unchanged');
     expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
     expect(readManifest().features).toMatchObject({ hud: saved.features.hud, ambient: saved.features.ambient });
+  }, TEST_MS);
+
+  it('exits 1 and keeps the file if it cannot remove the deny list from user settings', () => {
+    initWithNoTerminal('--security', 'user');
+    const settings = readFileSync(userSettingsPath(), 'utf-8');
+
+    const result = runNode(['-r', refuseRename(userSettingsPath()), CLI, 'init', '--security', 'none']);
+
+    expect(result.status, result.out).toBe(1);
+    if (process.platform !== 'win32') expect(result.out).toContain('Could not remove the deny list');
+    expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
+    expect(result.out).not.toContain('Settings unchanged');
   }, TEST_MS);
 
   it('warns if the HUD install cannot save its choice', () => {
@@ -405,22 +417,52 @@ describe('init --recommended in a terminal', () => {
     expect(out).not.toContain(QUESTION);
   }
 
-  it.each(['{', '{"permissions":{"deny":1}}', 'read-user'] as const)(
-    'installs without a saved deny mode if user settings fail the %s check', body => {
-      const settings = body === 'read-user' ? '{ "model": "sonnet" }\n' : body;
+  /** Valid settings that are larger than init uses. It leaves such a file alone and installs the rest. */
+  const tooLarge = (settings: Record<string, unknown>): string => JSON.stringify({ ...settings, pad: 'x'.repeat(1024 * 1024) });
+
+  /** Each file and its bytes below the scratch home. */
+  const files = (dir = home): Record<string, string> => Object.fromEntries(
+    readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+      .map(entry => path.join(entry.parentPath, entry.name)).map(file => [file, readFileSync(file, 'base64')]),
+  );
+
+  it.each(['{', 'read-user'] as const)('changes no file and asks nothing if user settings fail the %s check', body => {
+    initWithNoTerminal();
+    writeFileSync(managedSettings, JSON.stringify({ permissions: { deny: userDenyList() } }));
+    saveDenyListMode('managed');
+    writeFileSync(path.join(home, '.devflow', 'proxy.json'), JSON.stringify({ enabled: true, port: 49123 }));
+    if (body === '{') writeFileSync(userSettingsPath(), body);
+    const before = files();
+
+    const modes = [
+      ['--recommended'], ['--reset', '--recommended'], ['--hud-only'], ['--recommended', '--no-proxy'], ['--recommended', '--proxy'],
+      ['--security', 'user'], ['--security', 'managed'], ['--security', 'none'],
+    ];
+    for (const args of modes) {
+      const { status, out } = runNode(
+        ['-r', terminal, '-r', faultPreload, CLI, 'init', ...args], repo, body === 'read-user' ? body : undefined,
+      );
+      expect(status, `${args.join(' ')}\n${out}`).toBe(1);
+      expect(out).toContain(body === '{'
+        ? `${userSettingsPath()} is not valid JSON. Correct the file, then run the command again. No change was made.`
+        : `Cannot read ${userSettingsPath()}: EACCES. Make sure the file can be read, then run the command again. No change was made.`);
+      expect(out).not.toContain(QUESTION);
+      expect(files()).toEqual(before);
+    }
+  }, TEST_MS * 2);
+
+  it.each(['', '[]', '{"permissions":{"deny":1}}'] as const)(
+    'installs without a saved deny mode if user settings hold %j', settings => {
       writeFileSync(userSettingsPath(), settings);
-      const fault = body === 'read-user' ? body : undefined;
       const memory = process.platform !== 'win32';
 
-      const result = runNode([
-        '-r', terminal, '-r', faultPreload, CLI, 'init', '--recommended', '--ambient', ...(memory ? ['--memory'] : []),
-      ], repo, fault);
+      const result = runInTerminal('--recommended', '--ambient', ...(memory ? ['--memory'] : []));
 
       expectSkippedDenyCheck(result, userSettingsPath());
       expect(installed()).toContain('devflow-plan');
       expect(readManifest().features).not.toHaveProperty('security');
       expect(readManifest().knownSettings).not.toHaveProperty('security');
-      if (body === '{"permissions":{"deny":1}}') {
+      if (settings.startsWith('{')) {
         expect(result.out).toContain(`Init cannot check ${userSettingsPath()}. The deny list stays unchanged.`);
         expect(userDenyList()).toBe(1);
         expect(readFileSync(userSettingsPath(), 'utf-8')).toContain('session-start');
@@ -452,28 +494,31 @@ describe('init --recommended in a terminal', () => {
     }, TEST_MS,
   );
 
-  it('does not claim a matching hand-set flag in unreadable settings', () => {
-    const settings = '{ "tui": "fullscreen", "model": "sonnet" }\n';
+  it('does not claim a matching hand-set flag in settings that it cannot use', () => {
+    const handSet = { tui: 'fullscreen', model: 'sonnet' };
+    const settings = tooLarge(handSet);
     writeFileSync(userSettingsPath(), settings);
 
-    const result = runNode(['-r', faultPreload, CLI, 'init', '--recommended'], repo, 'read-user');
+    const result = runNode([CLI, 'init', '--recommended']);
 
     expect(result.status, result.out).toBe(0);
     expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
     expect(readManifest().features.flags).not.toHaveProperty('tui');
 
+    writeFileSync(userSettingsPath(), JSON.stringify(handSet));
     initInTerminal('--recommended');
     expect(readFileSync(userSettingsPath(), 'utf-8')).toContain('"tui": "fullscreen"');
     expect(readManifest().features.flags).not.toHaveProperty('tui');
   }, TEST_MS);
 
-  it.each([false, true])('handles routing with unreadable user settings (requested: %s)', enabled => {
+  it.each([false, true])('handles routing with user settings that it cannot use (requested: %s)', enabled => {
     initInTerminal('--recommended');
     const proxyPath = path.join(home, '.devflow', 'proxy.json');
     const proxy = JSON.stringify({ enabled: true, port: 49123 });
     writeFileSync(proxyPath, proxy);
+    writeFileSync(userSettingsPath(), '[]');
 
-    const result = runNode(['-r', faultPreload, CLI, 'init', '--recommended', enabled ? '--proxy' : '--no-proxy'], repo, 'read-user');
+    const result = runNode([CLI, 'init', '--recommended', enabled ? '--proxy' : '--no-proxy']);
 
     expect(result.status, result.out).toBe(0);
     expect(readManifest().features.proxy).toBe(enabled);
@@ -487,18 +532,18 @@ describe('init --recommended in a terminal', () => {
   }, TEST_MS);
 
   it.each([
-    ['a read failure', 'read', '{}', 'focus', true],
+    ['a file that init cannot use', 'shape', '{}', 'focus', true],
     ['a write failure', 'write', '{}', 'focus', true],
-    ['a different hand value', 'read', '{"viewMode":"verbose"}', 'verbose', false],
+    ['a different hand value', 'shape', '{"viewMode":"verbose"}', 'verbose', false],
   ] as const)('keeps the uninstall flag choice separate from ownership after %s', (_label, fault, repair, expected, owned) => {
     const copyDir = path.join(home, '.devflow', 'uninstall-copy');
     mkdirSync(copyDir, { recursive: true });
     const manifest = makeManifest();
     writeFileSync(path.join(copyDir, 'manifest.json'), JSON.stringify({ ...manifest, features: { ...manifest.features, flags: { 'view-mode': 'focus' } } }));
-    writeFileSync(userSettingsPath(), '{}');
-    const preload = fault === 'write' ? refuseRename(userSettingsPath()) : faultPreload;
+    writeFileSync(userSettingsPath(), fault === 'write' ? '{}' : '[]');
+    const preload = fault === 'write' ? ['-r', refuseRename(userSettingsPath())] : [];
 
-    const failed = runNode(['-r', preload, CLI, 'init', '--recommended'], repo, fault === 'read' ? 'read-user' : undefined);
+    const failed = runNode([...preload, CLI, 'init', '--recommended']);
     expect(failed.status, failed.out).toBe(0);
     expect(readManifest().features.flags).not.toHaveProperty('view-mode');
 
@@ -529,7 +574,7 @@ describe('init --recommended in a terminal', () => {
     const manifest = readManifest();
     const flags = { tui: true };
     writeFileSync(manifestPath(), JSON.stringify({ ...manifest, features: { ...manifest.features, flags } }));
-    writeFileSync(userSettingsPath(), '{');
+    writeFileSync(userSettingsPath(), '[]');
 
     initInTerminal('--recommended');
     const skippedFlags = readManifest().features.flags;
@@ -540,16 +585,19 @@ describe('init --recommended in a terminal', () => {
     expect(skippedFlags).toEqual(flags);
   }, TEST_MS);
 
-  it.each(['{', 'read-user'] as const)('keeps the settings file when --hud-only fails the %s check', body => {
+  it.each(['{', '[]', 'read-user'] as const)('keeps the settings file when --hud-only fails the %s check', body => {
     const settings = body === 'read-user' ? '{ "model": "sonnet" }\n' : body;
     writeFileSync(userSettingsPath(), settings);
 
     const result = runNode(['-r', faultPreload, CLI, 'init', '--hud-only'], repo, body === 'read-user' ? body : undefined);
 
     expect(result.status).toBe(1);
-    expect(result.out.match(/Init cannot check[^\r\n]*/g)).toEqual([
-      `Init cannot check ${userSettingsPath()}. Not applied: Status line.`,
-    ]);
+    const message = {
+      '{': `${userSettingsPath()} is not valid JSON. Correct the file, then run the command again. No change was made.`,
+      '[]': `Init cannot check ${userSettingsPath()}. Not applied: Status line.`,
+      'read-user': `Cannot read ${userSettingsPath()}: EACCES. Make sure the file can be read, then run the command again. No change was made.`,
+    };
+    expect(result.out).toContain(message[body]);
     expect(readFileSync(userSettingsPath(), 'utf-8')).toBe(settings);
     expect(existsSync(manifestPath())).toBe(false);
     expect(result.out).not.toContain('HUD installed');
@@ -599,14 +647,15 @@ describe('init --recommended in a terminal', () => {
   );
 
   it.skipIf(!hasManagedSettings).each(['user', 'managed', 'none'] as const)(
-    'keeps both lists without a password question for --security %s if user settings fail the check', mode => {
+    'keeps both lists without a password question for --security %s if init cannot use the user settings', mode => {
       initWithNoTerminal();
-      const settings = readFileSync(userSettingsPath(), 'utf-8');
+      const settings = tooLarge(JSON.parse(readFileSync(userSettingsPath(), 'utf-8')));
       const managed = JSON.stringify({ permissions: { deny: userDenyList() } });
       writeFileSync(managedSettings, managed);
+      writeFileSync(userSettingsPath(), settings);
       saveDenyListMode('managed');
 
-      const result = runNode(['-r', terminal, '-r', faultPreload, CLI, 'init', '--security', mode], repo, 'read-user');
+      const result = runInTerminal('--security', mode);
 
       expectSkippedDenyCheck(result, userSettingsPath());
       expect(result.out).toContain('The deny list stays unchanged.');

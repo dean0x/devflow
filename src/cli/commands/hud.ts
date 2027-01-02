@@ -1,12 +1,12 @@
 import { Command } from 'commander';
-import { promises as fs } from 'node:fs';
+import { readSettingsForUpdate, readSettingsFile } from '../../core/fs-atomic.js';
 import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { matchesScriptCommand, scriptCommand } from '../../targets/claude-code/hooks.js';
+import type { Result } from '../../core/evidence-policy.js';
 import { syncManifestFeature } from '../../core/manifest.js';
-import { escapeName } from '../../targets/claude-code/install-backup.js';
 import { getInstallTarget, writeTargetSettings } from '../../targets/claude-code/install-targets.js';
 import { readUserDenySettings } from '../../targets/claude-code/post-install.js';
 import {
@@ -134,6 +134,21 @@ export function hasNonDevFlowStatusLine(settingsJson: string): boolean {
   return !isDevFlowStatusLine(settings.statusLine);
 }
 
+type CheckedSettings = Result<string | null, string>;
+
+/** Enable adds a key, so the file must hold a JSON object. The shape of the deny list does not matter here. */
+async function checkEnableSettings(settingsPath: string): Promise<CheckedSettings> {
+  const read = await readUserDenySettings(settingsPath);
+  if (read.ok) return { ok: true, value: read.value?.json ?? null };
+  if (read.error.kind === 'invalid-settings') return { ok: true, value: read.error.json };
+  return { ok: false, error: `${read.error.message} No change was made.` };
+}
+
+async function checkDisableSettings(settingsPath: string): Promise<CheckedSettings> {
+  const read = await readSettingsForUpdate(settingsPath, { beforeChanges: true });
+  return read.ok ? { ok: true, value: read.text } : read;
+}
+
 /**
  * Build a fresh Commander Command for the `hud` subcommand.
  * Exported for tests that need per-test isolation without resorting to
@@ -190,7 +205,7 @@ export function createHudCommand(): Command {
       // Check settings.json
       const { settingsPath } = getInstallTarget();
       try {
-        const content = await fs.readFile(settingsPath, 'utf-8');
+        const content = await readSettingsFile(settingsPath);
         const enabled = hasHudStatusLine(content);
         p.log.info(
           `Status line: ${enabled ? color.green('enabled') : color.dim('disabled')}`,
@@ -199,6 +214,18 @@ export function createHudCommand(): Command {
         p.log.info(`Status line: ${color.dim('no settings.json found')}`);
       }
       return;
+    }
+
+    const { settingsPath } = getInstallTarget();
+    let checkedText: string | null = null;
+    if (options.enable || options.disable) {
+      const checkedSettings = options.enable ? await checkEnableSettings(settingsPath) : await checkDisableSettings(settingsPath);
+      if (!checkedSettings.ok) {
+        p.log.error(checkedSettings.error);
+        process.exitCode = 1;
+        return;
+      }
+      checkedText = checkedSettings.value;
     }
 
     if (options.detail !== undefined || options.forecast !== undefined) {
@@ -217,16 +244,8 @@ export function createHudCommand(): Command {
     }
 
     if (options.enable) {
-      const { settingsPath } = getInstallTarget();
       const devflowDir = getDevFlowDirectory();
-      const checked = await readUserDenySettings(settingsPath);
-      const error = checked.ok ? undefined : checked.error;
-      if (error !== undefined && error.kind !== 'invalid-settings') {
-        p.log.error(`Cannot check ${escapeName(settingsPath)}. HUD not enabled.`);
-        process.exitCode = 1;
-        return;
-      }
-      let settingsContent = (checked.ok ? checked.value?.json : error?.json) ?? '{}';
+      let settingsContent = checkedText ?? '{}';
 
       // Ensure statusLine is registered (idempotent — adds only if missing).
       // This runs unconditionally so a missing statusLine is repaired even when
@@ -291,28 +310,35 @@ export function createHudCommand(): Command {
       const config = loadConfig();
       const wasEnabled = config.enabled;
 
-      // Always update config to disabled (idempotent).
-      if (wasEnabled) {
-        saveConfig({ ...config, enabled: false });
-      }
+      const windows = process.platform === 'win32';
+      if (wasEnabled && !windows) saveConfig({ ...config, enabled: false });
 
       // @D1 Always attempt to hard-remove the statusLine from settings.json,
       // regardless of config.enabled. This self-heals drift where hud.json says
       // disabled but a Devflow statusLine still lingers in settings.json from a
       // partial prior state (e.g. crash between config-write and settings-write).
-      const { settingsPath } = getInstallTarget();
       let statusLineRemoved = false;
       try {
-        const settingsContent = await fs.readFile(settingsPath, 'utf-8');
+        const settingsContent = checkedText ?? '{}';
         const updated = removeHudStatusLine(settingsContent);
         if (updated !== settingsContent) {
           await writeTargetSettings(settingsPath, updated);
           statusLineRemoved = true;
         }
       } catch {
-        // settings.json may not exist — non-fatal
+        if (windows) {
+          p.log.error('Could not update settings.json. Check the file and run devflow hud --disable again.');
+          process.exitCode = 1;
+          return;
+        }
       }
 
+      if (windows && wasEnabled) saveConfig({ ...config, enabled: false });
+      if (windows && !statusLineRemoved) {
+        if (wasEnabled) await syncManifestFeature(getDevFlowDirectory(), 'hud', false);
+        p.log.info('No Devflow status line to remove');
+        return;
+      }
       if (!wasEnabled && !statusLineRemoved) {
         p.log.info('HUD already disabled');
         return;

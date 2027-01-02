@@ -99,6 +99,56 @@ describe('private report copies', () => {
     expect(fs.existsSync(parent)).toBe(false);
   });
 
+  describe('collect with no saved copies', () => {
+    const collect = (dir: string, pairs: string[], withoutUid: boolean) => {
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const getuid = Object.getOwnPropertyDescriptor(process, 'getuid');
+      if (withoutUid) Reflect.deleteProperty(process, 'getuid');
+      try {
+        const result = call(['collect', dir, ...pairs]);
+        return { ...result, stderr: stderr.mock.calls.map(([line]) => String(line)) };
+      } finally {
+        if (withoutUid && getuid !== undefined) Object.defineProperty(process, 'getuid', getuid);
+        stderr.mockRestore();
+      }
+    };
+
+    const runDir = () => {
+      const run = claim();
+      expect(run.code).toBe(0);
+      return run.line.slice('RUN_DIR='.length);
+    };
+
+    it('gives one notice for two agent replies when the system has no user ID', () => {
+      expect(collect(runDir(), ['security=agent-1', 'performance=agent-2'], true)).toEqual({
+        code: 0,
+        line: 'security: no copy\nperformance: no copy',
+        stderr: ['plan-files: Saved report copies do not work on this system.\n'],
+      });
+    });
+
+    it.skipIf(process.getuid === undefined)('gives no notice when the system has a user ID', () => {
+      expect(collect(runDir(), ['security=agent-1'], false)).toEqual({
+        code: 0, line: 'security: no copy', stderr: [],
+      });
+    });
+
+    it('saves a staged report with no notice when no pair requests a copy', () => {
+      const dir = runDir();
+      fs.writeFileSync(path.join(dir, 'security.md.part'), report);
+      expect(collect(dir, ['security=@written', 'performance=none'], true)).toEqual({
+        code: 0, line: 'security: saved\nperformance: no copy', stderr: [],
+      });
+      expect(fs.readFileSync(path.join(dir, 'security.md'), 'utf8')).toBe(report);
+    });
+
+    it('gives no notice for invalid or ambiguous report IDs', () => {
+      expect(collect(runDir(), ['security=../agent-1', 'performance=agent-2', 'testing=agent-2'], true)).toEqual({
+        code: 0, line: 'security: no copy\nperformance: no copy\ntesting: no copy', stderr: [],
+      });
+    });
+  });
+
   it('clears earlier copies and removes only old session folders', () => {
     arm();
     fs.writeFileSync(target, report, { mode: 0o600 });

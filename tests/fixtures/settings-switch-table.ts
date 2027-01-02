@@ -10,7 +10,8 @@
  *   - resolve-settings.cjs resolveSettings — tests/evidence-policy/settings-mode.test.ts
  *   - the shell gates (queue_read_gates and its per-file fast path) —
  *     tests/queue-append.test.ts; knowledge has no shell gate, so that runner
- *     reads memory and curation only
+ *     reads memory and curation only. With no manifest, the gates keep curation
+ *     off, and that runner expects it
  *
  * A switch is on iff the machine switch is on AND neither file's
  * `features.<name>` is the literal `false`. Only a literal `false` narrows; the

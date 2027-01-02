@@ -1,13 +1,15 @@
-import { promises as fs, unlinkSync, type Stats } from 'fs';
+import { promises as fs, realpathSync, unlinkSync, type Stats } from 'fs';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'child_process';
 import * as path from 'path';
+import { neutralizeTerminalControls } from '../../core/echo-value.js';
 import { readFileBytes } from '../../core/read-file-bytes.js';
 import * as p from '@clack/prompts';
 import { getManagedSettingsPath } from './claude-paths.js';
 import { scriptCommand } from './hooks.js';
 import { getInstallTarget, writeTargetSettings } from './install-targets.js';
 import type { Result } from '../../core/evidence-policy.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsForUpdate, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { SecurityMode } from '../../core/manifest.js';
 
@@ -774,28 +776,34 @@ function decodeSettings(bytes: Buffer): string {
 }
 
 type UserDenyReadError =
-  | { kind: 'read-failed' | 'invalid-json' }
-  | { kind: 'invalid-settings'; json: string };
+  | { kind: 'read-failed'; message: string; code: string }
+  | { kind: 'invalid-json'; message: string }
+  | { kind: 'invalid-settings'; message: string; json: string };
 
 /** A missing user file is valid. Keep valid JSON for settings unrelated to the deny list. */
 export async function readUserDenySettings(target: string): Promise<Result<{
   json: string;
   entries: readonly string[];
 } | null, UserDenyReadError>> {
-  const bytes = await readFileBytes(target, MAX_DENY_SETTINGS_BYTES);
-  if (bytes === 'absent') return { ok: true, value: null };
-  if (!Buffer.isBuffer(bytes)) return { ok: false, error: { kind: 'read-failed' } };
-  let json: string;
-  try {
-    json = decodeSettings(bytes);
-  } catch {
-    return { ok: false, error: { kind: 'invalid-json' } };
+  const read = await readSettingsForUpdate(target, { maxBytes: MAX_DENY_SETTINGS_BYTES, allowEmpty: false });
+  if (!read.ok) {
+    return { ok: false, error: read.code === undefined
+      ? { kind: 'invalid-json', message: read.error }
+      : { kind: 'read-failed', message: read.error, code: read.code } };
   }
+  const json = read.text;
+  if (json === null) return { ok: true, value: null };
   const settings = parseDenySettings(json);
   if (settings.ok) return { ok: true, value: { json, entries: settings.value.permissions?.deny ?? [] } };
+  const label = neutralizeTerminalControls(target);
   return settings.error === 'invalid-settings'
-    ? { ok: false, error: { kind: 'invalid-settings', json } }
-    : { ok: false, error: { kind: 'invalid-json' } };
+    ? { ok: false, error: { kind: 'invalid-settings', message: `Cannot use the deny list in ${label}. Correct the file, then run the command again.`, json } }
+    : { ok: false, error: { kind: 'invalid-json', message: `${label} does not hold a JSON object. Correct the file, then run the command again.` } };
+}
+
+function userDenyReadFailure(error: UserDenyReadError): Error {
+  if (error.kind === 'read-failed') return Object.assign(new Error(error.message), { code: error.code });
+  return error.kind === 'invalid-json' ? new SyntaxError(error.message) : new Error(error.message);
 }
 
 function isCode(error: unknown, code: string): boolean {
@@ -1042,7 +1050,7 @@ export async function applyUserSecurityDenyList(
   currentTemplateDeny: string[],
 ): Promise<{ json: string; added: number }> {
   const read = await readUserDenySettings(settingsPath);
-  if (!read.ok) throw new Error(`Cannot check ${settingsPath}`);
+  if (!read.ok) throw userDenyReadFailure(read.error);
   const existing = read.value?.json ?? '{}';
   const entries = new Set(read.value?.entries);
   const json = mergeDenyList(existing, currentTemplateDeny, retiredDenyEntries(currentTemplateDeny));
@@ -1069,7 +1077,7 @@ export async function stripUserSecurityDenyList(
   settingsPath: string,
 ): Promise<{ removed: string[] } | null> {
   const read = await readUserDenySettings(settingsPath);
-  if (!read.ok) throw new Error(`Cannot check ${settingsPath}`);
+  if (!read.ok) throw userDenyReadFailure(read.error);
   if (read.value === null) return null;
   const existing = read.value.json;
   const { json: stripped, removed } = stripUserDenyList(existing, DEVFLOW_HISTORICAL_DENY);
@@ -1083,6 +1091,85 @@ export async function stripUserSecurityDenyList(
 /** True for a non-null, non-array object literal. */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+interface WindowsTmpdirIO {
+  readonly platform: NodeJS.Platform;
+  readonly env: Readonly<NodeJS.ProcessEnv>;
+  readonly temp: () => string;
+  readonly realpath: (file: string) => string | undefined;
+}
+
+interface WindowsTmpdirEdit {
+  readonly settings: Record<string, unknown>;
+  readonly installed?: string;
+  readonly message?: string;
+}
+
+const WINDOWS_DRIVE_PATH = /^(?:\\\\\?\\)?([A-Z]):[\\/]/i;
+
+function windowsTempPathKey(file: string): string | undefined {
+  const native = file.replace(/^\/([A-Z])(?=\/)/i, '$1:');
+  if (!WINDOWS_DRIVE_PATH.test(native)) return undefined;
+  const drivePath = native.replace(WINDOWS_DRIVE_PATH, '$1:\\');
+  return path.win32.normalize(drivePath).replace(/\\$/, '').toLowerCase();
+}
+
+function isGitBashTempDefault(io: WindowsTmpdirIO, value: string): boolean {
+  if (!io.env.MSYSTEM) return false;
+  const { TMP, TEMP } = io.env;
+  if (!TMP || !TEMP) return false;
+  const real = (file: string) => WINDOWS_DRIVE_PATH.test(file) ? io.realpath(file)?.toLowerCase() : undefined;
+  const tmp = real(TMP);
+  const temp = real(TEMP);
+  // Git Bash exports /tmp or its Windows path with the other temp variables.
+  return (TMP === '/tmp' && TEMP === '/tmp' && value === '/tmp') ||
+    (tmp !== undefined && tmp === temp && (value === '/tmp' || real(value) === temp));
+}
+
+export function configureWindowsTmpdir(settings: Record<string, unknown>, saved: string | undefined, io: WindowsTmpdirIO = {
+  platform: process.platform,
+  env: process.env,
+  temp: tmpdir,
+  realpath: file => {
+    try { return realpathSync.native(file); } catch { return undefined; }
+  },
+}): WindowsTmpdirEdit {
+  if (io.platform !== 'win32') return { settings };
+  if (Object.hasOwn(settings, 'env') && !isPlainObject(settings.env)) {
+    return { settings, message: 'Init did not set TMPDIR. The env block in settings.json is not an object.' };
+  }
+  const env = isPlainObject(settings.env) ? settings.env : {};
+  const temp = io.temp();
+  const long = WINDOWS_DRIVE_PATH.test(temp) ? io.realpath(temp) : temp;
+  const installed = long !== undefined && WINDOWS_DRIVE_PATH.test(long)
+    ? long.replace(WINDOWS_DRIVE_PATH, (_, drive: string) => `/${drive.toLowerCase()}/`).replaceAll('\\', '/')
+    : undefined;
+  // A prior run can leave the exact default before it saves the record.
+  const owned = saved ?? (env.TMPDIR === installed ? installed : undefined);
+  const value = io.env.TMPDIR;
+  const inherited = value && owned !== undefined && windowsTempPathKey(value) === windowsTempPathKey(owned);
+  const keepEnvironment = value && !inherited && !isGitBashTempDefault(io, value);
+  const recorded = keepEnvironment ? saved : owned;
+  const hasOwnValue = Object.keys(env).some(key => key.toUpperCase() === 'TMPDIR' && (key !== 'TMPDIR' || env[key] !== recorded));
+  const withoutOwned = () => removeWindowsTmpdir(settings, saved);
+  if (hasOwnValue) return { settings: withoutOwned(), message: 'Init kept TMPDIR from settings.json.' };
+  if (keepEnvironment) return { settings: withoutOwned(), message: 'Init kept TMPDIR from the environment.' };
+  if (installed === undefined) return {
+    settings: withoutOwned(),
+    message: long === undefined ? 'Init could not find the temporary folder. It did not set TMPDIR.'
+      : 'The temporary folder has no drive letter. Init did not set TMPDIR.',
+  };
+  return { settings: env.TMPDIR === installed ? settings : { ...settings, env: { ...env, TMPDIR: installed } }, installed };
+}
+
+export function removeWindowsTmpdir(settings: Record<string, unknown>, saved: string | undefined): Record<string, unknown> {
+  const env = settings.env;
+  if (saved === undefined || !isPlainObject(env) || env.TMPDIR !== saved) return settings;
+  const { TMPDIR: _tmpdir, ...kept } = env;
+  if (Object.keys(kept).length > 0) return { ...settings, env: kept };
+  const { env: _env, ...rest } = settings;
+  return rest;
 }
 
 /**
@@ -1210,15 +1297,18 @@ export async function installSettings(
     const settingsTemplate = await fs.readFile(sourceSettingsPath, 'utf-8');
     const settingsContent = substituteSettingsTemplate(settingsTemplate, devflowDir);
 
-    let settingsExists = true;
-    try {
-      await fs.access(settingsPath);
-    } catch (error) {
-      if (!isCode(error, 'ENOENT')) throw error;
-      settingsExists = false;
+    const read = await readSettingsForUpdate(settingsPath);
+    if (!read.ok && read.code !== undefined) throw Object.assign(new Error(read.error), { code: read.code });
+    if (!read.ok || read.text === '') {
+      if (verbose) {
+        p.log.warn(
+          'settings.json could not be parsed — Devflow hooks not added. ' +
+          'Fix the JSON manually and re-run devflow init.',
+        );
+      }
+      return { ok: false, error: { kind: 'unparseable' } };
     }
-
-    if (!settingsExists) {
+    if (read.text === null) {
       await writeTargetSettings(settingsPath, settingsContent);
       if (verbose) {
         p.log.success('Settings configured');
@@ -1227,22 +1317,7 @@ export async function installSettings(
     }
 
     // Settings exist — parse and merge (never overwrite wholesale)
-    let existingParsed: Record<string, unknown>;
-    try {
-      existingParsed = JSON.parse(await fs.readFile(settingsPath, 'utf-8')) as Record<string, unknown>;
-    } catch (cause: unknown) {
-      // Leave an unreadable or invalid file unchanged (D-SETTINGS-1).
-      if (verbose) {
-        p.log.warn(
-          'settings.json could not be parsed — Devflow hooks not added. ' +
-          'Fix the JSON manually and re-run devflow init.',
-        );
-      }
-      return cause instanceof SyntaxError
-        ? { ok: false, error: { kind: 'unparseable' } }
-        : { ok: false, error: { kind: 'failed', cause } };
-    }
-
+    const existingParsed = JSON.parse(read.text) as Record<string, unknown>;
     const templateParsed = JSON.parse(settingsContent) as Record<string, unknown>;
 
     // Merge template into existing (mutates existingParsed in place).

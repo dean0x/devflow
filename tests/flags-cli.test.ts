@@ -198,9 +198,9 @@ describe('flags CLI — createFlagsCommand factory', () => {
       }
     }
 
-    function expectRefusal(message = codeMode.CODE_MODE_ENABLE_REFUSAL) {
+    function expectRefusal(message: string | RegExp = codeMode.CODE_MODE_ENABLE_REFUSAL) {
       expect(process.exitCode).toBe(1);
-      expect(vi.mocked(p.log.error).mock.calls).toEqual([[message]]);
+      expect(vi.mocked(p.log.error).mock.calls).toEqual([[typeof message === 'string' ? message : expect.stringMatching(message)]]);
       expect(p.log.success).not.toHaveBeenCalled();
       expect(p.outro).not.toHaveBeenCalled();
     }
@@ -312,14 +312,11 @@ describe('flags CLI — createFlagsCommand factory', () => {
     });
 
     describe.each([
-      { name: 'CLI Code Mode enable', args: ['--enable', 'code-mode'], afterLaunch: false,
-        message: 'Cannot make this change because Devflow could not check the Code Mode and proxy state. Check your Claude Code user settings.json.' },
+      { name: 'CLI Code Mode enable', args: ['--enable', 'code-mode'], afterLaunch: false },
       { name: 'CLI unrelated enable', args: ['--enable', 'lsp'], afterLaunch: false },
       { name: 'TUI launch', args: [], afterLaunch: false },
       { name: 'TUI save', args: [], afterLaunch: true },
-    ])('$name', ({ args, afterLaunch, message }) => {
-      const readError = 'Cannot read settings.json. Check access, file type, and size (1 MiB limit).';
-
+    ])('$name', ({ args, afterLaunch }) => {
       async function tryWrite(replaceSettings: () => Promise<void>) {
         if (!afterLaunch) await replaceSettings();
         if (args.length > 0) {
@@ -340,7 +337,7 @@ describe('flags CLI — createFlagsCommand factory', () => {
             env: { ANTHROPIC_BASE_URL: relayUrl },
             pad: 'x'.repeat(1024 * 1024),
           })),
-          error: readError,
+          error: (file: string) => `Cannot read ${file}: EFBIG. Make sure the file can be read, then run the command again.`,
         },
         {
           name: 'a file with invalid UTF-8',
@@ -349,7 +346,7 @@ describe('flags CLI — createFlagsCommand factory', () => {
             Buffer.from([0xff]),
             Buffer.from('"}'),
           ]),
-          error: 'settings.json is not valid UTF-8. Fix the file before you change flags.',
+          error: (file: string) => `${file} is not valid JSON. Correct the file, then run the command again.`,
         },
       ])('refuses $name without changes to either file', async ({ bytes, error }) => {
         const files = await seed({}, {});
@@ -357,7 +354,7 @@ describe('flags CLI — createFlagsCommand factory', () => {
 
         await tryWrite(() => fs.writeFile(files.settingsPath, settingsBytes));
 
-        expectRefusal(message ?? error);
+        expectRefusal(`${error(files.settingsPath)} No change was made.`);
         expect(await fs.readFile(files.settingsPath)).toEqual(settingsBytes);
         expect(await fs.readFile(files.manifestPath)).toEqual(Buffer.from(files.manifestBytes));
       });
@@ -370,7 +367,7 @@ describe('flags CLI — createFlagsCommand factory', () => {
           await fs.mkdir(files.settingsPath);
         });
 
-        expectRefusal(message ?? readError);
+        expectRefusal(/settings\.json: E[A-Z]+\. Make sure the file can be read, then run the command again\. No change was made\.$/);
         expect(await fs.readdir(files.settingsPath)).toEqual([]);
         expect(await fs.readFile(files.manifestPath)).toEqual(Buffer.from(files.manifestBytes));
       });

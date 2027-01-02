@@ -232,9 +232,10 @@ describe('hud --enable self-healing (WS6b)', () => {
   });
 
   it.each([
-    { title: 'is not JSON', bytes: Buffer.from('{ broken') },
-    { title: 'is not UTF-8', bytes: Buffer.from('{"model":"caf\xe9"}', 'latin1') },
-  ])('--enable leaves a settings file that $title unchanged and reports it in one line', async ({ bytes }) => {
+    { title: 'is not JSON', bytes: Buffer.from('{ broken'), reason: 'is not valid JSON' },
+    { title: 'is not UTF-8', bytes: Buffer.from('{"model":"caf\xe9"}', 'latin1'), reason: 'is not valid JSON' },
+    { title: 'holds no JSON object', bytes: Buffer.from('[]'), reason: 'does not hold a JSON object' },
+  ])('--enable leaves a settings file that $title unchanged and reports it in one line', async ({ bytes, reason }) => {
     const settingsPath = path.join(tmpClaudeDir, 'settings.json');
     await fs.writeFile(settingsPath, bytes);
     vi.mocked(clack.log.error).mockClear();
@@ -245,7 +246,9 @@ describe('hud --enable self-healing (WS6b)', () => {
       process.exitCode = undefined;
     }
     expect((await fs.readFile(settingsPath)).equals(bytes)).toBe(true);
-    expect(clack.log.error).toHaveBeenCalledExactlyOnceWith(`Cannot check ${settingsPath}. HUD not enabled.`);
+    expect(clack.log.error).toHaveBeenCalledExactlyOnceWith(
+      `${settingsPath} ${reason}. Correct the file, then run the command again. No change was made.`,
+    );
   });
 
   it('skips when user declines to overwrite existing non-Devflow statusLine', async () => {
