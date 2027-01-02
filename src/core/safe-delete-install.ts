@@ -146,20 +146,6 @@ export async function isAlreadyInstalled(profilePath: string): Promise<boolean> 
   return (await readProfileBlock(profilePath))?.withoutBlock !== undefined;
 }
 
-/**
- * Add the safe-delete block to a profile file, by default at its end.
- * Creates parent directories and the file if they don't exist.
- * Throws, and changes nothing, if the file exists but cannot be read.
- */
-export async function installToProfile(
-  profilePath: string,
-  block: string,
-  place: 'start' | 'end' = 'end',
-): Promise<void> {
-  const profile = await readProfile(profilePath);
-  await writeProfile(profilePath, profile, addBlock(profile.content, block, place));
-}
-
 interface Profile {
   readonly file: string;
   readonly content: string;
@@ -305,14 +291,6 @@ export async function removeSafeDelete(profilePaths: readonly string[]): Promise
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * Extract the installed safe-delete block version from a profile file.
- * Returns 0 (not installed), 1 (legacy block without version stamp), or N (versioned block).
- */
-export async function getInstalledVersion(profilePath: string): Promise<number> {
-  return (await readProfileBlock(profilePath))?.version ?? 0;
 }
 
 /**

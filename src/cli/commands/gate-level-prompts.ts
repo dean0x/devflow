@@ -154,15 +154,6 @@ export async function readStoredGateState(
   };
 }
 
-/** Use the same stored level for `--hud-only`, which does not report moved defaults. */
-export async function readStoredGateLevel(
-  devflowDir: string,
-  manifest: ManifestData | null,
-  reset: boolean,
-): Promise<StoredGateLevel> {
-  return (await readStoredGateState(devflowDir, manifest, reset)).stored;
-}
-
 /**
  * The level a full init starts from, and where it was found: what the manifest it writes
  * holds unless --gate-level or the wizard answer sets another. Pure.
@@ -422,20 +413,6 @@ export async function resolveGateLevelForInit(opts: {
 }
 
 // ── Summary ────────────────────────────────────────────────────────────────────
-
-/**
- * The gate-level row of the Recommended settings note, from the level the run will
- * record (or the stored value it keeps) and where the stored value was found. Pure.
- *
- * It names the level the way the post-install summary does. A level that could not be
- * read, when this run records none, is shown as unknown, never as the default.
- */
-export function formatGateLevelRow(level: unknown, origin: StoredGateLevelOrigin): string {
-  const reading = classifyGateLevel(level, origin);
-  return reading.kind === 'unreadable'
-    ? 'unknown (cannot be read, so init records none)'
-    : describeReading(reading);
-}
 
 /**
  * ` (was X)` when a run changed the level that applies, else empty. It compares the

@@ -22,7 +22,7 @@ import {
 } from '../src/cli/commands/init-seed.js';
 import { resolveTrackerInitState } from '../src/cli/commands/init.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
-import { FLAG_REGISTRY, readViewMode, settingHoldsManagedShape, type ClaudeCodeFlag, type FlagsRecord } from '../src/core/flags.js';
+import { FLAG_REGISTRY, readViewMode, type ClaudeCodeFlag, type FlagsRecord } from '../src/core/flags.js';
 import { readManifest, type ManifestData } from '../src/core/manifest.js';
 import { TRACKER_PROVIDER_IDS, parseTrackerId, type TrackerProvider } from '../src/core/tracker.js';
 
@@ -1347,48 +1347,6 @@ describe('init tracker question wiring', () => {
     expect(source.match(/await runTrackerStepAt\(/g)).toHaveLength(1);
     expect(source.match(/await runTrackerStep\(\{/g)).toHaveLength(1);
     expect(source).toContain('overrides.tracker, prompts, emitMessages');
-  });
-});
-
-// ── settingHoldsManagedShape ─────────────────────────────────────
-
-describe('settingHoldsManagedShape (D27)', () => {
-  it('returns true when exact devflow attribution shape present', () => {
-    const settings = JSON.stringify({ attribution: { commit: '', pr: '' } });
-    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(true);
-  });
-
-  it('returns false when attribution key is absent', () => {
-    const settings = JSON.stringify({ other: 'value' });
-    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for custom attribution object (shape guard)', () => {
-    const settings = JSON.stringify({ attribution: { commit: 'My Org', pr: 'My Org' } });
-    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for string attribution (legacy/custom)', () => {
-    const settings = JSON.stringify({ attribution: 'Devflow' });
-    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for attribution with extra keys (not exact shape)', () => {
-    const settings = JSON.stringify({ attribution: { commit: '', pr: '', extra: 'value' } });
-    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for attribution with non-empty strings', () => {
-    const settings = JSON.stringify({ attribution: { commit: 'x', pr: '' } });
-    expect(settingHoldsManagedShape(settings, 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false on malformed JSON', () => {
-    expect(settingHoldsManagedShape('not json', 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for empty settings string', () => {
-    expect(settingHoldsManagedShape('', 'suppress-attribution')).toBe(false);
   });
 });
 

@@ -19,7 +19,6 @@ import {
   applyFlags,
   stripFlags,
   convergeFlagsIntoSettings,
-  settingHoldsManagedShape,
   settingHoldsUserValue,
   respectUserOwnedSettings,
   isEnvBooleanFlag,
@@ -2235,50 +2234,6 @@ describe('suppress-attribution flag — shape guard (D27)', () => {
 
 });
 
-// ─── settingHoldsManagedShape — consistency-01 single-source predicate ────────
-
-describe('settingHoldsManagedShape', () => {
-  const MANAGED = { commit: '', pr: '' };
-  const makeSettings = (attr: unknown): string =>
-    JSON.stringify({ attribution: attr });
-
-  it('returns true for the exact managed shape', () => {
-    expect(settingHoldsManagedShape(makeSettings(MANAGED), 'suppress-attribution')).toBe(true);
-  });
-
-  it('returns false for a custom attribution object', () => {
-    expect(settingHoldsManagedShape(
-      makeSettings({ commit: 'Acme', pr: 'Acme' }), 'suppress-attribution'
-    )).toBe(false);
-  });
-
-  it('returns false for attribution with an extra key', () => {
-    expect(settingHoldsManagedShape(
-      makeSettings({ commit: '', pr: '', coAuthor: 'x' }), 'suppress-attribution'
-    )).toBe(false);
-  });
-
-  it('returns false for null attribution', () => {
-    expect(settingHoldsManagedShape(makeSettings(null), 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for array attribution', () => {
-    expect(settingHoldsManagedShape(makeSettings([]), 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false when the key is absent', () => {
-    expect(settingHoldsManagedShape(JSON.stringify({}), 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for malformed JSON', () => {
-    expect(settingHoldsManagedShape('not json', 'suppress-attribution')).toBe(false);
-  });
-
-  it('returns false for an unknown flag id', () => {
-    expect(settingHoldsManagedShape(makeSettings(MANAGED), 'no-such-flag')).toBe(false);
-  });
-});
-
 // ─── convergeFlagsIntoSettings — D-KEY-ORDER: a re-run keeps the key order ───
 //
 // init converges the flags, then merges the security deny list — which appends
@@ -2376,8 +2331,10 @@ describe('convergeFlagsIntoSettings — D-ATTR-ADOPT: guarded boolean adoption',
     expect(parsed[SIBLING_KEY], 'unmanaged sibling key must survive').toBe(SIBLING_VAL);
   });
 
-  it('does NOT adopt a custom attribution (shape guard rejects it)', () => {
-    const custom = { commit: 'Acme', pr: 'Acme' };
+  it.each([
+    { commit: 'Acme', pr: 'Acme' },
+    { commit: 'x', pr: '' },
+  ])('does not adopt custom attribution %j', custom => {
     const settings = JSON.stringify({ attribution: custom, [SIBLING_KEY]: SIBLING_VAL });
     const record: FlagsRecord = {};
     const { record: out } = convergeFlagsIntoSettings(
@@ -2475,13 +2432,6 @@ describe('subagent-cache-5m — managed-shape oracle on a scalar guard', () => {
   const FLAG_ID = 'subagent-cache-5m';
   const settingsWith = (value: unknown): string => JSON.stringify({ subagentPromptCacheTtl: value });
 
-  it('settingHoldsManagedShape is true only for "5m"', () => {
-    expect(settingHoldsManagedShape(settingsWith('5m'), FLAG_ID)).toBe(true);
-    expect(settingHoldsManagedShape(settingsWith('1h'), FLAG_ID)).toBe(false);
-    expect(settingHoldsManagedShape(settingsWith(null), FLAG_ID)).toBe(false);
-    expect(settingHoldsManagedShape(JSON.stringify({}), FLAG_ID)).toBe(false);
-  });
-
   describe('settingHoldsUserValue (D-ADOPT-RESPECTS-USER predicate)', () => {
     it('is true for a present value that is not the managed shape', () => {
       expect(settingHoldsUserValue(settingsWith('1h'), FLAG_ID)).toBe(true);
@@ -2506,9 +2456,13 @@ describe('subagent-cache-5m — managed-shape oracle on a scalar guard', () => {
       expect(settingHoldsUserValue(JSON.stringify({ ENABLE_TOOL_SEARCH: 'x' }), 'tool-search')).toBe(false);
     });
 
-    it('applies to the object-shaped guard of suppress-attribution too (generic over guarded flags)', () => {
+    it('distinguishes custom attribution from the managed object', () => {
       expect(settingHoldsUserValue(JSON.stringify({ attribution: { commit: 'Acme', pr: 'Acme' } }), 'suppress-attribution')).toBe(true);
       expect(settingHoldsUserValue(JSON.stringify({ attribution: { commit: '', pr: '' } }), 'suppress-attribution')).toBe(false);
+    });
+
+    it.each(['{}', '{"other":"value"}', 'not json', ''])('reports no user attribution in %j', settings => {
+      expect(settingHoldsUserValue(settings, 'suppress-attribution')).toBe(false);
     });
   });
 });

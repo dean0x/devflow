@@ -2,15 +2,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import type { Shell } from '../src/core/safe-delete.js';
 import {
   generateSafeDeleteBlock,
   isAlreadyInstalled,
-  installToProfile,
   removeFromProfile,
   readSafeDeleteState,
   removeSafeDelete,
   setUpSafeDelete,
-  getInstalledVersion,
   SAFE_DELETE_BLOCK_VERSION,
 } from '../src/core/safe-delete-install.js';
 
@@ -86,7 +85,7 @@ describe('generateSafeDeleteBlock', () => {
   });
 });
 
-describe('getInstalledVersion', () => {
+describe('readSafeDeleteState', () => {
   let tmpDir: string;
 
   beforeEach(async () => {
@@ -97,35 +96,24 @@ describe('getInstalledVersion', () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  it('returns 0 for missing file', async () => {
-    expect(await getInstalledVersion(path.join(tmpDir, 'nonexistent'))).toBe(0);
+  it('reports a missing file as missing', async () => {
+    expect(await readSafeDeleteState(path.join(tmpDir, 'nonexistent'))).toBe('missing');
   });
 
-  it('returns 0 for file without markers', async () => {
+  it('reports a file without markers as missing', async () => {
     const filePath = path.join(tmpDir, '.zshrc');
     await fs.writeFile(filePath, 'some unrelated content\n');
-    expect(await getInstalledVersion(filePath)).toBe(0);
+    expect(await readSafeDeleteState(filePath)).toBe('missing');
   });
 
-  it('returns 1 for legacy block without version line', async () => {
+  it.each([
+    ['no version stamp', '', 'outdated'],
+    ['an old version stamp', '# v2\n', 'outdated'],
+    ['the current version stamp', `# v${SAFE_DELETE_BLOCK_VERSION}\n`, 'current'],
+  ] as const)('reads the state of a block with %s', async (_label, stamp, state) => {
     const filePath = path.join(tmpDir, '.zshrc');
-    await fs.writeFile(filePath, [
-      '# >>> Devflow safe-delete >>>',
-      'rm() { trash "$@"; }',
-      '# <<< Devflow safe-delete <<<',
-    ].join('\n'));
-    expect(await getInstalledVersion(filePath)).toBe(1);
-  });
-
-  it('returns version number for versioned block', async () => {
-    const filePath = path.join(tmpDir, '.zshrc');
-    await fs.writeFile(filePath, [
-      '# >>> Devflow safe-delete >>>',
-      '# v2',
-      'rm() { trash "$@"; }',
-      '# <<< Devflow safe-delete <<<',
-    ].join('\n'));
-    expect(await getInstalledVersion(filePath)).toBe(2);
+    await fs.writeFile(filePath, `# >>> Devflow safe-delete >>>\n${stamp}rm() { trash "$@"; }\n# <<< Devflow safe-delete <<<\n`);
+    expect(await readSafeDeleteState(filePath)).toBe(state);
   });
 });
 
@@ -168,44 +156,9 @@ describe('isAlreadyInstalled', () => {
   });
 });
 
-describe('installToProfile', () => {
-  let tmpDir: string;
-
-  beforeEach(async () => {
-    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'safe-delete-test-'));
-  });
-
-  afterEach(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true });
-  });
-
-  it('appends to existing file', async () => {
-    const filePath = path.join(tmpDir, '.zshrc');
-    await fs.writeFile(filePath, 'existing content\n');
-    await installToProfile(filePath, '# block');
-    const content = await fs.readFile(filePath, 'utf-8');
-    expect(content).toContain('existing content');
-    expect(content).toContain('# block');
-  });
-
-  it('creates new file when none exists', async () => {
-    const filePath = path.join(tmpDir, '.bashrc');
-    await installToProfile(filePath, '# block');
-    const content = await fs.readFile(filePath, 'utf-8');
-    expect(content).toBe('# block\n');
-  });
-
-  it('creates parent directories', async () => {
-    const filePath = path.join(tmpDir, 'deep', 'nested', 'profile');
-    await installToProfile(filePath, '# block');
-    const content = await fs.readFile(filePath, 'utf-8');
-    expect(content).toBe('# block\n');
-  });
-});
-
 describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
   let dir: string;
-  const target = (shell: 'zsh' | 'bash', profilePath: string) => ({ shell, profilePath, terminal: false, claudeCode: true });
+  const target = (shell: Shell, profilePath: string) => ({ shell, profilePath, terminal: false, claudeCode: true });
   const isRoot = process.getuid?.() === 0;
 
   beforeEach(async () => {
@@ -231,9 +184,13 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     expect(await fs.readFile(file)).toEqual(original);
   });
 
-  it.each(['zsh', 'bash'] as const)('moves an older %s block to the start of the file, and leaves one block', async shell => {
+  it.each([
+    ['zsh', 'no version stamp', ''],
+    ['zsh', 'an old version stamp', '# v2\n'],
+    ['bash', 'an old version stamp', '# v2\n'],
+  ] as const)('moves an older %s block with %s to the start and leaves one block', async (shell, _label, stamp) => {
     const file = path.join(dir, 'rc');
-    await fs.writeFile(file, 'return\n\n# >>> Devflow safe-delete >>>\n# v2\nrm() { :; }\n# <<< Devflow safe-delete <<<\n');
+    await fs.writeFile(file, `return\n\n# >>> Devflow safe-delete >>>\n${stamp}rm() { :; }\n# <<< Devflow safe-delete <<<\n`);
     expect(await setUpSafeDelete([target(shell, file)], 'trash')).toMatchObject([{ kind: 'upgraded' }]);
     expect(await fs.readFile(file, 'utf-8')).toBe(`${generateSafeDeleteBlock(shell, process.platform, 'trash')}\nreturn\n\n`);
   });
@@ -271,11 +228,32 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     }
   });
 
-  it('creates a file that does not exist, and a removal deletes it', async () => {
-    const file = path.join(dir, 'new', '.zshrc');
+  it('creates a file and its parent directories, and a removal deletes the file', async () => {
+    const file = path.join(dir, 'deep', 'nested', '.zshrc');
     expect(await setUpSafeDelete([target('zsh', file)], 'trash')).toMatchObject([{ kind: 'installed' }]);
+    expect(await fs.readFile(file, 'utf-8')).toBe(`${generateSafeDeleteBlock('zsh', process.platform, 'trash')}\n`);
     await removeSafeDelete([file]);
     await expect(fs.access(file)).rejects.toThrow();
+  });
+
+  describe.each(['bash', 'zsh', 'fish', 'powershell'] as const)('%s setup and removal', shell => {
+    it.each([
+      ['LF', '\n'],
+      ['CRLF', '\r\n'],
+      ['no final line break', ''],
+    ])('keeps the original profile with %s', async (_label, eol) => {
+      const file = path.join(dir, 'profile');
+      const original = `  # Keep spaces\t${eol}`;
+      const block = `${generateSafeDeleteBlock(shell, process.platform, 'trash')}\n`;
+      const prepend = shell === 'bash' || shell === 'zsh';
+      const userContent = prepend || eol !== '' ? original : `${original}\n`;
+      await fs.writeFile(file, original);
+
+      expect(await setUpSafeDelete([target(shell, file)], 'trash')).toMatchObject([{ kind: 'installed' }]);
+      expect(await fs.readFile(file, 'utf-8')).toBe(prepend ? block + userContent : userContent + block);
+      expect(await removeSafeDelete([file])).toEqual([{ kind: 'removed', profilePath: file }]);
+      expect(await fs.readFile(file, 'utf-8')).toBe(userContent);
+    });
   });
 
   it.each(['zsh', 'bash'] as const)('%s: keeps a link, and changes the file behind it', async shell => {
@@ -402,33 +380,6 @@ describe('removeFromProfile', () => {
         expect(await fs.readFile(filePath, 'utf-8')).toBe(expected);
       }
     });
-
-    it.each([
-      ['LF', '\n'],
-      ['CRLF', '\r\n'],
-    ])('keeps the original profile after install and remove with %s', async (_label, eol) => {
-      const filePath = path.join(tmpDir, 'profile');
-      for (const original of [`  # Keep spaces\t${eol}`, '  # Keep spaces\t']) {
-        await fs.writeFile(filePath, original);
-        await installToProfile(filePath, block);
-        expect(await removeFromProfile(filePath)).toBe(true);
-        const expected = original.endsWith(eol) ? original : `${original}\n`;
-        expect(await fs.readFile(filePath, 'utf-8')).toBe(expected);
-      }
-    });
-  });
-
-  it('keeps user bytes that are not UTF-8 through an upgrade and removal', async () => {
-    const filePath = path.join(tmpDir, 'profile');
-    const before = Buffer.from([35, 32, 233, 13, 10]);
-    const after = Buffer.from([35, 32, 246, 13, 10]);
-    const block = generateSafeDeleteBlock('zsh', 'darwin', 'trash') ?? '';
-    await fs.writeFile(filePath, Buffer.concat([before, Buffer.from(`${block}\n`), after]));
-
-    await removeFromProfile(filePath);
-    await installToProfile(filePath, block);
-    await removeFromProfile(filePath);
-    expect(await fs.readFile(filePath)).toEqual(Buffer.concat([before, after]));
   });
 
   it('returns false for missing file', async () => {

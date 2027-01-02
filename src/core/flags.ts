@@ -1166,8 +1166,8 @@ export function migrateLegacyFlagsToRecord(
  * Returns false when: the flag has no guard, is not a setting-target boolean, or the value
  * does not deep-equal the guard.
  *
- * Single equality oracle for managed-shape comparisons: `canDeleteSettingKey` and
- * `settingHoldsManagedShape` delegate here. `adoptFlagValue` compares whole payloads.
+ * `canDeleteSettingKey` and `settingHoldsUserValue` use this comparison.
+ * `adoptFlagValue` compares whole payloads.
  */
 export function settingValueHoldsManagedShape(flag: ClaudeCodeFlag, value: unknown): boolean {
   if (flag.kind !== 'boolean' || flag.target.type !== 'setting') return false;
@@ -1177,37 +1177,7 @@ export function settingValueHoldsManagedShape(flag: ClaudeCodeFlag, value: unkno
 }
 
 /**
- * D-ATTR-GUARD single-source predicate (consistency-01).
- *
- * Returns true when the settings.json string contains a value at the flag's
- * target key that equals the flag's managed shape (`settingDeleteGuard`).
- *
- * This is the ONE place that decides "on-disk value equals the managed shape".
- * Delegate here. Do not write a second comparison.
- *
- * Returns false when:
- *   - settingsJson is malformed
- *   - root is not a plain object
- *   - flagId is not in the registry
- *   - the flag has no settingDeleteGuard
- *   - the flag is not a setting-target boolean
- *   - the on-disk value does not deep-equal the guard
- */
-export function settingHoldsManagedShape(settingsJson: string, flagId: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(settingsJson);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-    const flag = FLAG_REGISTRY_MAP.get(flagId);
-    if (!flag) return false;
-    const value = (parsed as Record<string, unknown>)[flag.target.key];
-    return settingValueHoldsManagedShape(flag, value);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * D-ADOPT-RESPECTS-USER predicate: the mirror of `settingHoldsManagedShape`.
+ * D-ADOPT-RESPECTS-USER predicate for guarded settings.
  *
  * Returns true when the settings.json string carries a value at the guarded flag's
  * target key that is NOT the flag's managed shape - a value the user (or another

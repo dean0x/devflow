@@ -10,16 +10,11 @@ import * as os from 'os';
 import * as path from 'path';
 import * as fsSync from 'fs';
 import { promises as fs } from 'fs';
+import { getSafeDeleteStatus } from '../src/cli/commands/safe-delete.js';
 import {
-  getSafeDeleteStatus,
-  type SafeDeleteStatus,
-} from '../src/cli/commands/safe-delete.js';
-import {
-  getInstalledVersion,
-  installToProfile,
   removeFromProfile,
   generateSafeDeleteBlock,
-  SAFE_DELETE_BLOCK_VERSION,
+  setUpSafeDelete,
 } from '../src/core/safe-delete-install.js';
 import {
   detectShell,
@@ -65,17 +60,23 @@ describe('getSafeDeleteStatus', () => {
       vi.stubEnv('SHELL', '/usr/bin/fish');
       vi.stubEnv('CLAUDE_CODE_SHELL', '/bin/bash');
       vi.stubEnv('PSModulePath', '');
-      const fishFile = path.join(tmpDir, '.config', 'fish', 'functions', 'rm.fish');
-      await installToProfile(fishFile, generateSafeDeleteBlock('fish', 'darwin', 'trash')!);
+      const fish = {
+        shell: 'fish', profilePath: path.join(tmpDir, '.config', 'fish', 'functions', 'rm.fish'),
+        terminal: true, claudeCode: false,
+      } as const;
+      const bash = {
+        shell: 'bash', profilePath: path.join(tmpDir, '.bashrc'), terminal: false, claudeCode: true,
+      } as const;
+      expect(await setUpSafeDelete([fish], 'trash')).toMatchObject([{ kind: 'installed' }]);
 
       const partial = await getSafeDeleteStatus();
       expect(partial.status).toBe('partial');
       expect(partial.profiles).toEqual([
-        { shell: 'fish', profilePath: fishFile, terminal: true, claudeCode: false, state: 'current' },
-        { shell: 'bash', profilePath: path.join(tmpDir, '.bashrc'), terminal: false, claudeCode: true, state: 'missing' },
+        { ...fish, state: 'current' },
+        { ...bash, state: 'missing' },
       ]);
 
-      await installToProfile(path.join(tmpDir, '.bashrc'), generateSafeDeleteBlock('bash', 'darwin', 'trash')!);
+      expect(await setUpSafeDelete([bash], 'trash')).toMatchObject([{ kind: 'installed' }]);
       expect((await getSafeDeleteStatus()).status).toBe('installed');
     } finally {
       await cleanup(tmpDir);
@@ -103,9 +104,8 @@ describe('getSafeDeleteStatus', () => {
       vi.stubEnv('SHELL', '/bin/zsh');
       vi.stubEnv('PSModulePath', '');
       const profilePath = path.join(tmpDir, '.zshrc');
-      const block = generateSafeDeleteBlock('zsh', 'darwin', 'trash');
-      expect(block).not.toBeNull();
-      await installToProfile(profilePath, block!);
+      const target = { shell: 'zsh', profilePath, terminal: true, claudeCode: false } as const;
+      expect(await setUpSafeDelete([target], 'trash')).toMatchObject([{ kind: 'installed' }]);
       const { status } = await getSafeDeleteStatus();
       expect(status).toBe('installed');
     } finally {
@@ -120,11 +120,8 @@ describe('getSafeDeleteStatus', () => {
       vi.stubEnv('SHELL', '/bin/zsh');
       vi.stubEnv('PSModulePath', '');
       const profilePath = path.join(tmpDir, '.zshrc');
-      // Write a v1 block manually (no version stamp = v1 per getInstalledVersion)
       const legacyBlock = '# >>> Devflow safe-delete >>>\nrm() { trash "$@"; }\n# <<< Devflow safe-delete <<<';
       await fs.writeFile(profilePath, legacyBlock, 'utf-8');
-      const version = await getInstalledVersion(profilePath);
-      expect(version).toBe(1); // sanity-check: reads as v1
       const { status } = await getSafeDeleteStatus();
       expect(status).toBe('outdated');
     } finally {
@@ -133,12 +130,10 @@ describe('getSafeDeleteStatus', () => {
   });
 
   it('never crashes — returns unknown on internal error', async () => {
-    // Stub getProfilePath to throw
     vi.stubEnv('SHELL', '/bin/zsh');
     vi.stubEnv('PSModulePath', '');
-    vi.stubEnv('HOME', '/nonexistent/__devflow_test__/'); // forces file read error, still returns absent or unknown
+    vi.stubEnv('HOME', '/nonexistent/__devflow_test__/');
     const { status } = await getSafeDeleteStatus();
-    // Either absent (ENOENT is swallowed by getInstalledVersion) or unknown
     expect(['absent', 'unknown']).toContain(status);
   });
 });
@@ -161,60 +156,6 @@ describe('hasSafeDelete (no trash CLI)', () => {
   });
 });
 
-// ─── enable — upgrade-no-duplicate ───────────────────────────────────────────
-
-describe('upgrade-no-duplicate', () => {
-  it('does not stack blocks — remove then reinstall leaves exactly one block', async () => {
-    const tmpDir = makeTmpDir();
-    try {
-      const profilePath = path.join(tmpDir, '.zshrc');
-      // Write a v1 legacy block
-      const legacyBlock = '# >>> Devflow safe-delete >>>\nrm() { trash "$@"; }\n# <<< Devflow safe-delete <<<';
-      await fs.writeFile(profilePath, legacyBlock + '\n', 'utf-8');
-
-      // Simulate upgrade: remove old, install new
-      await removeFromProfile(profilePath);
-      const newBlock = generateSafeDeleteBlock('zsh', 'darwin', 'trash');
-      expect(newBlock).not.toBeNull();
-      await installToProfile(profilePath, newBlock!);
-
-      // Verify only one block marker pair exists
-      const content = await fs.readFile(profilePath, 'utf-8');
-      const openCount = (content.match(/# >>> Devflow safe-delete >>>/g) ?? []).length;
-      const closeCount = (content.match(/# <<< Devflow safe-delete <<</g) ?? []).length;
-      expect(openCount).toBe(1);
-      expect(closeCount).toBe(1);
-
-      // Version stamp must be current
-      const version = await getInstalledVersion(profilePath);
-      expect(version).toBe(SAFE_DELETE_BLOCK_VERSION);
-    } finally {
-      await cleanup(tmpDir);
-    }
-  });
-
-  it('is idempotent — installing twice at current version leaves one block', async () => {
-    const tmpDir = makeTmpDir();
-    try {
-      const profilePath = path.join(tmpDir, '.zshrc');
-      const block = generateSafeDeleteBlock('zsh', 'darwin', 'trash')!;
-      // Install once
-      await installToProfile(profilePath, block);
-      // The command's enable path checks version and no-ops if current — simulate by checking version
-      const v1 = await getInstalledVersion(profilePath);
-      expect(v1).toBe(SAFE_DELETE_BLOCK_VERSION);
-      // Attempting a second install via installToProfile would stack, but the command
-      // guards against this via the version check in the action handler.
-      // Here we only verify the helper itself — the command is tested via getSafeDeleteStatus.
-      const content = await fs.readFile(profilePath, 'utf-8');
-      const openCount = (content.match(/# >>> Devflow safe-delete >>>/g) ?? []).length;
-      expect(openCount).toBe(1);
-    } finally {
-      await cleanup(tmpDir);
-    }
-  });
-});
-
 // ─── disable ─────────────────────────────────────────────────────────────────
 
 describe('disable (removeFromProfile)', () => {
@@ -223,15 +164,11 @@ describe('disable (removeFromProfile)', () => {
     try {
       const profilePath = path.join(tmpDir, '.zshrc');
       const before = 'export PATH="$PATH:/usr/local/bin"';
-      const block = generateSafeDeleteBlock('zsh', 'darwin', 'trash')!;
-      await fs.writeFile(profilePath, before + '\n', 'utf-8');
-      await installToProfile(profilePath, block);
+      const block = generateSafeDeleteBlock('zsh', 'darwin', 'trash');
+      await fs.writeFile(profilePath, `${before}\n${block}\n`, 'utf-8');
 
-      await removeFromProfile(profilePath);
-
-      const content = await fs.readFile(profilePath, 'utf-8');
-      expect(content).not.toContain('Devflow safe-delete');
-      expect(content).toContain('export PATH');
+      expect(await removeFromProfile(profilePath)).toBe(true);
+      expect(await fs.readFile(profilePath, 'utf-8')).toBe(`${before}\n`);
     } finally {
       await cleanup(tmpDir);
     }

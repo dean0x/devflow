@@ -7,10 +7,8 @@ import {
   carriedGateLevel,
   classifyGateLevel,
   describeGateLevel,
-  formatGateLevelRow,
   formatGateLevelSummary,
   gateLevelPromptSeed,
-  readStoredGateLevel,
   readStoredGateState,
   resolveGateLevelForInit,
   resolveGateLevelInitState,
@@ -323,97 +321,78 @@ describe('storedGateLevelFromRaw', () => {
   });
 });
 
-describe('readStoredGateLevel', () => {
-  it('reads the level from a manifest readManifest returned, without opening the file', async () => {
-    const manifest = makeManifest({ features: { ...makeManifest().features, gateLevel: 'lean' } });
-    expect(await readStoredGateLevel('/nonexistent-devflow-dir', manifest, false))
-      .toEqual({ origin: 'manifest', value: 'lean' });
+describe('readStoredGateState', () => {
+  let devflowDir: string;
+  beforeEach(async () => {
+    devflowDir = await fs.mkdtemp(path.join(os.tmpdir(), 'df-stored-gate-'));
+  });
+  afterEach(async () => {
+    await fs.rm(devflowDir, { recursive: true, force: true });
+  });
+  const writeManifestText = (text: string): Promise<void> => fs.writeFile(path.join(devflowDir, 'manifest.json'), text, 'utf-8');
+
+  it.each([false, true])('uses a readable legacy manifest without a raw read (reset: %s)', async reset => {
+    const manifest = makeManifest();
+    const { memory, ...features } = manifest.features;
+    await writeManifestText(JSON.stringify({ ...manifest, features: { ...features, gateLevel: 'lean' } }));
+    const prior = await readManifest(devflowDir, { heal: false });
+    expect(prior?.features.memory).toBe(true);
+
+    expect(await readStoredGateState(devflowDir, prior, reset)).toEqual({
+      stored: { origin: 'manifest', value: 'lean' }, rawKind: null,
+    });
   });
 
-  describe('on-disk manifest cases', () => {
-    let devflowDir: string;
-    beforeEach(async () => {
-      devflowDir = await fs.mkdtemp(path.join(os.tmpdir(), 'df-stored-gate-'));
+  it('reports a missing file as absent, not unreadable', async () => {
+    expect(await readStoredGateState(devflowDir, null, false)).toEqual({
+      stored: { origin: 'manifest', value: undefined }, rawKind: 'absent',
     });
-    afterEach(async () => {
-      await fs.rm(devflowDir, { recursive: true, force: true });
+  });
+
+  it.each(['full', 'Lean', null])('keeps the raw level %s from a rejected manifest', async value => {
+    await writeManifestText(JSON.stringify({ features: { gateLevel: value } }));
+    expect(await readStoredGateState(devflowDir, null, false)).toEqual({
+      stored: { origin: 'rejected', value }, rawKind: 'rejected',
     });
-    const writeManifestText = (text: string): Promise<void> => fs.writeFile(path.join(devflowDir, 'manifest.json'), text, 'utf-8');
+  });
 
-    it('reads no level on a first install', async () => {
-      expect(await readStoredGateLevel(devflowDir, null, false)).toEqual({ origin: 'manifest', value: undefined });
+  it('reports a rejection for a missing ambient key even when there is no gate level', async () => {
+    const manifest = makeManifest();
+    const { ambient, ...features } = manifest.features;
+    await writeManifestText(JSON.stringify({ ...manifest, features }));
+    const prior = await readManifest(devflowDir, { heal: false });
+    expect(prior).toBeNull();
+
+    expect(await readStoredGateState(devflowDir, prior, false)).toEqual({
+      stored: { origin: 'manifest', value: undefined }, rawKind: 'rejected',
     });
+  });
 
-    it('keeps the raw level of a manifest it refuses, malformed and null included', async () => {
-      for (const stored of ['full', 'Lean', null]) {
-        await writeManifestText(JSON.stringify({ features: { gateLevel: stored } }));
-        expect(await readStoredGateLevel(devflowDir, null, false), `stored ${JSON.stringify(stored)}`)
-          .toEqual({ origin: 'rejected', value: stored });
-      }
+  it('reports a corrupt manifest as unreadable', async () => {
+    await writeManifestText('{not json');
+    expect(await readStoredGateState(devflowDir, null, false)).toEqual({
+      stored: { origin: 'unreadable', value: undefined }, rawKind: 'corrupt',
     });
+  });
 
-    it('reports a manifest that cannot be read as unreadable', async () => {
-      await writeManifestText('{not json');
-      expect(await readStoredGateLevel(devflowDir, null, false)).toEqual({ origin: 'unreadable', value: undefined });
+  it('reports a level nested too deeply to write back as unreadable', async () => {
+    await writeManifestText(`{"features":{"gateLevel":${'['.repeat(DEEP_NESTING)}${']'.repeat(DEEP_NESTING)}}}`);
+    expect(await readStoredGateState(devflowDir, null, false)).toEqual({
+      stored: { origin: 'unreadable', value: undefined }, rawKind: 'rejected',
     });
+  });
 
-    it('reports a level nested too deeply to write back as unreadable', async () => {
-      await writeManifestText(`{"features":{"gateLevel":${'['.repeat(DEEP_NESTING)}${']'.repeat(DEEP_NESTING)}}}`);
-      expect(await readStoredGateLevel(devflowDir, null, false)).toEqual({ origin: 'unreadable', value: undefined });
+  it('on reset, reads a rejected manifest level as the level the run replaces', async () => {
+    await writeManifestText(JSON.stringify({ features: { gateLevel: 'full' } }));
+    expect(await readStoredGateState(devflowDir, null, true)).toEqual({
+      stored: { origin: 'rejected', value: 'full' }, rawKind: 'rejected',
     });
+  });
 
-    it('under --reset still reads the level a refused manifest stores, as the level the run replaces', async () => {
-      await writeManifestText(JSON.stringify({ features: { gateLevel: 'full' } }));
-      expect(await readStoredGateLevel(devflowDir, null, true)).toEqual({ origin: 'rejected', value: 'full' });
-    });
-
-    it('under --reset reports no warning for a manifest it cannot read, which the reset forgets anyway', async () => {
-      await writeManifestText('{not json');
-      expect(await readStoredGateLevel(devflowDir, null, true)).toEqual({ origin: 'manifest', value: undefined });
-    });
-
-    it('under --reset reads the level of a manifest readManifest returned, as before', async () => {
-      const manifest = makeManifest({ features: { ...makeManifest().features, gateLevel: 'lean' } });
-      expect(await readStoredGateLevel(devflowDir, manifest, true)).toEqual({ origin: 'manifest', value: 'lean' });
-    });
-
-    describe('readStoredGateState', () => {
-      it('reports a rejection for a missing ambient key even when there is no gate level', async () => {
-        const manifest = makeManifest();
-        const { ambient, ...features } = manifest.features;
-        await writeManifestText(JSON.stringify({ ...manifest, features }));
-        const prior = await readManifest(devflowDir, { heal: false });
-        expect(prior).toBeNull();
-
-        expect(await readStoredGateState(devflowDir, prior, false)).toEqual({
-          stored: { origin: 'manifest', value: undefined }, rawKind: 'rejected',
-        });
-      });
-
-      it('reports the raw corruption even when reset suppresses the gate warning', async () => {
-        await writeManifestText('{not json');
-        expect(await readStoredGateState(devflowDir, null, true)).toEqual({
-          stored: { origin: 'manifest', value: undefined }, rawKind: 'corrupt',
-        });
-      });
-
-      it('reports a missing file as absent, not unreadable', async () => {
-        expect(await readStoredGateState(devflowDir, null, false)).toEqual({
-          stored: { origin: 'manifest', value: undefined }, rawKind: 'absent',
-        });
-      });
-
-      it('uses the readable legacy manifest without a raw read', async () => {
-        const manifest = makeManifest();
-        const { memory, ...features } = manifest.features;
-        await writeManifestText(JSON.stringify({ ...manifest, features: { ...features, gateLevel: 'lean' } }));
-        const prior = await readManifest(devflowDir, { heal: false });
-        expect(prior?.features.memory).toBe(true);
-
-        expect(await readStoredGateState(devflowDir, prior, false)).toEqual({
-          stored: { origin: 'manifest', value: 'lean' }, rawKind: null,
-        });
-      });
+  it('reports the raw corruption even when reset suppresses the gate warning', async () => {
+    await writeManifestText('{not json');
+    expect(await readStoredGateState(devflowDir, null, true)).toEqual({
+      stored: { origin: 'manifest', value: undefined }, rawKind: 'corrupt',
     });
   });
 });
@@ -460,31 +439,6 @@ describe('carriedGateLevel', () => {
     }
     expect(carriedGateLevel({ manifest, reset: true, stored: { origin: 'manifest', value: 'lean' }, seedLevel: undefined }))
       .toEqual({ origin: 'manifest', value: undefined });
-  });
-});
-
-describe('formatGateLevelRow', () => {
-  it('names the default when no level is recorded', () => {
-    expect(formatGateLevelRow(undefined, 'manifest')).toBe('standard (default)');
-  });
-
-  it('names a level, whether it was chosen or kept', () => {
-    expect(formatGateLevelRow('lean', 'manifest')).toBe('lean');
-    expect(formatGateLevelRow('full', 'rejected')).toBe('full');
-    expect(formatGateLevelRow('lean', 'unreadable')).toBe('lean');
-  });
-
-  it('shows the level a malformed value reads as, never the raw value', () => {
-    const row = formatGateLevelRow('ZZ-raw-canary', 'rejected');
-    expect(row).toBe(describeGateLevel('ZZ-raw-canary'));
-    expect(row).toContain('reads as full');
-    expect(row).not.toContain('ZZ-raw-canary');
-  });
-
-  it('shows an unreadable level as unknown, never as the default', () => {
-    const row = formatGateLevelRow(undefined, 'unreadable');
-    expect(row).toMatch(/^unknown\b/);
-    expect(row).not.toContain('standard (default)');
   });
 });
 
