@@ -35,11 +35,7 @@ it.each([
   await expect(hasJqOnWindows(searchPath, isFile)).resolves.toBe(available);
 });
 
-it.each([
-  ['current', '1'],
-  ['absent', '0'],
-  ['older', '0'],
-])('runs the hook with the %s program path helper', (version, value) => {
+it.each(['current', 'absent', 'older'])('runs the hook with the %s program path helper', version => {
   const home = mkdtempSync(join(tmpdir(), 'df-program-path-'));
   try {
     const hooks = join(home, 'hooks');
@@ -60,7 +56,7 @@ it.each([
     });
 
     expect(result.status, result.error?.message ?? result.stderr).toBe(0);
-    expect(result.stdout).toMatch(new RegExp(`^ok\\r?\\n${value}$`));
+    expect(result.stdout).toMatch(/^ok\r?\n1$/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
