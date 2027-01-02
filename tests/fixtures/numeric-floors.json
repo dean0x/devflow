@@ -646,27 +646,27 @@
     },
     {
       "id": "code-body-max",
-      "ceiling": 11052,
-      "pattern": "const CODE_BODY_MAX_BYTES = 11_052",
+      "ceiling": 11343,
+      "pattern": "const CODE_BODY_MAX_BYTES = 11_343",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 10,710 to 11,052. Reason: tell Code where new files go and extend checks to the new folder."
+      "description": "Measured ceiling: 10,710 to 11,343. Reason: tell Code where new files go, keep them inside the project and extend checks to the new folder."
     },
     {
       "id": "code-body-tdd-off-max",
-      "ceiling": 10922,
-      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 10_922",
+      "ceiling": 11213,
+      "pattern": "const CODE_BODY_TDD_OFF_MAX_BYTES = 11_213",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 10,580 to 10,922. Reason: tell Code where new files go and extend checks to the new folder."
+      "description": "Measured ceiling: 10,580 to 11,213. Reason: tell Code where new files go, keep them inside the project and extend checks to the new folder."
     },
     {
       "id": "code-body-curation-tdd-off-max",
-      "ceiling": 10570,
-      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_570",
+      "ceiling": 10861,
+      "pattern": "const CODE_BODY_CURATION_TDD_OFF_MAX_BYTES = 10_861",
       "occurrences": 1,
       "sourceFile": "tests/guards/code-operation.test.ts",
-      "description": "Measured ceiling: 10,228 to 10,570. Reason: tell Code where new files go and extend checks to the new folder."
+      "description": "Measured ceiling: 10,228 to 10,861. Reason: tell Code where new files go, keep them inside the project and extend checks to the new folder."
     },
     {
       "id": "fix-body-max",
