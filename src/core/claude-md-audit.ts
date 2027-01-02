@@ -265,7 +265,7 @@ export async function auditAndRecordClaudeMd(opts: RunClaudeMdAuditOptions): Pro
 
 /**
  * The display lines of an audit result, as ONE note body, or null when nothing is
- * flagged. The single formatter both init paths (Recommended and Advanced) use; the
+ * flagged. The single formatter init uses on each path; the
  * lines themselves are produced by the script's own formatter, the one the hook
  * shows in its systemMessage.
  */

@@ -482,7 +482,7 @@ function emitStepMessages(messages: readonly TrackerStepMessage[], prompts: Init
   }
 }
 
-/** D-TRACKER-CLI-SURFACE: the Advanced path needs a line even when a flag skips the question. */
+/** D-TRACKER-CLI-SURFACE: a flag that skips the question still prints a line. */
 export function trackerOverrideMessage(provider: TrackerProvider): TrackerStepMessage {
   return {
     level: provider === DEFAULT_TRACKER_PROVIDER ? 'info' : 'success',

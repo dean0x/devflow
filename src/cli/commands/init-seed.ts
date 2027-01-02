@@ -66,11 +66,11 @@ export interface FeatureSeed {
   knowledge: boolean;
   curation: boolean;
   rules: boolean;
-  /** External model routing. Advanced-init only; never part of Recommended defaults. */
+  /** External model routing. Never part of the Recommended values. */
   proxy: boolean;
   /**
    * Behavior rule switch (D-BEHAVIOR-OPT-IN) — seeded from the manifest, off by default:
-   * opt-in, never auto-enabled, and asked only in the Advanced wizard.
+   * opt-in, never auto-enabled, and never asked.
    */
   behavior: boolean;
   /**
