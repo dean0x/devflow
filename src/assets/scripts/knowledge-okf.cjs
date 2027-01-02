@@ -24,6 +24,8 @@ const INDEX_BATCH = 256;
 const JOURNAL_BYTES = 256 * 1024;
 const JOURNAL_VERSION = 'devflow-knowledge-journal 1';
 const ATTRS = ['filter', 'text', 'eol', 'ident', 'working-tree-encoding'];
+const LINE_END_ATTRS = ['text', 'eol'];
+const CR = 13;
 const TOKEN = '[0-9a-f]{32}';
 const UUID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const OWNER_BYTES = 256;
@@ -395,14 +397,18 @@ function stageGate(store, staged, head) {
   return dirty;
 }
 
-function attributeGate(git, names) {
+// Line-ending rules change only CRLF pairs when Git stores a file. So Git stores
+// a file without CR exactly as it is. An absent file has no bytes to change yet.
+function attributeGate(git, names, bytesOf) {
   const fields = records(git(['check-attr', '-z', ...ATTRS, '--', ...names]));
   if (!fields || fields.length !== names.length * ATTRS.length * 3) return fail('error');
   const blocked = new Set();
+  const converts = (name) => bytesOf(name)?.includes(CR) ?? false;
+  const blocks = (name, attr) => !LINE_END_ATTRS.includes(attr) || converts(name);
   for (let i = 0; i < fields.length; i += 3) {
     const name = names[Math.floor(i / (ATTRS.length * 3))];
     if (fields[i] !== name || fields[i + 1] !== ATTRS[(i / 3) % ATTRS.length]) return fail('error');
-    if (fields[i + 2] !== 'unspecified' && fields[i + 2] !== 'unset') blocked.add(name);
+    if (fields[i + 2] !== 'unspecified' && fields[i + 2] !== 'unset' && blocks(name, fields[i + 1])) blocked.add(name);
   }
   // --all omits absent attributes. It distinguishes absence from a literal
   // value such as filter=unspecified, which can still select a clean driver.
@@ -412,15 +418,14 @@ function attributeGate(git, names) {
     const selected = new Set(names);
     for (let i = 0; i < all.length; i += 3) {
       if (!selected.has(all[i]) || !all[i + 1]) return fail('error');
-      if (ATTRS.includes(all[i + 1])) blocked.add(all[i]);
+      if (ATTRS.includes(all[i + 1]) && blocks(all[i], all[i + 1])) blocked.add(all[i]);
     }
   }
   const autocrlf = git(['config', '--get', 'core.autocrlf']);
   const value = gitLine(autocrlf)?.toLowerCase();
   if (value === 'true' || value === 'input' || value === 'yes' || value === 'on' || value === '1') {
-    return fail('unsupported git transform', names);
-  }
-  if (autocrlf?.status !== 1 && !['false', 'no', 'off', '0'].includes(value)) return fail('error');
+    for (const name of names) if (converts(name)) blocked.add(name);
+  } else if (autocrlf?.status !== 1 && !['false', 'no', 'off', '0'].includes(value)) return fail('error');
   return blocked.size ? fail('unsupported git transform', [...blocked]) : { ok: true };
 }
 
@@ -517,7 +522,7 @@ function gate(git, store, libs) {
   // A new KB can match a transform before its slug folder exists.
   if (store.selection && !store.files.has(store.selection.name)) names.push(store.selection.name);
   // Refuse attributes before status: status can call a clean filter on a stale entry.
-  const attrs = attributeGate(git, names);
+  const attrs = attributeGate(git, names, (name) => store.files.get(name)?.bytes);
   if (!attrs.ok) return attrs;
   const status = statusGate(git, store, names, index.paths);
   if (!status.ok) return status;
@@ -1222,7 +1227,7 @@ function commitReadiness(ctx, store, admission, plan, targets, staged, written) 
     if (!fileIntact(file) || (file.kind === 'file' && !sameContents(file, collectFile(store, name, ctx.libs)))) changed.push(name);
   }
   if (changed.length) return fail('target changed', changed);
-  const attrs = attributeGate(ctx.git, ordered(store.files.keys()));
+  const attrs = attributeGate(ctx.git, ordered(store.files.keys()), (name) => (written.get(name) ?? store.files.get(name)).bytes);
   if (!attrs.ok) return attrs.reason === 'error' ? fail('git proof', names) : attrs;
   const diff = rawDiff(ctx.git(['diff-files', ...RAW_DIFF, '--no-ext-diff', '--', ...names]), info);
   if (!diff) return fail('git proof', names);
