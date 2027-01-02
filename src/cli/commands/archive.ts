@@ -118,7 +118,6 @@ function noProject(io: ArchiveOutput, error: 'NO_PROJECT' | 'GIT_FAILED'): 1 {
   return problem(io, `Could not select an archive project (${error}).`);
 }
 
-
 function archiveError(io: ArchiveOutput, issue: ArchiveBundleError): 1 {
   return problem(io, formatArchiveError(issue));
 }
@@ -249,7 +248,7 @@ export async function enableArchive(ctx: ArchiveContext, options: {
     if (!projectOnly && expectedConsent === undefined) {
       const change = ctx.consent.machineYes(ctx.dir, version.value, {
         projectGrant: { key, check: () => false },
-        keepProjectOff: () => block === undefined || block.kind === 'other-sessions',
+        keepProjectOff: () => true,
       });
       if (!showChange(ctx, change)) return notEnabled(1);
     } else {

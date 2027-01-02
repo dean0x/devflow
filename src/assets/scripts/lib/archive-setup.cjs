@@ -287,8 +287,7 @@ function scanArchiveSessions(project, store, olderTerms, limit, onManaged) {
   let complete = false;
   let compatible = true;
   try {
-    complete = scanSessionFolders(store, sessionEntryReader(limit), id => {
-      if (!olderTerms) return;
+    complete = !olderTerms || scanSessionFolders(store, sessionEntryReader(limit), id => {
       found = true;
       if (!SESSION_ID.test(id)) allIds = false;
       else firstId ??= id;

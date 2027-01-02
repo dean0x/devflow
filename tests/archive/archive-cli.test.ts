@@ -437,8 +437,7 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     expect(calls().map(call => call.args[0])).not.toContain('init');
   });
 
-  it('saves the machine yes and the project refusal together', () => {
-    writeSessions(true);
+  function traceConsentWrites(): string {
     const log = join(root, 'consent-log');
     writeFileSync(join(root, 'trace-consent.mjs'), `
 import fs from 'node:fs';
@@ -448,6 +447,12 @@ fs.renameSync = (from, to) => {
   if (to === ${JSON.stringify(consentFile)}) fs.appendFileSync(${JSON.stringify(log)}, fs.readFileSync(to, 'utf8').trim() + '\\n');
 };
 `);
+    return log;
+  }
+
+  it('saves the machine yes and the project refusal together', () => {
+    writeSessions(true);
+    const log = traceConsentWrites();
 
     ok(archiveWith(['--enable'], { consentLog: log }));
 
@@ -466,6 +471,38 @@ fs.renameSync = (from, to) => {
     expect(stored().projects[key()]?.state).toBe('no');
     expect(existsSync(hooks())).toBe(true);
     expect(calls()).toHaveLength(before);
+  });
+
+  it('opens a managed store with the new Archive even when a session entry is a link', () => {
+    writeSessions(false);
+    symlinkSync(`${sessionStem('claude')}.jsonl`, `${sessionStem('linked')}.jsonl`);
+    writePackage('0.4.0');
+
+    ok(archive(...yes));
+
+    expect(stored().projects[key()]?.state).toBe('on');
+    expect(calls().map(call => call.args[0])).toEqual(['init', 'doctor']);
+  });
+
+  it.each(['stand-alone', 'unavailable'])('saves a committed refusal in the same write when the store is %s', kind => {
+    ok(archive(...yes));
+    writeFileSync(join(writeStore(false), 'project.json'), kind === 'stand-alone' ? JSON.stringify(PROJECT_RECORD) : '{');
+    writeFileSync(join(repo, '.devflow', 'project.json'), '{"features":{"curation":false}}');
+    git(repo, 'add', '-f', '.devflow/project.json');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Team setting');
+    const log = traceConsentWrites();
+
+    ok(archiveWith(['--enable'], { consentLog: log }));
+
+    const writes = readFileSync(log, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ all: true, projects: { [key()]: { state: 'no' } } });
+    expect(existsSync(hooks())).toBe(true);
+  });
+
+  it('keeps one blank line between archive command functions', () => {
+    const source = readFileSync(new URL('../../src/cli/commands/archive.ts', import.meta.url), 'utf8');
+    expect(/\n{3,}/u.test(source)).toBe(false);
   });
 
   it('keeps the project off when a newer Archive is selected', () => {
