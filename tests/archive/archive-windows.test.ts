@@ -221,7 +221,7 @@ const forwardSlashes = (dir: string) => dir.replaceAll('\\', '/');
 const bashPath = (dir: string) => forwardSlashes(dir).replace(/^([a-z]):\//iu, '/$1/');
 
 function prepareScratch() {
-  root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'archive-win-')));
+  root = fs.mkdtempSync(join(tmpdir(), 'archive-win-'));
   devflow = join(root, '.devflow');
   archive = join(devflow, 'archive');
   file = join(archive, 'consent.json');
