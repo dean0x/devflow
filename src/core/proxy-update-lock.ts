@@ -26,9 +26,10 @@ export interface ProxyUpdateLock {
   readonly stillHeld: () => boolean;
 }
 
+type LockRefusal = { ok: false; error: 'refused'; path: string; code: string };
 type LockFailure =
   | { ok: false; error: 'busy' | 'unverified' | 'root-writable' | 'lock-io' | 'work-failed' }
-  | { ok: false; error: 'refused'; path: string; code: 'EPERM' | 'EBUSY' };
+  | LockRefusal;
 export type ProxyUpdateLockError = LockFailure['error'];
 type LockResult<T> = { ok: true; value: T } | LockFailure;
 type Holder = { readonly pid: number; readonly token: string };
@@ -219,15 +220,25 @@ function removeEmptyLock(dir: string): void {
   try { fs.rmdirSync(dir); } catch { /* Leave all remaining entries in place. */ }
 }
 
-function removeLock(dir: string): void {
-  try {
-    scanLockDir(dir, (entry) => {
-      if (isLockArtifact(entry)) removeFile(join(dir, entry.name));
-      return true;
-    });
-  } catch { /* Still release the holder if the scan failed. */ }
-  removeFile(join(dir, HOLDER));
-  removeEmptyLock(dir);
+function removeLock(dir: string, removeHolder = true): LockRefusal | null {
+  if (removeHolder) {
+    try {
+      scanLockDir(dir, (entry) => {
+        if (isLockArtifact(entry)) removeFile(join(dir, entry.name));
+        return true;
+      });
+    } catch { /* Still release the holder if the scan failed. */ }
+    const path = join(dir, HOLDER);
+    try { fs.unlinkSync(path); } catch (err) {
+      const code = errorCode(err) ?? 'UNKNOWN';
+      if (code !== 'ENOENT') return { ok: false, error: 'refused', path, code };
+    }
+  }
+  try { fs.rmdirSync(dir); } catch (err) {
+    const code = errorCode(err) ?? 'UNKNOWN';
+    if (code !== 'ENOENT') return { ok: false, error: 'refused', path: dir, code };
+  }
+  return null;
 }
 
 function createError(err: unknown, path: string): LockFailure {
@@ -277,7 +288,12 @@ function breakDead(dir: string, seen: Extract<LockState, { kind: 'dead' }>): Loc
     fs.renameSync(source, path);
     return next;
   } catch (err) {
-    return createError(err, refusedPath);
+    const failure = createError(err, refusedPath);
+    if (failure.error === 'refused' && refusedPath === path && matchesDirectory(dir, seen.entry)) {
+      const owner = readClaim(seen.claim);
+      if (owner && owner !== 'absent' && owner.pid === process.pid && owner.token === next.value.token) removeFile(seen.claim);
+    }
+    return failure;
   } finally {
     if (matchesDirectory(dir, seen.entry)) removeFile(source);
   }
@@ -329,7 +345,7 @@ export function withProxyUpdateLock<T>(
   return withProxyLock(devflowDir, PROXY_UPDATE_LOCK_NAME, options, work);
 }
 
-export type LockOptions = { readonly wait: 'none' | 'bounded' }
+export type LockOptions = { readonly wait: 'none' | 'bounded'; readonly requireRelease?: true }
   | { readonly wait: 'extended'; readonly waitMs: number; readonly onBusy: () => void };
 
 /** @D-RELAY-SKEW-RESTART The holder file prevents the hook from removing a live handover lock. */
@@ -365,8 +381,8 @@ async function withProxyLock<T>(
     for (let attempt = 0; attempt <= retries; attempt++) {
       const result = acquire(dir, name === PROXY_UPDATE_LOCK_NAME);
       if (!result.ok) {
-        failure = result;
-        const { error } = result;
+        if (failure.error !== 'refused' || result.error !== 'busy') failure = result;
+        const { error } = failure;
         if (error === 'lock-io' || attempt === retries) break;
         // Give temporary failures time to clear. Extend the wait only on busy.
         if (error !== 'busy' && attempt >= normalRetries) break;
@@ -395,14 +411,24 @@ async function withProxyLock<T>(
       const handle: ProxyUpdateLock = Object.freeze({
         [handleBrand]: true as const, devflowDir: root, stillHeld: () => active && stillHeld(),
       });
+      let answer: LockResult<T>;
       try {
-        return { ok: true, value: await work(handle) };
+        answer = { ok: true, value: await work(handle) };
       } catch {
-        return { ok: false, error: 'work-failed' };
-      } finally {
-        active = false;
-        if (stillHeld()) removeLock(dir);
+        answer = { ok: false, error: 'work-failed' };
       }
+      active = false;
+      if (!stillHeld()) return answer;
+      let release = removeLock(dir);
+      if (options.wait === 'extended' || !options.requireRelease) return answer;
+      const releaseRetries = options.wait === 'bounded' ? normalRetries : 0;
+      for (let attempt = 0; release !== null && attempt < releaseRetries; attempt++) {
+        await new Promise<void>(resolve => setTimeout(resolve, PROXY_LOCK_POLL_MS));
+        const needsHolder = release.path !== dir;
+        if (needsHolder ? !stillHeld() : !matchesDirectory(dir, entry)) break;
+        release = removeLock(dir, needsHolder);
+      }
+      return release ?? answer;
     }
     return failure;
   } catch {

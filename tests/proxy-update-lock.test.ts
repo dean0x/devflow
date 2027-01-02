@@ -40,6 +40,8 @@ afterEach(() => {
   platform.override = undefined;
   vi.mocked(fs.mkdirSync).mockReset();
   vi.mocked(fs.openSync).mockReset();
+  vi.mocked(fs.renameSync).mockReset();
+  vi.mocked(fs.unlinkSync).mockReset();
   vi.useRealTimers();
   vi.restoreAllMocks();
   rmSync(dir, { recursive: true, force: true });
@@ -344,6 +346,37 @@ it.each(['EPERM', 'EBUSY'])('reports Windows holder %s and removes the empty fol
   expect(onBusy).not.toHaveBeenCalled();
   expect(work).not.toHaveBeenCalled();
 });
+
+it.each(['EPERM', 'EBUSY'].flatMap(code => [true, false].map(removable => ({ code, removable }))))(
+  'keeps the Windows holder refusal $code through the wait (claim removable: $removable)', async ({ code, removable }) => {
+    platform.override = 'win32';
+    vi.useFakeTimers();
+    seedHolder(`42 ${token}`);
+    vi.spyOn(process, 'kill').mockImplementation(pid => {
+      if (pid === 42) return refuse('ESRCH')();
+      return true;
+    });
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation(refuse(code));
+    const claim = join(lock, `break-${token}`);
+    if (!removable) {
+      const { unlinkSync } = await vi.importActual<typeof fs>('node:fs');
+      vi.spyOn(fs, 'unlinkSync').mockImplementation(file => {
+        if (file === claim) return refuse(code)();
+        unlinkSync(file);
+      });
+    }
+    const result = vi.fn();
+    const work = vi.fn();
+    void withProxyUpdateLock(dir, { wait: 'bounded' }, work).then(result);
+    await vi.advanceTimersByTimeAsync(PROXY_LOCK_WAIT_MS);
+
+    expect(result).toHaveBeenCalledExactlyOnceWith({ ok: false, error: 'refused', path: holder, code });
+    expect(rename).toHaveBeenCalledTimes(removable ? PROXY_LOCK_WAIT_MS / PROXY_LOCK_POLL_MS + 1 : 1);
+    expect(existsSync(claim)).toBe(!removable);
+    expect(readFileSync(holder, 'utf8')).toBe(`42 ${token}`);
+    expect(work).not.toHaveBeenCalled();
+  },
+);
 
 it('acquires the lock when a Windows refusal ends', async () => {
   platform.override = 'win32';

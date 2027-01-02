@@ -279,6 +279,52 @@ it.each([
   expect(tree(home)).toEqual(before);
 }, TEST_TIMEOUT_MS);
 
+it.each(['EPERM', 'EBUSY'].flatMap(code => ['init', 'uninstall'].map(command => ({ code, command }))))(
+  '$command stops before changes when Windows refuses to replace a lock holder ($code)', ({ code, command }) => {
+    if (command === 'uninstall') devflowOk('init', '--recommended');
+    const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+    mkdirSync(dirname(holder), { recursive: true, mode: 0o700 });
+    writeFileSync(holder, `42 ${'0'.repeat(32)}`, { mode: 0o600 });
+    const preload = windowsPreload(`const fs = require('node:fs');
+const rename = fs.renameSync;
+const kill = process.kill;
+process.kill = (pid, ...args) => {
+  if (pid === 42 && args[0] === 0) throw Object.assign(new Error('Process not found'), { code: 'ESRCH' });
+  return kill(pid, ...args);
+};
+fs.renameSync = (from, to) => {
+  if (to === ${JSON.stringify(holder)}) throw Object.assign(new Error('Cannot replace file'), { code: '${code}' });
+  return rename(from, to);
+};
+require('node:module').syncBuiltinESMExports();`);
+    const before = tree(base);
+
+    const run = runDevflow(command === 'init' ? ['init', '--recommended'] : ['uninstall', '--yes', '--scope', 'user'], preload);
+
+    expect(run.code, run.out).toBe(1);
+    expect(run.out).toContain(`at "${holder}" (${code})`);
+    expect(tree(base)).toEqual(before);
+  }, TEST_TIMEOUT_MS,
+);
+
+it.each(['EPERM', 'EBUSY'])('init stops when Windows refuses to release its test lock (%s)', code => {
+  const holder = join(home, '.devflow', '.proxy-update.lock', 'holder');
+  const preload = windowsPreload(`const fs = require('node:fs');
+const unlink = fs.unlinkSync;
+fs.unlinkSync = file => {
+  if (file === ${JSON.stringify(holder)}) throw Object.assign(new Error('Cannot remove file'), { code: '${code}' });
+  return unlink(file);
+};
+require('node:module').syncBuiltinESMExports();`);
+
+  const run = runDevflow(['init', '--hud-only'], preload);
+
+  expect(run.code, run.out).toBe(1);
+  expect(run.out).toContain(`at "${holder}" (${code})`);
+  expect(list('.claude')).toEqual([]);
+  expect(list('.devflow')).toEqual(['.proxy-update.lock']);
+}, TEST_TIMEOUT_MS);
+
 it('installs the HUD when Windows cannot verify the update lock', () => {
   const lock = join(home, '.devflow', '.proxy-update.lock');
   mkdirSync(dirname(lock));

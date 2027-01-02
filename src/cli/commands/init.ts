@@ -1197,7 +1197,7 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
 async function checkInitUpdateLock(devflowDir: string): Promise<boolean> {
   if (process.platform !== 'win32') return true;
   const created = await fs.mkdir(devflowDir, { mode: 0o700 }).then(() => true, () => false);
-  const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded' }, () => undefined);
+  const lock = await withProxyUpdateLock(devflowDir, { wait: 'bounded', requireRelease: true }, () => undefined);
   if (created) await fs.rmdir(devflowDir).catch(() => { /* Leave any new entries in place. */ });
   if (lock.ok || lock.error !== 'refused') return true;
   p.log.error(proxyUpdateLockMessage(lock, 'init'));
