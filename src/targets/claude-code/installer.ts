@@ -1,4 +1,4 @@
-import { constants, existsSync, promises as fs } from 'fs';
+import { constants, promises as fs } from 'fs';
 import * as path from 'path';
 import type { PluginDefinition } from '../../core/plugins.js';
 import { AXIS_GATED_SKILLS, DEVFLOW_PLUGINS, WORKFLOW_FOLDER_NAMES, buildAssetMaps, prefixSkillName, skillFolderName, skillNameOfFolder, getAllSkillNames, getAllAgentNames, getAllCommandNames, CURATION_GATED_AGENTS, FEATURE_OWNED_SKILLS, resolveSkillInstallPlan, omitGatedSkills, selectedWorkflowFolders, workflowFolderNames } from '../../core/plugins.js';
@@ -445,10 +445,8 @@ export async function copyDirectory(
  * `failed` channel exists to prevent. The reference overlay — the walk this bound is for,
  * and the only one that crosses a tree the installer does not own — turns the throw into a
  * `warn(...)` line carrying the directory and the bound, through the channel it already
- * has for mode normalisation (see {@link overlayGeneratedReferences}). The other caller,
- * {@link composeScripts}, swallows it with the rest of its copy-and-chmod step; that tree
- * is three levels of shipped assets, so a breach there means the package itself grew a
- * shape no walk in this repo expects, and neither call site aborts an install over it.
+ * has for mode normalisation (see {@link overlayGeneratedReferences}). During script
+ * install, the error stops init so it does not report a partial copy as complete.
  *
  * `skip` names the entries the walk leaves alone: a path it accepts keeps its mode, and a folder
  * it accepts is not entered. The reference overlay passes the backup session's `isKept`, so a file
@@ -1828,13 +1826,16 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
         else if (entry.isFile()) await fs.chmod(copied, 0o755);
       }
     }
-  } catch { /* scripts dir may not exist yet during development */ }
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException;
+    if (failure.code !== 'ENOENT' || failure.path !== srcScripts) throw error;
+  }
 
   // (b) Walk dist/hud/ import graph and copy transitive deps
   const distRoot = path.join(getPackageRoot(), 'dist');
   const hudEntry = path.join(distRoot, 'hud', 'index.js');
 
-  if (existsSync(hudEntry)) {
+  if (await optionalScriptExists(hudEntry)) {
     const visited = new Set<string>();
     const queue: string[] = [hudEntry];
 
@@ -1847,15 +1848,10 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
       const rel = path.relative(distRoot, current);
       const destPath = path.join(scriptsTarget, rel);
       await fs.mkdir(path.dirname(destPath), { recursive: true });
-      try {
-        await fs.copyFile(current, destPath);
-      } catch { /* file inaccessible — skip */ }
+      await fs.copyFile(current, destPath);
 
       // Collect imports for further walking
-      let source: string;
-      try {
-        source = await fs.readFile(current, 'utf-8');
-      } catch { continue; }
+      const source = await fs.readFile(current, 'utf-8');
 
       const currentDir = path.dirname(current);
       for (const spec of collectRelativeImports(source)) {
@@ -1863,8 +1859,7 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
         if (!resolved.startsWith(distRoot + path.sep)) continue;
         if (!resolved.endsWith('.js')) continue;
         if (visited.has(resolved)) continue;
-        const exists = await fs.access(resolved).then(() => true).catch(() => false);
-        if (!exists) continue;
+        if (!(await optionalScriptExists(resolved))) continue;
         queue.push(resolved);
       }
     }
@@ -1874,7 +1869,20 @@ export async function composeScripts(scriptsTarget: string): Promise<void> {
   const pkgJsonPath = path.join(scriptsTarget, 'package.json');
   try {
     await fs.writeFile(pkgJsonPath, '{"type":"module"}\n', { encoding: 'utf-8', flag: 'wx' });
-  } catch { /* already exists from prior install — leave as-is */ }
+  } catch (error) {
+    // Keep the package file from a prior install.
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await fs.stat(pkgJsonPath)).isFile()) throw error;
+  }
+}
+
+async function optionalScriptExists(file: string): Promise<boolean> {
+  try {
+    await fs.access(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 export interface InstallScriptsOptions {
@@ -1890,12 +1898,16 @@ export interface InstallScriptsOptions {
 /**
  * Copy the scripts, save the Codex usage tool path, and render the charter that the copy skips.
  *
- * D-CHARTER-INSTALL-RENDER: a tree from `composeScripts` alone has no charter, so every caller outside this
- * module goes through here and none pairs the two steps by hand. The render is its own step, outside the
- * copy's catch-all, so its failure handling is the writer's own: a warning, never an abort.
+ * The charter is a separate step. Its writer warns if it cannot render the charter.
  */
 export async function installScripts(opts: InstallScriptsOptions): Promise<void> {
-  await composeScripts(opts.scriptsTarget);
+  try {
+    await composeScripts(opts.scriptsTarget);
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException & { readonly dest?: string };
+    const file = escapeName(failure.dest ?? failure.path ?? opts.scriptsTarget);
+    throw new Error(`Could not install script file ${file}. Close the program that holds the file and run the same command again.`, { cause: error });
+  }
   const state = await installTokenmeterState(opts.devflowDir);
   const warning = state.ok ? state.value.warning : state.error;
   if (warning !== undefined) opts.warn(warning);

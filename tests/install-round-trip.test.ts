@@ -6,7 +6,8 @@
  * questions that a user asks: does init work, does it work again, does it repair a broken install,
  * do the hooks start, and does uninstall leave the user's files in place.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative, sep } from 'node:path';
@@ -645,6 +646,43 @@ describe('an install that stopped in the middle', () => {
     leaveBrokenInstall();
     devflowOk('uninstall', '--yes');
     expect(leftovers()).toEqual([]);
+  }, TEST_TIMEOUT_MS);
+
+  function expectScriptInstallRefusal(file: string): void {
+    const failed = devflow('init', '--recommended');
+    expect(failed.code, failed.out).toBe(1);
+    expect(failed.out).toContain(`Could not install script file ${file}. Close the program that holds the file and run the same command again.`);
+    expect(failed.out).not.toContain('Ready!');
+  }
+
+  it.each(['hooks/run-hook', 'hud/index.js', 'package.json'])('stops if it cannot install %s', relativeFile => {
+    const file = join(home, '.devflow', 'scripts', relativeFile);
+    mkdirSync(file, { recursive: true });
+    expectScriptInstallRefusal(file);
+  }, TEST_TIMEOUT_MS);
+
+  it.runIf(process.platform === 'win32')('stops if another program holds an installed script', async () => {
+    const file = join(home, '.devflow', 'scripts', 'hooks', 'run-hook');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'existing script');
+    const lock = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '$ErrorActionPreference = "Stop"; $file = [IO.File]::Open($env:DEVFLOW_TEST_LOCK_FILE, "Open", "Read", "None"); ' +
+      'try { [Console]::WriteLine("ready"); Start-Sleep -Seconds 180 } finally { $file.Dispose() }'], {
+      cwd: repo, env: { ...childEnv(), DEVFLOW_TEST_LOCK_FILE: file }, stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    try {
+      const signal = AbortSignal.timeout(30_000);
+      await once(lock, 'spawn', { signal });
+      const [ready] = await once(lock.stdout, 'data', { signal });
+      expect(String(ready)).toContain('ready');
+      expectScriptInstallRefusal(file);
+    } finally {
+      if (lock.exitCode === null && lock.signalCode === null && lock.pid !== undefined) {
+        const closed = once(lock, 'close', { signal: AbortSignal.timeout(10_000) });
+        lock.kill();
+        await closed;
+      }
+    }
   }, TEST_TIMEOUT_MS);
 
   it('says what to do next, and a second init repairs it', () => {
