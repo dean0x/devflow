@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Devflow keeps your settings if it cannot read `settings.json` or the file is not valid JSON.** The command names the file, gives the next step and exits with code 1. If it cannot finish a write, the file stays as it was. On macOS and Linux, save a marked file as UTF-8 without a byte-order mark. Full uninstall and Ambient removal refuse an empty settings file before they save any copies.
+- **Devflow keeps your settings if it cannot read `settings.json` or the file is not valid JSON.** The command names the file, gives the next step and exits with code 1. If it cannot finish a write, the file stays as it was. Full uninstall and Ambient removal refuse an empty settings file before they save any copies.
+- **Devflow accepts a settings file with one UTF-8 byte-order mark on all systems.** Some Windows tools write this mark at the start of a file. Devflow keeps it when it updates `settings.json`. Init, the other commands and the hooks also read the saved choices from a marked `~/.devflow/manifest.json`.
 - **Shell startup files get complete updates.** If init cannot finish the update to a file, that file stays as it was.
 - **Cancel stops init at every question.**
 - **The uninstall preview names each part that uninstall asks about.** It now also lists the full removal of `~/.devflow/`, the session stores, `.claudeignore`, the deny list and the safe-delete function. With `--keep-docs`, it lists project data as kept.
@@ -24,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On Windows, workflow commands can pass temporary files between steps.** Before, a run could lose its branch name, base branch, test plan or shipped issue list. Init sets a temporary folder that Git Bash and Claude Code can both use. The workflow command saves reports without copies from agent hooks.
   - **Limit:** Git that starts outside Git Bash, for example from an MCP server or the PowerShell tool, stops with an error when it makes a signed commit or shows a diff of a file with a text converter, such as `.rtf`. You lose no data, and the commands work in Git Bash. To use them outside Git Bash too, make a folder such as `C:\Users\Name\claude-tmp`. Then set `"TMPDIR": "C:/Users/Name/claude-tmp"` in `env` of `~/.claude/settings.json`. See [Windows](docs/cli-reference.md#windows).
 - **On Windows, init checks Git Bash before it writes files.** It stops if it cannot find Git Bash, the home paths differ, or the home path has an apostrophe. Init and the hooks accept the same forms of `CLAUDE_CONFIG_DIR`.
-- On Windows, Devflow keeps the UTF-8 byte-order mark when it updates settings. Init also keeps saved choices from a manifest with that mark. Init and `hud --disable` report an error if they cannot update settings.
+- On Windows, init and `hud --disable` report an error if they cannot update settings.
 - On Windows, memory hooks leave working memory off. Init keeps and reports waiting prompts unless you pass `--no-memory`. It can save long curation prompts without loss of text.
 - On Windows, installed skills use their registered names. Init leaves files that are not UTF-8 unchanged.
 - On Windows, ambient mode works from a project subfolder. `devflow debug --status` shows the log folder that the hooks use.

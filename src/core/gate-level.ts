@@ -130,8 +130,7 @@ export function setMachineGateLevel(
  *              level or `features` value that is not a plain object
  *   rejected   a plain object with a plain `features` object that
  *              readManifest() would still reject, because a required field is
- *              missing or mistyped (the fault lies in another key) or because
- *              the file starts with a byte-order mark on a system other than Windows
+ *              missing or mistyped (the fault lies in another key)
  *   object     a plain object readManifest() would accept
  */
 export type GateManifestRead =
@@ -142,10 +141,6 @@ export type GateManifestRead =
 const ABSENT: GateManifestRead = Object.freeze({ kind: 'absent' });
 const CORRUPT: GateManifestRead = Object.freeze({ kind: 'corrupt' });
 
-function startsWithBom(bytes: Uint8Array): boolean {
-  return bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
-}
-
 /**
  * Read `<devflowDir>/manifest.json` raw, for the gate level. Never throws, never
  * exits and never writes: unlike readManifest() it heals nothing, models no key
@@ -154,13 +149,10 @@ function startsWithBom(bytes: Uint8Array): boolean {
  * It follows the resolver library's rules, so the CLI and a prompt see the same
  * file: the path is followed through links, a missing path is absent, and every
  * other failure is corrupt. Bytes decode as UTF-8 with a fatal error, which also
- * strips one leading BOM before the JSON parse, as in the resolver. Only
- * Windows accepts that mark in readManifest().
+ * strips one leading BOM before the JSON parse, as in the resolver and readManifest().
  * A missing `memory` key also yields `rejected` here, but readManifest() heals it.
  */
-export async function readGateManifest(
-  devflowDir: string, platform: NodeJS.Platform = process.platform,
-): Promise<GateManifestRead> {
+export async function readGateManifest(devflowDir: string): Promise<GateManifestRead> {
   const bytes = await readFileBytes(path.join(devflowDir, 'manifest.json'), MAX_MANIFEST_BYTES);
   if (bytes === 'absent' || bytes === 'not-directory') return ABSENT;
   if (bytes === 'unreadable') return CORRUPT;
@@ -171,8 +163,7 @@ export async function readGateManifest(
     return CORRUPT;
   }
   if (!isPlainObject(parsed) || !isPlainObject(parsed.features)) return CORRUPT;
-  const readable = (platform === 'win32' || !startsWithBom(bytes)) && hasRequiredManifestFields(parsed);
-  return { kind: readable ? 'object' : 'rejected', raw: parsed };
+  return { kind: hasRequiredManifestFields(parsed) ? 'object' : 'rejected', raw: parsed };
 }
 
 /** What {@link writeMachineGateLevel} did. */

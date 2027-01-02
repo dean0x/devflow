@@ -82,9 +82,9 @@ const VALID_LEVELS_OR = `${GATE_LEVELS.slice(0, -1).join(', ')}, or ${GATE_LEVEL
  *   absent       no file (no warning: a machine without devflow is not a fault)
  *   readable     an object the manifest reader accepts
  *   rejected     valid JSON with a `features` object that the manifest reader
- *                rejects (a required field is missing or mistyped, or a byte-order
- *                mark leads); `devflow init` replaces the file and keeps the gate
- *                level stored in it, unless the run sets another level or resets
+ *                rejects (a required field is missing or mistyped); `devflow init`
+ *                replaces the file and keeps the gate level stored in it, unless
+ *                the run sets another level or resets
  *   unreadable   corrupt or over the size bound: `devflow gates` cannot read it.
  *                `devflow init` replaces the file and keeps its level only if init
  *                can read it; the manifest reader has no size bound, so a valid

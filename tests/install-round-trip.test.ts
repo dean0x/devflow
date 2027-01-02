@@ -1165,12 +1165,12 @@ it.each(['flag', 'manifest', 'saved choices'])('uses user settings for a managed
   expect(existsSync(join(home, 'managed-settings.json'))).toBe(false);
 }, TEST_TIMEOUT_MS);
 
-describe('settings with a byte-order mark', () => {
+describe.each(process.platform === 'win32' ? ['this system'] : ['this system', 'Windows'])('settings with a byte-order mark on %s', system => {
   const mark = '\uFEFF';
   const settingsPath = () => join(home, '.claude', 'settings.json');
-  const onWindows = (...args: string[]) => runDevflow(args, process.platform === 'win32' ? undefined : windowsPreload());
-  const okOnWindows = (...args: string[]) => {
-    const result = onWindows(...args);
+  const run = (...args: string[]) => runDevflow(args, system === 'Windows' ? windowsPreload() : undefined);
+  const ok = (...args: string[]) => {
+    const result = run(...args);
     expect(result.code, result.out).toBe(0);
   };
   const readMarkedSettings = () => {
@@ -1179,25 +1179,25 @@ describe('settings with a byte-order mark', () => {
     return JSON.parse(bytes.subarray(3).toString('utf8'));
   };
 
-  it('keeps one mark and user keys through init and HUD on Windows', () => {
+  it('keeps one mark and user keys through init and HUD', () => {
     writeFileSync(settingsPath(), `${mark}{"language":"Spanish"}\n`);
-    okOnWindows('init', '--recommended', '--no-hud');
+    ok('init', '--recommended', '--no-hud');
     const original = readMarkedSettings();
     expect(original.language).toBe('Spanish');
     expect(original.hooks).toBeDefined();
 
     const bytes = readFileSync(settingsPath());
-    okOnWindows('init', '--recommended', '--no-hud');
+    ok('init', '--recommended', '--no-hud');
     expect(readFileSync(settingsPath())).toEqual(bytes);
 
-    okOnWindows('hud', '--enable');
+    ok('hud', '--enable');
     expect(readMarkedSettings()).toMatchObject({ language: 'Spanish', statusLine: { type: 'command' } });
-    okOnWindows('hud', '--disable');
+    ok('hud', '--disable');
     expect(readMarkedSettings()).toEqual(original);
   }, TEST_TIMEOUT_MS);
 
-  it('previews and removes one plugin hook from marked settings on Windows', () => {
-    okOnWindows('init', '--recommended', '--ambient');
+  it('previews and removes one plugin hook from marked settings', () => {
+    ok('init', '--recommended', '--ambient');
     const installed = installedHooks().find(hook => hook.event === 'UserPromptSubmit' && /\bpreamble\b/.test(hook.command));
     expect(installed).toBeDefined();
     const userHook = { type: 'command', command: 'echo my prompt' };
@@ -1208,19 +1208,19 @@ describe('settings with a byte-order mark', () => {
     const bytes = Buffer.from(`${mark}${JSON.stringify(original)}\n`);
     writeFileSync(settingsPath(), bytes);
 
-    const preview = onWindows('uninstall', '--plugin', 'devflow-ambient', '--dry-run');
+    const preview = run('uninstall', '--plugin', 'devflow-ambient', '--dry-run');
     expect(preview.code, preview.out).toBe(0);
     expect(preview.out).toContain('settings.json (user)');
     expect(readFileSync(settingsPath())).toEqual(bytes);
-    okOnWindows('uninstall', '--plugin', 'devflow-ambient', '--yes');
+    ok('uninstall', '--plugin', 'devflow-ambient', '--yes');
     const updated = readMarkedSettings();
     expect(updated.language).toBe('Spanish');
     expect(updated.hooks).toEqual({ UserPromptSubmit: [ownGroup] });
   }, TEST_TIMEOUT_MS);
 
-  it('keeps saved choices in a marked manifest on Windows', () => {
+  it('keeps saved choices in a marked manifest', () => {
     writeFileSync(settingsPath(), '{"language":"Spanish"}');
-    okOnWindows('init', '--recommended', '--plugin', 'bug-analysis', '--security', 'none', '--no-ambient', '--no-curation', '--no-hud');
+    ok('init', '--recommended', '--plugin', 'bug-analysis', '--security', 'none', '--no-ambient', '--no-curation', '--no-hud');
     const manifest = join(home, '.devflow', 'manifest.json');
     const original = JSON.parse(readFileSync(manifest, 'utf8'));
     expect(original.plugins).toContain('devflow-bug-analysis');
@@ -1233,7 +1233,7 @@ describe('settings with a byte-order mark', () => {
     expect(JSON.parse(settings.toString('utf8'))).not.toHaveProperty('statusLine');
     writeFileSync(manifest, `${mark}${readFileSync(manifest, 'utf8')}`);
 
-    okOnWindows('init');
+    ok('init');
 
     const updated = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, ''));
     expect(updated.plugins).toEqual(original.plugins);
@@ -1242,40 +1242,44 @@ describe('settings with a byte-order mark', () => {
     expect(readFileSync(settingsPath())).toEqual(settings);
   }, TEST_TIMEOUT_MS);
 
-  it.each(['{', `${mark}${mark}{}`])('does not report success on Windows for invalid settings: %j', (text) => {
-    okOnWindows('init', '--recommended', '--hud');
+  it.each(['{', `${mark}${mark}{}`])('does not report success for invalid settings: %j', (text) => {
+    ok('init', '--recommended', '--hud');
     writeFileSync(settingsPath(), text);
 
-    const init = onWindows('init', '--recommended');
+    const init = run('init', '--recommended');
     expect(init.code, init.out).toBe(1);
     expect(init.out).not.toMatch(READY);
     expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);
 
-  it('does not report that HUD is disabled when settings have two marks on Windows', () => {
-    okOnWindows('init', '--recommended', '--hud');
+  it('does not report that HUD is disabled when settings have two marks', () => {
+    ok('init', '--recommended', '--hud');
     const text = `${mark}${mark}{}`;
     writeFileSync(settingsPath(), text);
 
-    const hud = onWindows('hud', '--disable');
+    const hud = run('hud', '--disable');
 
     expect(hud.code, hud.out).toBe(1);
     expect(hud.out).not.toMatch(/HUD (already )?disabled/);
     expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);
 
-  it.skipIf(process.platform === 'win32')('keeps marked settings unchanged on macOS and Linux', () => {
-    const text = `${mark}{"language":"Spanish"}\n`;
-    writeFileSync(settingsPath(), text);
-
-    for (const args of [['init', '--recommended'], ['hud', '--disable']]) {
-      const run = devflow(...args);
-      expect(run.code, run.out).toBe(1);
-      expect(run.out).toContain(`${settingsPath()} starts with a byte-order mark.`);
-      expect(run.out).toContain('Save the file as UTF-8 without a byte-order mark, then run the command again.');
-      expect(run.out).toContain('No change was made.');
+  it('keeps one mark and the user keys through each command that changes settings', () => {
+    ok('init', '--recommended');
+    const commands = [
+      ['ambient', '--enable'], ['ambient', '--disable'], ['debug', '--enable'], ['debug', '--disable'],
+      ['flags', '--enable', 'code-mode'], ['flags', '--disable', 'code-mode'],
+      ['security', '--enable', '--user'], ['security', '--disable'], ['proxy', '--disable'],
+      ['hud', '--disable'], ['hud', '--enable'], ['init', '--hud-only'],
+      // Working memory does not run on Windows.
+      ...(system === 'Windows' || process.platform === 'win32' ? [] : [['memory', '--enable'], ['memory', '--disable']]),
+      ['uninstall', '--yes'],
+    ];
+    for (const args of commands) {
+      writeFileSync(settingsPath(), `${mark}${JSON.stringify({ ...JSON.parse(readFileSync(settingsPath(), 'utf8').replace(mark, '')), language: 'Spanish' })}\n`);
+      ok(...args);
+      expect(readMarkedSettings(), args.join(' ')).toMatchObject({ language: 'Spanish' });
     }
-    expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
   }, TEST_TIMEOUT_MS);
 });
 

@@ -8,9 +8,9 @@
  * gate-level-prompts.test.ts, which drives both wizard paths with fake prompts; a
  * spawned child here has no TTY.
  *
- * A manifest that readManifest refuses (a missing required field, a byte-order mark, or text
- * that is not JSON) must never cost the machine level a user chose: init keeps a level it can
- * still read, and says so when it cannot read one.
+ * A manifest that readManifest refuses (a missing required field, or text that is not JSON)
+ * must never cost the machine level a user chose: init keeps a level it can still read, and
+ * says so when it cannot read one.
  *
  * These drive the REAL compiled CLI. Every spawn gets its env from the shared
  * `sandboxEnv(tmpHome)` — an allowlist with HOME pinned to a temp dir — and the
@@ -246,15 +246,16 @@ describe('init over a manifest readManifest refuses', () => {
     expect(runCli(repo, 'gates', '--status').out).toContain('Machine:   full');
   }, MULTI_RUN_TIMEOUT_MS);
 
-  it('a manifest with a leading byte-order mark keeps its stored level on a promptless re-init, and warns', async () => {
+  it('accepts a manifest with one leading byte-order mark: a promptless re-init keeps each choice and does not warn', async () => {
     runInit(repo, '--recommended', '--gate-level', 'full');
+    const before = await readFeatures();
     await writeManifestText('\ufeff' + await editedManifestText(() => undefined));
 
     const out = runInit(repo, '--recommended');
 
-    expect(await readFeatures()).toMatchObject({ gateLevel: 'full' });
-    expect(out).toMatch(/Gate level: full\b/);
-    expect(out.replace(/\s+/g, ' ')).toMatch(KEPT_WARNING);
+    expect(await readFeatures()).toEqual(before);
+    expect(out).toContain('Settings unchanged');
+    expect(out.replace(/\s+/g, ' ')).not.toMatch(KEPT_WARNING);
   }, MULTI_RUN_TIMEOUT_MS);
 
   it('--reset still removes a level stored in a refused manifest, names the level it replaced, and does not claim to keep it', async () => {

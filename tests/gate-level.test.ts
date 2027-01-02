@@ -247,19 +247,15 @@ describe('the file-system functions', () => {
       expect(await readGateManifest(dir)).toEqual({ kind: 'corrupt' });
     });
 
-    it.each([
-      ['win32', 'object'],
-      ['darwin', 'rejected'],
-      ['linux', 'rejected'],
-    ] as const)('reads a manifest with one byte-order mark on %s as %s', async (platform, kind) => {
+    it('reads a manifest with one byte-order mark', async () => {
       const manifest = validManifest({ gateLevel: 'lean' });
       await write('\ufeff' + JSON.stringify(manifest));
-      expect(await readGateManifest(dir, platform)).toEqual({ kind, raw: manifest });
+      expect(await readGateManifest(dir)).toEqual({ kind: 'object', raw: manifest });
     });
 
-    it('rejects a manifest with two byte-order marks on Windows', async () => {
+    it('cannot read a manifest with two byte-order marks', async () => {
       await write('\ufeff\ufeff' + JSON.stringify(validManifest({ gateLevel: 'lean' })));
-      expect(await readGateManifest(dir, 'win32')).toEqual({ kind: 'corrupt' });
+      expect(await readGateManifest(dir)).toEqual({ kind: 'corrupt' });
     });
 
     it('never throws when the file system refuses', async () => {
@@ -300,6 +296,7 @@ describe('the file-system functions', () => {
     it.each<readonly [string, () => string | Buffer]>([
       ['a plain manifest', () => JSON.stringify(validManifest({ gateLevel: 'lean' }))],
       ['a leading BOM', () => Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(validManifest()))])],
+      ['two leading BOMs', () => '\ufeff\ufeff' + JSON.stringify(validManifest())],
       ['a file over the bound', () => JSON.stringify(validManifest({}, { pad: 'x'.repeat(MAX_MANIFEST_BYTES) }))],
       ['unparseable JSON', () => '{'],
       ['bytes that are not UTF-8', () => Buffer.from([0x7b, 0xc3, 0x28, 0x7d])],
