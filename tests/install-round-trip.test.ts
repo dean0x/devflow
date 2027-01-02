@@ -145,8 +145,10 @@ describe('install, second install and uninstall', () => {
     devflowOk('init', '--recommended');
 
     const skills = list('.claude', 'skills');
-    expect(skills).toContain(skillFolderName('git'));
-    expect(readFileSync(join(home, '.claude', 'skills', skillFolderName('git'), 'SKILL.md'), 'utf-8')).toMatch(/^name: (devflow:)?git\r?$/m);
+    const gitFolder = process.platform === 'win32' ? 'devflow.git' : 'devflow:git';
+    expect(skills).toContain(gitFolder);
+    const skill = readFileSync(join(home, '.claude', 'skills', gitFolder, 'SKILL.md'), 'utf-8');
+    expect(skill).toMatch(process.platform === 'win32' ? /^---\r?\nname: devflow:git\r?\n/ : /^name: (devflow:)?git\r?$/m);
     expect(list('.claude', 'commands', 'devflow')).toContain('implement.md');
     expect(list('.claude', 'agents', 'devflow')).toContain('git.md');
 
@@ -155,9 +157,14 @@ describe('install, second install and uninstall', () => {
     runHooks(hooks);
 
     const settings = readFileSync(join(home, '.claude', 'settings.json'), 'utf-8');
+    const { statusLine } = JSON.parse(settings) as { statusLine: { command: string } };
+    const status = spawnSync('bash', ['-c', statusLine.command], {
+      cwd: repo, env: childEnv(), encoding: 'utf8', input: JSON.stringify({ cwd: repo }), timeout: RUN_TIMEOUT_MS,
+    });
+    expect(status.status, status.stderr).toBe(0);
+    const installed = tree(join(home, '.claude'));
     devflowOk('init', '--recommended');
-    expect(list('.claude', 'skills')).toEqual(skills);
-    expect(readFileSync(join(home, '.claude', 'settings.json'), 'utf-8')).toBe(settings);
+    expect(tree(join(home, '.claude'))).toEqual(installed);
 
     const generated = [
       join('agents', 'devflow', 'setup.md'),
@@ -586,10 +593,14 @@ describe('files with a shipped name', () => {
     const original = join(home, '.claude', 'commands', 'devflow', 'implement.md');
     const shipped = readFileSync(original, 'utf-8');
     writeFileSync(original, 'My edit.\n');
+    const skill = join(home, '.claude', 'skills', skillFolderName('git'), 'SKILL.md');
+    const skillText = readFileSync(skill, 'utf8');
+    writeFileSync(skill, skillText.replace(/^name: .*$/m, 'name: changed-name'));
 
     const out = devflowOk('init', '--recommended');
 
     expect(readFileSync(original, 'utf-8')).toBe(shipped);
+    expect(readFileSync(skill, 'utf8')).toBe(skillText);
     expect(list('.devflow', 'install-backups')).toEqual([]);
     expect(out).not.toContain('Backup folder:');
   }, TEST_TIMEOUT_MS);
@@ -718,6 +729,9 @@ describe('an install that stopped in the middle', () => {
     devflowOk('init', '--recommended');
     expect(list('.claude', 'skills')).toContain(skillFolderName('git'));
     expect(list('.devflow')).toContain('manifest.json');
+    const shipped = join(ROOT, 'dist', 'compliance-off', 'agents', 'git.md');
+    expect(readFileSync(join(home, '.claude', 'agents', 'devflow', 'git.md'), 'utf8'))
+      .toBe(installedPromptText(shipped, readFileSync(shipped, 'utf8')));
   }, TEST_TIMEOUT_MS);
 });
 
@@ -999,15 +1013,23 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
     expect(features).toMatchObject({ memory: false, knowledge: false, proxy: false });
     expect(existsSync(join(home, '.devflow', 'archive', 'consent.json'))).toBe(false);
 
+    const queueDir = join(repo, '.devflow', 'memory');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, '.pending-turns.jsonl'), '{"role":"user","content":"waiting"}\n');
+    const saved = tree(home);
+    const queued = tree(queueDir);
     for (const [args, line] of [
       [['proxy', '--enable'], 'External model routing does not work on Windows.'],
       [['memory', '--enable'], 'Working memory does not work on Windows.'],
       [['knowledge', '--enable'], 'The update of feature knowledge does not work on Windows.'],
       [['archive', '--enable'], 'The archive needs macOS or Linux.'],
+      [['security', '--enable', '--managed'], 'Devflow managed settings do not work on Windows.'],
     ] as const) {
       const run = devflow(...args);
       expect(run.code, run.out).toBe(1);
       expect(run.out).toContain(line);
+      expect(tree(home), args.join(' ')).toEqual(saved);
+      expect(tree(queueDir), args.join(' ')).toEqual(queued);
     }
     expect(devflow('safe-delete', '--status').out).toContain('On Windows, safe-delete works only in your own PowerShell 7 terminal.');
     expect(devflow('archive', '--status').out).toContain('The archive needs macOS or Linux.');

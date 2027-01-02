@@ -102,7 +102,9 @@ describe('the helper scripts in the order of the commands', () => {
     const seeded = ok(evidence(`seed --evidence '${file}' --plan '${design}'`));
     expect(seeded).toMatch(/^SEEDED tp:1 sha256:[0-9a-f]{64}$/);
     expect(ok(`node "$HOME/.devflow/scripts/verify-evidence.cjs" render --plan "${file}"`)).toContain('TP-1');
-    expect(ok(`F="$(mktemp -d)/name" && printf 'main\\n' > "$F" && cd "$DEVFLOW_TEST_ROOT" && node "$HOME/.devflow/scripts/resolve-base.cjs" local --name-stdin < "$F"`)).toMatch(/\S/);
+    const main = ok('git rev-parse main');
+    expect(ok(`F="$(mktemp -d)/name" && printf 'main\\n' > "$F" && cd "$DEVFLOW_TEST_ROOT" && node "$HOME/.devflow/scripts/resolve-base.cjs" local --name-stdin < "$F"`))
+      .toBe(`BASE_REF=${main} TIP=origin FETCH=ok REASON=fresh NOTE=none`);
     const digest = seeded.split('sha256:')[1];
     ok(evidence(`claim --evidence '${file}' --head ${head} --tp-sha256 ${digest} TP-1=PASS:0`));
     for (const claim of ['gate', 'TP-1=PASS:0']) {
@@ -147,8 +149,9 @@ describe('the helper scripts in the order of the commands', () => {
     writeFileSync(`${features}/index.md`, '- **names** — x\n');
     writeFileSync(`${features}/names/KNOWLEDGE.md`, '# Names\n\n## Rules\n\n- x\n');
     const installed = (file: string): string => installedPromptText(file, readFileSync(join(ROOT, file), 'utf-8'));
-    const gate = /`(r='\{worktree\}';[^`]+&&)`/.exec(installed('dist/commands/code-review.md'))?.[1] ?? '';
-    expect(bash(`${gate.replace('{worktree}', root)} echo READ`).out).toBe('READ');
+    const gates = [...installed('dist/commands/code-review.md').matchAll(/`(r='\{worktree\}';[^`]+&&)`/g)];
+    expect(gates).toHaveLength(1);
+    expect(bash(`${gates[0][1].replace('{worktree}', root)} echo READ`)).toMatchObject({ code: 0, out: 'READ' });
     const one = /`(r='\{worktree\}';[^`]+&&echo OK)`/.exec(installed('src/assets/skills/apply-feature-knowledge/SKILL.md'))?.[1] ?? '';
     expect(bash(one.replace('{worktree}', root).replaceAll('{slug}', 'names')).out).toBe('OK');
   }, TIMEOUT_MS);
@@ -218,5 +221,38 @@ describe('a path must stay in the checkout', () => {
     }
     // Another letter case names the same folder there. It is refused, because git prints the real one.
     expect(check(good.replace('/repo/', '/REPO/')).code).toBe(2);
+  }, TIMEOUT_MS);
+
+  it('refuses Windows network paths before it opens them', () => {
+    const preload = join(base, 'no-network-path.cjs');
+    writeFileSync(preload, String.raw`
+Object.defineProperty(process, 'platform', { value: 'win32' });
+const fs = require('node:fs');
+for (const name of ['accessSync', 'existsSync', 'lstatSync', 'statSync', 'openSync', 'realpathSync', 'readdirSync', 'readFileSync', 'writeFileSync', 'mkdirSync']) {
+  const guard = read => (file, ...args) => {
+    if (typeof file === 'string' && /^[\\/]{2}/.test(file)) process.exit(42);
+    return read(file, ...args);
+  };
+  const original = fs[name];
+  fs[name] = guard(original);
+  if (original.native) fs[name].native = guard(original.native);
+}`);
+    for (const [script, args, usage] of [
+      ['plan-files', ['check'], 'usage: node plan-files.cjs'],
+      ['verify-evidence', ['seed', '--no-plan', '--evidence'], 'Usage: node verify-evidence.cjs'],
+      ['resolve-root', [], 'Usage: node resolve-root.cjs'],
+      ['resolve-settings', [], 'Usage: node resolve-settings.cjs'],
+    ] as const) {
+      for (const prefix of ['//', '\\\\', '/\\', '\\/']) {
+        const path = `${prefix}localhost/share/example.md`;
+        const run = spawnSync(process.execPath, ['--require', preload, join(SCRIPTS, `${script}.cjs`), ...args, path], {
+          cwd: root, env: sandboxEnv(home), encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL',
+        });
+        expect(run.status, `${script} ${path}: ${run.stderr}`).toBe(1);
+        if (script === 'resolve-settings') expect(run.stdout).toContain('MEMORY=off CURATION=off KNOWLEDGE=off');
+        else expect(run.stdout).toBe('');
+        expect(run.stderr).toContain(usage);
+      }
+    }
   }, TIMEOUT_MS);
 });

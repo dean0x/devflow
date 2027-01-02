@@ -313,6 +313,7 @@ describe('skill folder names', () => {
       expect(skillFolderName(name, 'win32')).not.toMatch(REFUSED_ON_WINDOWS);
     }
     expect(skillFolderName('devflow:security', 'win32')).toBe('devflow.security');
+    expect(skillFolderName('git', 'win32')).toBe('devflow.git');
   });
 
   it.each(['win32', 'darwin'] as const)('reads the skill name back from its folder on %s', (platform) => {
@@ -331,6 +332,7 @@ describe('prompt text on Windows', () => {
   const windows = (file: string, text: string, skillName?: string): string => installedPromptText(file, text, 'win32', skillName);
 
   it('leaves no folder path with a colon, and no line that refuses a drive letter', () => {
+    expect(windows('prompt.md', 'Read skills/devflow:git/SKILL.md.')).toBe('Read skills/devflow.git/SKILL.md.');
     expect(shipped.filter(file => readFileSync(file, 'utf-8').includes('skills/devflow:')).length).toBeGreaterThan(10);
     for (const file of shipped) {
       const text = windows(file, readFileSync(file, 'utf-8'));
