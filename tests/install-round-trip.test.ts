@@ -396,11 +396,12 @@ fs.unlink = async file => {
 
 it.runIf(process.platform === 'win32')('keeps foreign quoted commands in settings', () => {
   const settings = join(home, '.claude', 'settings.json');
-  const command = (root: string, file: string) => `bash "${join(root, '.devflow', 'scripts', file).replaceAll('\\', '/')}"`;
+  const command = (root: string, file: string) => `bash "${join(root, 'scripts', file).replaceAll('\\', '/')}"`;
   const hook = (root: string) => ({ type: 'command', command: `${command(root, 'hooks/run-hook')} preamble` });
   const statusLine = { type: 'command', command: command(repo, 'hud.sh') };
+  const hooks = [hook(join(home, '.devflow')), hook(join(repo, '.devflow')), hook(repo)];
   mkdirSync(dirname(settings), { recursive: true });
-  writeFileSync(settings, JSON.stringify({ statusLine, hooks: { UserPromptSubmit: [{ hooks: [hook(home), hook(repo)] }] } }));
+  writeFileSync(settings, JSON.stringify({ statusLine, hooks: { UserPromptSubmit: [{ hooks }] } }));
   devflowOk('uninstall', '--scope', 'user', '--yes');
   expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ statusLine, hooks: { UserPromptSubmit: [{ hooks: [hook(repo)] }] } });
 }, TEST_TIMEOUT_MS);

@@ -64,7 +64,7 @@ export function runHookCommand(devflowDir: string, marker: string): string {
 }
 
 /**
- * A quoted Windows command must match the full script path and arguments.
+ * Quoted Windows commands need exact arguments and a script path under this install or a prior `.devflow` root.
  * Older command forms keep their suffix match so uninstall can remove old installs.
  */
 export function matchesScriptCommand(
@@ -77,13 +77,15 @@ export function matchesScriptCommand(
     if (quoted === null) return false;
     const file = quoted[1].replace(/\\(["$`])/g, '$1').replaceAll('\\', '/').toLowerCase();
     const folder = (devflowDir ?? getDevFlowDirectory()).replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
-    if (file.split('/').includes('..')) return false;
+    const parts = file.split('/');
+    if (parts.includes('..')) return false;
+    const priorRoot = path.win32.isAbsolute(file) && parts.filter(part => part === '.devflow').length === 1;
     const args = text.slice(quoted[0].length);
     return suffixes.some(suffix => {
       const [script] = suffix.split(' ', 1);
-      // The legacy HUD suffix includes the root name. Use the actual root here.
-      const relative = script.replace(/^\/\.devflow(?=\/scripts\/)/, '');
-      return file === `${folder}${relative.toLowerCase()}` && args === suffix.slice(script.length);
+      const relative = script.replace(/^\/\.devflow(?=\/scripts\/)/, '').toLowerCase();
+      return args === suffix.slice(script.length) &&
+        (file === `${folder}${relative}` || (priorRoot && file.endsWith(`/.devflow${relative}`)));
     });
   }
   const bare = normalizeScriptCommand(text, platform);
@@ -100,7 +102,7 @@ export function endsWithAny(suffixes: readonly string[], platform = process.plat
  * D-EXACT-HOOK-OWNER: a hook is devflow's when its command ENDS in
  * `/scripts/hooks/run-hook <marker>` for one of `markers`, or in one of the
  * module's named `legacySuffixes` (such as `/scripts/hooks/session-start-memory.sh`).
- * The quoted Windows form must match the full script path and arguments. It is never
+ * The quoted Windows form uses the path and argument checks above. A command is never
  * devflow's because it merely CONTAINS a marker word: a user's `~/bin/memory-worker`,
  * `echo capture-turn` or `/opt/tools/run-hook preamble` is theirs
  * (remove only what devflow can prove it wrote). Removal goes through `removeHooks`,

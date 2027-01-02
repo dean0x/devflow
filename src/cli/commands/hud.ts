@@ -110,7 +110,7 @@ const DEVFLOW_STATUSLINE_SUFFIXES = [
  * are still recognised. A bare `statusline.sh` (the Claude Code docs' own example,
  * `~/.claude/statusline.sh`) or a path that merely contains a `devflow` segment is
  * the user's (remove or replace only what devflow provably wrote).
- * A quoted Windows command must match the full script path and have no arguments.
+ * A quoted Windows command uses the path check in `matchesScriptCommand` and has no arguments.
  * A hand-edited command that is not a string is the user's.
  *
  * Every caller converges through this one predicate: `addHudStatusLine` (init's
