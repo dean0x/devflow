@@ -1,5 +1,5 @@
 import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,6 +50,45 @@ function snapshot(version: string) {
   const dir = join(archive, version);
   return Object.fromEntries(readdirSync(dir).map(name => [name, readFileSync(join(dir, name), 'utf8')]));
 }
+
+const windows = { platform: 'win32', nodeVersion: '24.0.0' };
+
+describe('archive versions on Windows', () => {
+  it('accepts Git Bash paths only on Windows', () => {
+    const { gitPathToNative } = createRequire(import.meta.url)('../../src/assets/scripts/lib/archive-runtime.cjs');
+    expect(gitPathToNative('/c/example/.git', 'win32')).toBe('c:\\example\\.git');
+    expect(gitPathToNative('C:/example/.git', 'win32')).toBe('C:\\example\\.git');
+    expect(gitPathToNative('/c/example/.git', 'darwin')).toBe('/c/example/.git');
+  });
+
+  it.each([
+    [undefined, false], ['unknown', false], ['0.6.00', false], ['0.6.0-beta.01', false],
+    ['0.5.9', false], ['0.6.0-alpha.9', false], ['0.6.0-beta', false], ['0.6.0-beta.0.99', false],
+    ['0.6.0-beta.1', true], ['0.6.0-beta.2', true], ['0.6.0-beta.1+build.7', true],
+    ['0.6.0-beta.z', true], ['0.6.0', true], ['0.10.0', true], ['1.0.0', true],
+  ])('accepts %s only if its version supports Windows', (version, accepted) => {
+    const loaded = loadArchiveRuntime();
+    if (!loaded.ok) throw new Error('Cannot load archive runtime');
+    expect(loaded.value.checkArchivePlatform(version, windows).ok).toBe(accepted);
+  });
+
+  it('refuses an old Node version before it checks the archive version', () => {
+    const loaded = loadArchiveRuntime();
+    if (!loaded.ok) throw new Error('Cannot load archive runtime');
+    expect(loaded.value.checkArchivePlatform(undefined, { ...windows, nodeVersion: '22.21.0' }))
+      .toEqual({ ok: false, error: 'UNSUPPORTED_NODE' });
+  });
+
+  it.each([['0.5.9', false], ['0.6.0-beta.1', true]])('checks the installed bundle version %s', (version, accepted) => {
+    const loaded = loadArchiveRuntime();
+    if (!loaded.ok) throw new Error('Cannot load archive runtime');
+    const target = join(archive, version);
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, 'package.json'), '{"type":"module"}');
+    writeFileSync(join(target, 'bin.js'), '');
+    expect(loaded.value.checkInstalledArchive(devflow, version, windows).ok).toBe(accepted);
+  });
+});
 
 const supported = process.platform === 'darwin' || process.platform === 'linux';
 describe.skipIf(!supported)('archive bundle', () => {

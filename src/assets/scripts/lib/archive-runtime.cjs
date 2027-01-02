@@ -1,27 +1,45 @@
 'use strict';
 
 const { lstatSync } = require('node:fs');
-const { join } = require('node:path');
+const { join, win32 } = require('node:path');
 
 const IF_ABSENT = { throwIfNoEntry: false };
-const VERSION = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?![\s\S])/u;
+const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?![\s\S])/u;
 const NODE_VERSION = /^(\d+)\.(\d+)\.\d+(?![\s\S])/u;
 
 function isArchiveVersion(value) {
   return typeof value === 'string' && value.length <= 128 && VERSION.test(value);
 }
 
-function checkArchivePlatform(runtime = { platform: process.platform, nodeVersion: process.versions.node }) {
-  if (runtime.platform !== 'darwin' && runtime.platform !== 'linux') return { ok: false, error: 'UNSUPPORTED_PLATFORM' };
+const MIN_WINDOWS_VERSION = '0.6.0-beta.1';
+const [, minMajor, minMinor, minPatch, minPre] = VERSION.exec(MIN_WINDOWS_VERSION);
+const [minTag, minRevision] = minPre.split('.');
+function supportsWindows(version) {
+  if (!isArchiveVersion(version)) return false;
+  const [, major, minor, patch, pre] = VERSION.exec(version);
+  const parts = pre?.split('.') ?? [];
+  if ([major, minor, patch, ...parts].some(part => /^0\d+$/u.test(part))) return false;
+  const diff = Number(major) - Number(minMajor) || Number(minor) - Number(minMinor) || Number(patch) - Number(minPatch);
+  if (diff !== 0 || pre === undefined) return diff >= 0;
+  const [tag, revision] = parts;
+  if (tag !== minTag) return !/^\d+$/u.test(tag) && tag > minTag;
+  return revision !== undefined && (!/^\d+$/u.test(revision) || Number(revision) >= Number(minRevision));
+}
+
+const isWindows = (platform = process.platform) => platform === 'win32';
+function checkArchivePlatform(version, runtime = { platform: process.platform, nodeVersion: process.versions.node }) {
+  const windows = isWindows(runtime.platform);
+  if (!windows && runtime.platform !== 'darwin' && runtime.platform !== 'linux') return { ok: false, error: 'UNSUPPORTED_PLATFORM' };
   const node = NODE_VERSION.exec(runtime.nodeVersion);
   if (node === null || Number(node[1]) < 22 || (Number(node[1]) === 22 && Number(node[2]) < 22)) {
     return { ok: false, error: 'UNSUPPORTED_NODE' };
   }
+  if (windows && !supportsWindows(version)) return { ok: false, error: 'UNSUPPORTED_PLATFORM' };
   return { ok: true, value: undefined };
 }
 
-function checkArchiveRuntime(binPath, runtime) {
-  const platform = checkArchivePlatform(runtime);
+function checkArchiveRuntime(binPath, runtime, version) {
+  const platform = checkArchivePlatform(version, runtime);
   if (!platform.ok) return platform;
   try {
     if (binPath !== undefined && lstatSync(binPath, IF_ABSENT)?.isFile()) return { ok: true, value: binPath };
@@ -50,9 +68,26 @@ function inspectBundlePath(devflowDir, version) {
   }
 }
 
-function checkInstalledArchive(devflowDir, version) {
+function checkInstalledArchive(devflowDir, version, runtime) {
   const found = inspectBundlePath(devflowDir, version);
-  return found.ok ? checkArchiveRuntime(found.value) : found;
+  return found.ok ? checkArchiveRuntime(found.value, runtime, version) : found;
 }
 
-module.exports = { isArchiveVersion, checkArchivePlatform, checkArchiveRuntime, inspectBundlePath, checkInstalledArchive };
+const hasOwner = stat => stat.uid === process.getuid?.();
+const isPrivateDirectory = stat => stat.isDirectory() && (isWindows() || (hasOwner(stat) && (stat.mode & 0o7777) === 0o700));
+const isPrivateFile = stat => stat.isFile() && (isWindows() ? stat.nlink === 1n : hasOwner(stat) && stat.nlink === 1 && (stat.mode & 0o7777) === 0o600);
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
+function whileBusy(run) {
+  if (!isWindows()) return run();
+  let remaining = 500;
+  for (let delay = 5; remaining > 0; delay = Math.min(2 * delay, 50)) {
+    try { return run(); } catch (error) { if (!['EPERM', 'EBUSY', 'EACCES'].includes(error?.code)) throw error; }
+    const pause = Math.min(delay, remaining);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+    remaining -= pause;
+  }
+  return run();
+}
+const gitPathToNative = (path, platform) => isWindows(platform) ? win32.normalize(path.replace(/^\/([a-z])(?:\/|$)/iu, '$1:/')) : path;
+module.exports = { isArchiveVersion, checkArchivePlatform, checkArchiveRuntime, inspectBundlePath, checkInstalledArchive,
+  isWindows, isPrivateDirectory, isPrivateFile, sameFile, whileBusy, gitPathToNative };

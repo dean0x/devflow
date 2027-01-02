@@ -146,11 +146,13 @@ export function archiveStanding(ctx: ArchiveContext, cwd: string): ArchiveStandi
   const policy = ctx.setup.readArchiveProjectPolicy(project.value);
   if (!policy.ok) return 'unknown';
   if (policy.value === 'forbidden') return 'forbidden';
-  if (!ctx.runtime.checkArchivePlatform().ok) return 'unknown';
+  const platform = ctx.runtime.checkArchivePlatform();
+  if (!platform.ok && (platform.error !== 'UNSUPPORTED_PLATFORM' || !ctx.runtime.isWindows())) return 'unknown';
   const selected = ctx.consent.readConsent(ctx.dir);
   // An invalid file reads as no consent, and a new yes replaces it.
-  if (!selected.ok || selected.value.kind !== 'valid') return 'off';
+  if (!selected.ok || selected.value.kind !== 'valid') return platform.ok ? 'off' : 'unknown';
   const { consent } = selected.value;
+  if (!platform.ok && !ctx.runtime.checkArchivePlatform(consent.bundle).ok) return 'unknown';
   const { key } = project.value;
   if (!Object.hasOwn(consent.projects, key)) return consent.all ? 'on' : 'off';
   if (consent.projects[key]?.state === 'no') return 'no';

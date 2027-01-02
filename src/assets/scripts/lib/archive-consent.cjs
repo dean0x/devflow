@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const { isUtf8 } = require('node:buffer');
 const { isAbsolute, join, normalize } = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
+const { isWindows, isPrivateDirectory, isPrivateFile, sameFile, whileBusy } = require('./archive-runtime.cjs');
 
 const MAX_BYTES = 256 * 1024;
 const MAX_GRANT_BYTES = MAX_BYTES - 16 * 1024; // Keep room for an off: each project can add one byte.
@@ -65,30 +66,42 @@ function parseBytes(bytes) {
 }
 
 function privateDirectory(stat) {
-  return stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o7777) === 0o700;
+  return isPrivateDirectory(stat);
 }
 
 function privateFile(stat) {
-  return stat.isFile() && stat.uid === process.getuid?.() && stat.nlink === 1 && (stat.mode & 0o7777) === 0o600;
+  return isPrivateFile(stat);
+}
+
+const ifPresent = () => ({ throwIfNoEntry: false, bigint: isWindows() });
+const fileStamp = stat => stat && [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs];
+function sameArchiveDirectory(devflowDir, parent) {
+  const folder = fs.lstatSync(join(devflowDir, 'archive'), { bigint: true });
+  return folder.isDirectory() && sameFile(parent, folder) && fs.lstatSync(devflowDir).isDirectory();
 }
 
 function readConsent(devflowDir) {
   try {
     if (fs.lstatSync(devflowDir, { throwIfNoEntry: false })?.isSymbolicLink()) return invalid;
-    const parent = fs.lstatSync(join(devflowDir, 'archive'), { throwIfNoEntry: false });
+    const parent = fs.lstatSync(join(devflowDir, 'archive'), ifPresent());
     if (parent === undefined) return missing;
     if (!privateDirectory(parent)) return invalid;
     const path = consentPath(devflowDir);
-    const before = fs.lstatSync(path, { throwIfNoEntry: false });
+    const before = fs.lstatSync(path, ifPresent());
     if (before === undefined) return missing;
     if (!privateFile(before) || before.size > MAX_BYTES) return invalid;
+    const windows = isWindows();
     const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     try {
-      const stat = fs.fstatSync(fd);
-      if (!privateFile(stat) || stat.dev !== before.dev || stat.ino !== before.ino || stat.size > MAX_BYTES) return invalid;
-      const bytes = Buffer.alloc(stat.size + 1);
-      if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== stat.size) return invalid;
-      return parseBytes(bytes.subarray(0, stat.size));
+      const stat = windows ? fs.fstatSync(fd, { bigint: true }) : fs.fstatSync(fd);
+      if (!privateFile(stat) || !sameFile(stat, before) || stat.size > MAX_BYTES) return invalid;
+      const current = windows ? fs.lstatSync(path, { bigint: true }) : before;
+      if (windows && (!privateFile(current) || !sameFile(stat, current) || current.size !== stat.size ||
+          !sameArchiveDirectory(devflowDir, parent))) return invalid;
+      const size = Number(stat.size);
+      const bytes = Buffer.alloc(size + 1);
+      if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== size) return invalid;
+      return parseBytes(bytes.subarray(0, size));
     } finally {
       fs.closeSync(fd);
     }
@@ -122,22 +135,28 @@ function acquireConsentLock(devflowDir) {
   const dir = join(devflowDir, 'archive');
   const lock = join(dir, 'consent.lock');
   try {
-    if (!fs.lstatSync(devflowDir).isDirectory() || !privateDirectory(fs.lstatSync(dir))) return invalid;
+    const windowsStats = isWindows() ? { bigint: true } : undefined;
+    if (!fs.lstatSync(devflowDir).isDirectory()) return invalid;
+    const parent = fs.lstatSync(dir, windowsStats);
+    if (!privateDirectory(parent)) return invalid;
     const { acquireMkdirLock, releaseLock } = require('../hooks/lib/mkdir-lock.cjs');
     if (!acquireMkdirLock(lock, 2000)) return { ok: false, error: 'LOCK_BUSY' };
     const fd = fs.openSync(lock, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
     function stillHeld() {
       try {
-        const held = fs.fstatSync(fd);
-        const current = fs.lstatSync(lock);
-        return current.dev === held.dev && current.ino === held.ino;
+        const held = fs.fstatSync(fd, windowsStats);
+        const current = fs.lstatSync(lock, windowsStats);
+        return sameFile(current, held) && (!windowsStats ||
+          (held.isDirectory() && current.isDirectory() && sameArchiveDirectory(devflowDir, parent)));
       } catch {
         return false;
       }
     }
     function release() {
-      if (stillHeld()) releaseLock(lock);
-      fs.closeSync(fd);
+      const held = stillHeld();
+      if (windowsStats) fs.closeSync(fd);
+      if (held) releaseLock(lock);
+      if (!windowsStats) fs.closeSync(fd);
     }
     return { ok: true, value: { stillHeld, release } };
   } catch {
@@ -151,26 +170,33 @@ function publish(devflowDir, consent, stillHeld, previous, maxBytes) {
   if (Buffer.byteLength(text) > maxBytes) return { ok: false, error: 'INVALID_CHANGE' };
   const path = consentPath(devflowDir);
   const temp = `${path}.${defaults.randomId()}.tmp`;
+  const windows = isWindows();
   const fd = fs.openSync(temp, 'wx', 0o600);
+  const clear = () => whileBusy(() => fs.unlinkSync(temp));
   try {
     try {
-      fs.fchmodSync(fd, 0o600);
+      if (!windows) fs.fchmodSync(fd, 0o600);
       fs.writeFileSync(fd, text);
     } finally {
       fs.closeSync(fd);
     }
-    // A manual edit or removal does not take our lock.
-    const same = isDeepStrictEqual(readConsent(devflowDir), previous);
-    if (!same || !stillHeld()) {
-      fs.unlinkSync(temp);
-      return { ok: false, error: same ? 'LOCK_BUSY' : 'CONSENT_CHANGED' };
-    }
-    fs.renameSync(temp, path);
+    const before = windows ? fileStamp(fs.lstatSync(path, ifPresent())) : undefined;
+    const result = whileBusy(() => {
+      // A manual edit or removal does not take our lock.
+      const same = isDeepStrictEqual(readConsent(devflowDir), previous);
+      const current = windows ? fs.lstatSync(path, ifPresent()) : undefined;
+      if (!same || !isDeepStrictEqual(before, fileStamp(current))) return { ok: false, error: 'CONSENT_CHANGED' };
+      if (!stillHeld()) return { ok: false, error: 'LOCK_BUSY' };
+      if (current !== undefined && !privateFile(current)) return invalid;
+      fs.renameSync(temp, path);
+      return null;
+    });
+    if (result !== null) clear();
+    return result;
   } catch {
-    try { fs.unlinkSync(temp); } catch { /* The consent file was not replaced. */ }
+    try { clear(); } catch { /* The consent file was not replaced. */ }
     return { ok: false, error: 'WRITE_FAILED' };
   }
-  return null;
 }
 
 function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES) {

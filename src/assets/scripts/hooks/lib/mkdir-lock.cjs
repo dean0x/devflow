@@ -66,8 +66,8 @@ function acquireMkdirLock(lockDir, timeoutMs = 30000, staleMs = 60000) {
       fs.mkdirSync(lockDir, { recursive: false });
       return true;
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      try {
+      if (err.code !== 'EEXIST' && (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code))) throw err;
+      if (err.code === 'EEXIST') try {
         const stat = fs.statSync(lockDir);
         const age = Date.now() - stat.mtimeMs;
         if (age > staleMs && breakStaleLock(lockDir)) continue;

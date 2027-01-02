@@ -63,6 +63,92 @@ function ready(child: ReturnType<typeof writer>['child']) {
   });
 }
 
+function withWindows<T>(run: () => T): T {
+  const platform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  try { return run(); } finally { Object.defineProperty(process, 'platform', { value: platform }); }
+}
+
+function busyError(code: string) {
+  return Object.assign(new Error('File is busy'), { code });
+}
+
+describe.skipIf(process.platform === 'win32')('archive consent on a Windows platform', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('refuses a different open file even when its file number differs by one above 2^53', () => {
+    put(JSON.stringify(model));
+    const lstat = fs.lstatSync;
+    const fstat = fs.fstatSync;
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((path: fs.PathLike, opts?: fs.StatSyncOptions) => {
+      const stat = lstat(path, opts);
+      return path === file && stat ? Object.assign(stat, { ino: typeof stat.ino === 'bigint' ? 2n ** 53n : 2 ** 53 }) : stat;
+    }) as typeof fs.lstatSync);
+    vi.spyOn(fs, 'fstatSync').mockImplementation(((fd: number, opts?: { bigint?: boolean }) => {
+      const stat = fstat(fd, opts);
+      return Object.assign(stat, { ino: opts?.bigint ? 2n ** 53n + 1n : 2 ** 53 });
+    }) as typeof fs.fstatSync);
+    expect(withWindows(() => consent().readConsent(root))).toEqual({ ok: false, error: 'INVALID_CONSENT' });
+  });
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('saves consent after a temporary %s', code => {
+    put(JSON.stringify(model));
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw busyError(code); });
+    expect(withWindows(() => consent().machineOff(root)).ok).toBe(true);
+    expect(rename).toHaveBeenCalledTimes(2);
+    expect(saved().all).toBe(false);
+    expect(fs.readdirSync(dir)).toEqual(['consent.json']);
+  });
+
+  it('stops after the wait limit and keeps the prior consent', () => {
+    put(JSON.stringify(model));
+    const waits = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw busyError('EBUSY'); });
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'WRITE_FAILED' });
+    const delays = waits.mock.calls.map(call => call[3] ?? 0);
+    expect(delays.slice(0, 5)).toEqual([5, 10, 20, 40, 50]);
+    expect(Math.max(...delays)).toBe(50);
+    expect(delays.reduce((sum, ms) => sum + ms, 0)).toBe(500);
+    expect(saved()).toEqual(model);
+    expect(fs.readdirSync(dir)).toEqual(['consent.json']);
+  });
+
+  it('keeps a manual edit that arrives in the wait', () => {
+    put(JSON.stringify(model));
+    const manual = { ...model, bundle: '0.6.0' };
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw busyError('EPERM'); });
+    vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      writeFileSync(file, JSON.stringify(manual));
+      return 'timed-out';
+    });
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(saved()).toEqual(manual);
+    expect(fs.readdirSync(dir)).toEqual(['consent.json']);
+  });
+
+  it('keeps a replacement consent file with the same contents', () => {
+    put(JSON.stringify(model));
+    const other = join(root, 'replacement.json');
+    writeFileSync(other, JSON.stringify(model), { mode: 0o600 });
+    const rename = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw busyError('EPERM'); });
+    vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+      rename(other, file);
+      return 'timed-out';
+    });
+    expect(withWindows(() => consent().machineOff(root))).toEqual({ ok: false, error: 'CONSENT_CHANGED' });
+    expect(saved()).toEqual(model);
+  });
+
+  it('tries a busy replace only once on this system', () => {
+    put(JSON.stringify(model));
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw busyError('EACCES'); });
+    expect(consent().machineOff(root)).toEqual({ ok: false, error: 'WRITE_FAILED' });
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(saved()).toEqual(model);
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('archive consent', () => {
   it('distinguishes absent and valid files, and accepts future times as file data', () => {
     expect(consent().readConsent(root)).toEqual({ ok: true, value: { kind: 'missing' } });

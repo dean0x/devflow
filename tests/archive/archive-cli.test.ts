@@ -183,13 +183,13 @@ function writePackage(version: string): void {
   writeFileSync(join(pkg, 'dist', 'bin.js'), FAKE_BIN);
 }
 
-function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string } = {}) {
+function run(args: string[], opts: { cwd?: string; mode?: string; input?: string; terminal?: boolean; path?: string; xdgConfigHome?: string; runtime?: string; noPackage?: boolean } = {}) {
   const terminal = opts.terminal ? ['--import', join(root, 'terminal.mjs')] : [];
   const preload = fileURLToPath(new URL('./archive-cli-preload.mjs', import.meta.url));
   const result = spawnSync(process.execPath, ['--import', preload, ...terminal, requireBuiltCli(), ...args], {
     cwd: opts.cwd ?? repo,
     env: sandboxEnv(home, {
-      TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' ? '' : join(modules, '@dean0x', 'archive', 'package.json'),
+      TEST_ARCHIVE_MANIFEST: opts.runtime === 'missing' || opts.noPackage ? '' : join(modules, '@dean0x', 'archive', 'package.json'),
       TEST_ARCHIVE_RUNTIME: opts.runtime ?? '',
       FAKE_ARCHIVE_MODE: opts.mode ?? '',
       PATH: opts.path ?? '/usr/bin:/bin',
@@ -291,10 +291,19 @@ describe.skipIf(!supported)('devflow archive', { timeout: SUBPROCESS_TIMEOUT_MS 
     ['old-node', 'The archive needs Node 22.22 or later.'],
     ['missing', 'The archive package is not available.'],
   ])('leaves the archive off on %s', (runtime, reason) => {
+    if (runtime === 'windows') writePackage('0.5.9');
     for (const flags of [['--enable'], yes]) {
       expect(archiveWith(flags, { runtime })).toEqual({ status: 1, stdout: '', stderr: `${reason}\n` });
       expect(existsSync(consentFile)).toBe(false);
     }
+    expect(calls()).toEqual([]);
+  });
+
+  it('keeps the archive off on Windows without the package', () => {
+    expect(archiveWith(['--enable'], { runtime: 'windows', noPackage: true })).toEqual({
+      status: 1, stdout: '', stderr: 'The archive needs macOS or Linux.\n',
+    });
+    expect(existsSync(consentFile)).toBe(false);
     expect(calls()).toEqual([]);
   });
 
