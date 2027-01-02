@@ -1,3 +1,4 @@
+import { jsonFileText } from '../../core/fs-atomic.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { homedir } from 'node:os';
@@ -32,7 +33,7 @@ function countFromSettings(settingsPath: string): {
   hooks: number;
 } {
   try {
-    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) as Record<string, unknown>;
+    const settings = JSON.parse(jsonFileText(fs.readFileSync(settingsPath, 'utf-8'))) as Record<string, unknown>;
     const mcpServers = settings.mcpServers
       ? Object.keys(settings.mcpServers as Record<string, unknown>).length
       : 0;

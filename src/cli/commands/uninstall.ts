@@ -55,7 +55,7 @@ import { hooksOf, normalizeScriptCommand, type HookMatcher, type Settings } from
 import { allProfilePaths } from '../../core/safe-delete.js';
 import { isAlreadyInstalled, removeSafeDelete } from '../../core/safe-delete-install.js';
 import { removeManagedSettings, stripUserDenyList, detectDenyState, DEVFLOW_HISTORICAL_DENY, DEVFLOW_TRACKED_PATHS } from '../../targets/claude-code/post-install.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { jsonFileText, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { stripFlags } from '../../core/flags.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
 import { getPackageRoot, isContainedIn } from '../../core/paths.js';
@@ -1737,7 +1737,7 @@ async function removeScopeSettings(
     p.log.warn(`Could not read settings.json (${scope}).`);
     return false;
   }
-  const original = read.bytes.toString('utf8');
+  const original = jsonFileText(read.bytes.toString('utf8'));
   try {
     const { devflowDir } = paths;
     const state = mode === 'full' && await mayChange(path.join(devflowDir, 'proxy.json')) && await proxyJsonExists(devflowDir)
@@ -2513,7 +2513,7 @@ export async function runCleanupPhase(opts: {
   // Detect what's installed
   const userSettingsPathForSecurity = path.join(getClaudeDirectory(), 'settings.json');
   const userSettings = await readRegularFileBytes(userSettingsPathForSecurity, MAX_PREFLIGHT_FILE_BYTES);
-  const userSettingsJsonForSecurity = userSettings.ok ? userSettings.bytes.toString('utf8') : null;
+  const userSettingsJsonForSecurity = userSettings.ok ? jsonFileText(userSettings.bytes.toString('utf8')) : null;
 
   let managedExistsForSecurity = false;
   let managedContentForSecurity: string | null = null;
@@ -2607,7 +2607,7 @@ async function removeConfirmedUserDenyList(settingsPath: string, preview: string
     const current = await readRegularFileBytes(settingsPath, MAX_PREFLIGHT_FILE_BYTES);
     const marker = peekDoctorMarker(devflowDir);
     if (marker === 'unknown') return 'unknown';
-    if (!current.ok || current.bytes.toString('utf8') !== preview || marker !== 'free') return 'refused';
+    if (!current.ok || jsonFileText(current.bytes.toString('utf8')) !== preview || marker !== 'free') return 'refused';
     const { json, removed } = stripUserDenyList(preview, DEVFLOW_HISTORICAL_DENY);
     if (!handle.stillHeld()) return 'refused';
     await writeSettingsFileAtomic(settingsPath, json);

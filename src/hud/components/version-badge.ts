@@ -1,3 +1,4 @@
+import { jsonFileText } from '../../core/fs-atomic.js';
 import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -32,7 +33,7 @@ function getCurrentVersion(devflowDir: string): string | null {
   // Try manifest.json first (most reliable for installed version)
   try {
     const manifestPath = path.join(devflowDir, 'manifest.json');
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as Record<string, unknown>;
+    const manifest = JSON.parse(jsonFileText(fs.readFileSync(manifestPath, 'utf-8'))) as Record<string, unknown>;
     if (typeof manifest.version === 'string') return manifest.version;
   } catch {
     // Fall through

@@ -619,9 +619,13 @@ describe('an install that stopped in the middle', () => {
 
     const failed = devflow('init', '--recommended');
     expect(failed.code, failed.out).toBe(1);
-    expect(failed.out).toContain('The install is not complete.');
-    expect(failed.out).toContain('npx devflow-kit init');
-    expect(failed.out).toContain('npx devflow-kit uninstall');
+    if (process.platform === 'win32') {
+      expect(failed.out).toContain('The install is not complete.');
+      expect(failed.out).toContain('npx devflow-kit init');
+      expect(failed.out).toContain('npx devflow-kit uninstall');
+    } else {
+      expect(failed.out).not.toContain('The install is not complete.');
+    }
 
     rmSync(blocker);
     devflowOk('init', '--recommended');
@@ -656,6 +660,95 @@ it.each(['flag', 'manifest', 'saved choices'])('uses user settings for a managed
   expect(JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf-8')).permissions.deny).not.toHaveLength(0);
   expect(existsSync(join(home, 'managed-settings.json'))).toBe(false);
 }, TEST_TIMEOUT_MS);
+
+describe('settings with a byte-order mark', () => {
+  const mark = '\uFEFF';
+  const settingsPath = () => join(home, '.claude', 'settings.json');
+  const onWindows = (...args: string[]) => runDevflow(args, process.platform === 'win32' ? undefined : windowsPreload());
+  const okOnWindows = (...args: string[]) => {
+    const result = onWindows(...args);
+    expect(result.code, result.out).toBe(0);
+  };
+  const readMarkedSettings = () => {
+    const bytes = readFileSync(settingsPath());
+    expect(bytes.subarray(0, 3)).toEqual(Buffer.from(mark));
+    return JSON.parse(bytes.subarray(3).toString('utf8'));
+  };
+
+  it('keeps one mark and user keys through init and HUD on Windows', () => {
+    writeFileSync(settingsPath(), `${mark}{"language":"Spanish"}\n`);
+    okOnWindows('init', '--recommended', '--no-hud');
+    const original = readMarkedSettings();
+    expect(original.language).toBe('Spanish');
+    expect(original.hooks).toBeDefined();
+
+    const bytes = readFileSync(settingsPath());
+    okOnWindows('init', '--recommended', '--no-hud');
+    expect(readFileSync(settingsPath())).toEqual(bytes);
+
+    okOnWindows('hud', '--enable');
+    expect(readMarkedSettings()).toMatchObject({ language: 'Spanish', statusLine: { type: 'command' } });
+    okOnWindows('hud', '--disable');
+    expect(readMarkedSettings()).toEqual(original);
+  }, TEST_TIMEOUT_MS);
+
+  it('previews and removes one plugin hook from marked settings on Windows', () => {
+    okOnWindows('init', '--recommended', '--ambient');
+    const original = { ...JSON.parse(readFileSync(settingsPath(), 'utf8')), language: 'Spanish' };
+    writeFileSync(settingsPath(), `${mark}${JSON.stringify(original)}\n`);
+
+    const preview = onWindows('uninstall', '--plugin', 'devflow-ambient', '--dry-run');
+    expect(preview.code, preview.out).toBe(0);
+    expect(preview.out).toContain('settings.json (user)');
+    expect(readMarkedSettings()).toEqual(original);
+    okOnWindows('uninstall', '--plugin', 'devflow-ambient', '--yes');
+    const updated = readMarkedSettings();
+    expect(updated.language).toBe('Spanish');
+    expect(updated.hooks).not.toEqual(original.hooks);
+  }, TEST_TIMEOUT_MS);
+
+  it('keeps saved choices in a marked manifest on Windows', () => {
+    okOnWindows('init', '--recommended', '--security', 'none');
+    const manifest = join(home, '.devflow', 'manifest.json');
+    expect(JSON.parse(readFileSync(manifest, 'utf8')).features.security).toBe('none');
+    writeFileSync(manifest, `${mark}${readFileSync(manifest, 'utf8')}`);
+
+    okOnWindows('init', '--recommended');
+
+    expect(JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, '')).features.security).toBe('none');
+  }, TEST_TIMEOUT_MS);
+
+  it.each(['{', `${mark}${mark}{}`])('does not report success on Windows for invalid settings: %j', (text) => {
+    okOnWindows('init', '--recommended', '--hud');
+    writeFileSync(settingsPath(), text);
+
+    const init = onWindows('init', '--recommended');
+    expect(init.code, init.out).toBe(1);
+    expect(init.out).not.toContain('Ready!');
+    expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
+  }, TEST_TIMEOUT_MS);
+
+  it('does not report that HUD is disabled when settings have two marks on Windows', () => {
+    okOnWindows('init', '--recommended', '--hud');
+    const text = `${mark}${mark}{}`;
+    writeFileSync(settingsPath(), text);
+
+    const hud = onWindows('hud', '--disable');
+
+    expect(hud.code, hud.out).toBe(1);
+    expect(hud.out).not.toMatch(/HUD (already )?disabled/);
+    expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
+  }, TEST_TIMEOUT_MS);
+
+  it.skipIf(process.platform === 'win32')('keeps the result and bytes of marked settings on macOS and Linux', () => {
+    const text = `${mark}{"language":"Spanish"}\n`;
+    writeFileSync(settingsPath(), text);
+
+    expect(devflowOk('init', '--recommended')).toContain('Ready!');
+    expect(devflowOk('hud', '--disable')).toContain('HUD disabled');
+    expect(readFileSync(settingsPath())).toEqual(Buffer.from(text));
+  }, TEST_TIMEOUT_MS);
+});
 
 describe('waiting memory prompts', () => {
   function seedQueue() {

@@ -1,4 +1,40 @@
-import { promises as fs } from 'fs';
+import { constants, promises as fs } from 'fs';
+
+function jsonBom(platform: NodeJS.Platform): string {
+  return platform === 'win32' ? '\uFEFF' : '';
+}
+
+/** Read text from a JSON file that Windows tools can prefix with a byte-order mark. */
+export function jsonFileText(raw: string, platform: NodeJS.Platform = process.platform): string {
+  const bom = jsonBom(platform);
+  return raw.startsWith(bom) ? raw.slice(bom.length) : raw;
+}
+
+export async function readSettingsFile(
+  filePath: string, encoding: 'utf-8' = 'utf-8', platform: NodeJS.Platform = process.platform,
+): Promise<string> {
+  return jsonFileText(await fs.readFile(filePath, encoding), platform);
+}
+
+async function settingsPrefix(filePath: string, platform: NodeJS.Platform): Promise<string> {
+  const bom = jsonBom(platform);
+  if (bom === '') return '';
+  try {
+    const file = await fs.open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK || 0));
+    try {
+      if (!(await file.stat()).isFile()) throw new Error('Settings must be a regular file');
+      const bytes = Buffer.alloc(Buffer.byteLength(bom));
+      const { bytesRead } = await file.read(bytes);
+      const raw = bytes.toString('utf8', 0, bytesRead);
+      return jsonFileText(raw, platform) === raw ? '' : bom;
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw error;
+  }
+}
 
 /**
  * @file fs-atomic.ts
@@ -109,15 +145,20 @@ export async function writeFileAtomicExclusive(
  *
  * With `canCommit`, check it just before the rename and return whether the write committed.
  */
-export function writeSettingsFileAtomic(filePath: string, data: string, canCommit?: undefined): Promise<void>;
-export function writeSettingsFileAtomic(filePath: string, data: string, canCommit: () => boolean): Promise<boolean>;
+export function writeSettingsFileAtomic(
+  filePath: string, data: string, canCommit?: undefined, platform?: NodeJS.Platform,
+): Promise<void>;
+export function writeSettingsFileAtomic(
+  filePath: string, data: string, canCommit: () => boolean, platform?: NodeJS.Platform,
+): Promise<boolean>;
 export async function writeSettingsFileAtomic(
-  filePath: string, data: string, canCommit?: () => boolean,
+  filePath: string, data: string, canCommit?: () => boolean, platform: NodeJS.Platform = process.platform,
 ): Promise<boolean | void> {
   const target = await resolveLinkedFile(filePath);
+  const content = (await settingsPrefix(target, platform)) + data;
   return canCommit === undefined
-    ? writeFileAtomicExclusive(target, data)
-    : writeFileAtomicExclusive(target, data, undefined, canCommit);
+    ? writeFileAtomicExclusive(target, content)
+    : writeFileAtomicExclusive(target, content, undefined, canCommit);
 }
 
 /** `filePath`, or the file it resolves to when it is a symbolic link that resolves. */

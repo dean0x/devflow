@@ -14,7 +14,7 @@ import {
   loadTemplateDenyEntries,
   stripUserSecurityDenyList,
 } from '../../targets/claude-code/post-install.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { promises as fs } from 'fs';
 import { getPackageRoot } from '../../core/paths.js';
 import { limitHere } from '../../core/windows-limits.js';
@@ -159,7 +159,7 @@ export const securityCommand = new Command('security')
 
     // ── Load current state ──────────────────────────────────────────────────
     let userSettingsJson: string | null = null;
-    try { userSettingsJson = await fs.readFile(userSettingsPath, 'utf-8'); } catch { /* absent */ }
+    try { userSettingsJson = await readSettingsFile(userSettingsPath); } catch { /* absent */ }
 
     let managedPath: string | null = null;
     let managedExists = false;

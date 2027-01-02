@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { promises as fs } from 'node:fs';
+import { readSettingsFile } from '../../core/fs-atomic.js';
 import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
@@ -188,7 +188,7 @@ export function createHudCommand(): Command {
       // Check settings.json
       const { settingsPath } = getInstallTarget();
       try {
-        const content = await fs.readFile(settingsPath, 'utf-8');
+        const content = await readSettingsFile(settingsPath);
         const enabled = hasHudStatusLine(content);
         p.log.info(
           `Status line: ${enabled ? color.green('enabled') : color.dim('disabled')}`,
@@ -219,7 +219,7 @@ export function createHudCommand(): Command {
       const devflowDir = getDevFlowDirectory();
       let settingsContent: string;
       try {
-        settingsContent = await fs.readFile(settingsPath, 'utf-8');
+        settingsContent = await readSettingsFile(settingsPath);
       } catch {
         settingsContent = '{}';
       }
@@ -287,10 +287,8 @@ export function createHudCommand(): Command {
       const config = loadConfig();
       const wasEnabled = config.enabled;
 
-      // Always update config to disabled (idempotent).
-      if (wasEnabled) {
-        saveConfig({ ...config, enabled: false });
-      }
+      const windows = process.platform === 'win32';
+      if (wasEnabled && !windows) saveConfig({ ...config, enabled: false });
 
       // @D1 Always attempt to hard-remove the statusLine from settings.json,
       // regardless of config.enabled. This self-heals drift where hud.json says
@@ -299,16 +297,29 @@ export function createHudCommand(): Command {
       const { settingsPath } = getInstallTarget();
       let statusLineRemoved = false;
       try {
-        const settingsContent = await fs.readFile(settingsPath, 'utf-8');
+        const settingsContent = await readSettingsFile(settingsPath).catch((error: NodeJS.ErrnoException) => {
+          if (windows && error.code === 'ENOENT') return '{}';
+          throw error;
+        });
         const updated = removeHudStatusLine(settingsContent);
         if (updated !== settingsContent) {
           await writeTargetSettings(settingsPath, updated);
           statusLineRemoved = true;
         }
       } catch {
-        // settings.json may not exist — non-fatal
+        if (windows) {
+          p.log.error('Could not update settings.json. Check the file and run devflow hud --disable again.');
+          process.exitCode = 1;
+          return;
+        }
       }
 
+      if (windows && wasEnabled) saveConfig({ ...config, enabled: false });
+      if (windows && !statusLineRemoved) {
+        if (wasEnabled) await syncManifestFeature(getDevFlowDirectory(), 'hud', false);
+        p.log.info('No Devflow status line to remove');
+        return;
+      }
       if (!wasEnabled && !statusLineRemoved) {
         p.log.info('HUD already disabled');
         return;

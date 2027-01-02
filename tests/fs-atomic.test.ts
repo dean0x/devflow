@@ -17,7 +17,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { promises as fs, readFileSync } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { atomicTempPath, writeFileAtomicExclusive, writeSettingsFileAtomic } from '../src/core/fs-atomic.js';
+import { atomicTempPath, readSettingsFile, writeFileAtomicExclusive, writeSettingsFileAtomic } from '../src/core/fs-atomic.js';
 
 const IS_WIN32 = process.platform === 'win32';
 
@@ -136,6 +136,33 @@ describe('writeSettingsFileAtomic (D-SETTINGS-ATOMIC)', () => {
 
   afterEach(async () => {
     await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    { platform: 'win32', prefix: '', expected: '' },
+    { platform: 'win32', prefix: '\uFEFF', expected: '' },
+    { platform: 'win32', prefix: '\uFEFF\uFEFF', expected: '\uFEFF' },
+    { platform: 'darwin', prefix: '\uFEFF', expected: '\uFEFF' },
+    { platform: 'linux', prefix: '\uFEFF', expected: '\uFEFF' },
+  ] as const)('reads the expected text on $platform with prefix "$prefix"', async ({ platform, prefix, expected }) => {
+    const target = path.join(dir, 'settings.json');
+    await fs.writeFile(target, `${prefix}{}`);
+
+    expect(await readSettingsFile(target, 'utf-8', platform)).toBe(`${expected}{}`);
+  });
+
+  it.each([
+    { platform: 'win32', mark: '\uFEFF', expected: '\uFEFF' },
+    { platform: 'win32', mark: '', expected: '' },
+    { platform: 'darwin', mark: '\uFEFF', expected: '' },
+    { platform: 'linux', mark: '\uFEFF', expected: '' },
+  ] as const)('writes the expected bytes on $platform with prefix "$mark"', async ({ platform, mark, expected }) => {
+    const target = path.join(dir, 'settings.json');
+    await fs.writeFile(target, `${mark}{"old":true}`);
+
+    await writeSettingsFileAtomic(target, '{"new":true}', undefined, platform);
+
+    expect(await fs.readFile(target)).toEqual(Buffer.from(`${expected}{"new":true}`));
   });
 
   it('replaces the file by rename — a hard link to the old file keeps the old bytes', async () => {

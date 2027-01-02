@@ -5,7 +5,7 @@ import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
 import { readManifestPlugins, syncManifestFeature } from '../../core/manifest.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import {
   HOOKS_DIR_SUFFIX,
   endsWithAny,
@@ -220,7 +220,7 @@ export function createAmbientCommand(): Command {
 
     let settingsContent: string;
     try {
-      settingsContent = await fs.readFile(settingsPath, 'utf-8');
+      settingsContent = await readSettingsFile(settingsPath);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       if (options.status) {

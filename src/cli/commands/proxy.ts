@@ -65,7 +65,7 @@ import {
 } from '../../core/code-mode.js';
 import { syncManifestFeature } from '../../core/manifest.js';
 import { readGateManifest } from '../../core/gate-level.js';
-import { writeFileAtomicExclusive, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, writeFileAtomicExclusive, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { scrubChildEnv, openProxyLog, rotateProxyLogIfLarge, appendProxyLog, logProxyDiagnostic } from '../../core/proxy-log.js';
 import { cleanupProviderState, hasOwnedRoutingRules, refreshLocked, refreshProviderState, repairOwnedRouting,
   sameRoutingListener, type ProviderRefreshEffects } from '../../core/provider-refresh.js';
@@ -522,8 +522,8 @@ export function buildRealPreflightDeps(opts: BuildRealPreflightDepsOptions): Pro
     probeTcp: realProbeTcp,
     httpGet: realHttpGet,
     readSettingsJson: swallowSettingsReadError
-      ? async () => { try { return await fs.readFile(settingsPath, 'utf-8'); } catch { return '{}'; } }
-      : () => fs.readFile(settingsPath, 'utf-8'),
+      ? async () => { try { return await readSettingsFile(settingsPath); } catch { return '{}'; } }
+      : () => readSettingsFile(settingsPath),
     onWarn,
   };
 }
@@ -843,7 +843,7 @@ function checkProxyGateway(settings: Settings, port: number): Result<void, strin
 async function readEnableSettings(settingsPath: string): Promise<Result<Settings, string>> {
   let content: string;
   try {
-    content = await fs.readFile(settingsPath, 'utf-8');
+    content = await readSettingsFile(settingsPath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return Ok({});
     return Err('Could not read settings.json — check file permissions');
@@ -2175,7 +2175,7 @@ async function runDisableLocked(handle: ProxyUpdateLock): Promise<void> {
   // Step 1: Settings pass (removeProxyHooks + stripProxyEnv, single atomic write)
   let settingsContent: string;
   try {
-    settingsContent = await fs.readFile(settingsPath, 'utf-8');
+    settingsContent = await readSettingsFile(settingsPath);
   } catch {
     settingsContent = '{}';
   }

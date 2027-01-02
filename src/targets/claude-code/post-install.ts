@@ -6,7 +6,7 @@ import { getManagedSettingsPath } from './claude-paths.js';
 import { scriptCommand } from './hooks.js';
 import { getInstallTarget, writeTargetSettings } from './install-targets.js';
 import type { Result } from '../../core/evidence-policy.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
 import type { SecurityMode } from '../../core/manifest.js';
 
@@ -1022,7 +1022,7 @@ export async function applyUserSecurityDenyList(
 ): Promise<string> {
   let existing: string;
   try {
-    existing = await fs.readFile(settingsPath, 'utf-8');
+    existing = await readSettingsFile(settingsPath);
   } catch {
     existing = '{}';
   }
@@ -1051,7 +1051,7 @@ export async function stripUserSecurityDenyList(
 ): Promise<{ removed: string[] } | null> {
   let existing: string;
   try {
-    existing = await fs.readFile(settingsPath, 'utf-8');
+    existing = await readSettingsFile(settingsPath);
   } catch (error: unknown) {
     if (isNodeSystemError(error) && error.code === 'ENOENT') {
       return null;
@@ -1215,7 +1215,7 @@ export async function installSettings(
     // Settings exist — parse and merge (never overwrite wholesale)
     let existingParsed: Record<string, unknown>;
     try {
-      existingParsed = JSON.parse(await fs.readFile(settingsPath, 'utf-8')) as Record<string, unknown>;
+      existingParsed = JSON.parse(await readSettingsFile(settingsPath)) as Record<string, unknown>;
     } catch (cause: unknown) {
       // Leave an unreadable or invalid file unchanged (D-SETTINGS-1).
       if (verbose) {

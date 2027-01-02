@@ -1,3 +1,4 @@
+import { jsonFileText } from '../../core/fs-atomic.js';
 /**
  * devflow flags — Manage Claude Code feature flags.
  *
@@ -106,7 +107,7 @@ async function readSettingsSafe(
 
   let raw: string;
   try {
-    raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    raw = jsonFileText(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
   } catch {
     return { ok: false, reason: 'settings.json is not valid UTF-8. Fix the file before you change flags.' };
   }

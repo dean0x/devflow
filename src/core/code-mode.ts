@@ -1,3 +1,4 @@
+import { jsonFileText } from './fs-atomic.js';
 import { readFileBytes } from './read-file-bytes.js';
 import { join } from 'node:path';
 import { findFlag, holdsOwnEnvPayload, holdsUserEnvValue, isEnvBooleanFlag } from './flags.js';
@@ -107,7 +108,7 @@ export async function readSettingsEnv(settingsPath: string): Promise<RawRecord |
   if (bytes === 'absent') return {};
   if (typeof bytes === 'string') return undefined;
   try {
-    const settings: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+    const settings: unknown = JSON.parse(jsonFileText(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)));
     if (!isPlainObject(settings)) return undefined;
     return isPlainObject(settings.env) ? settings.env : {};
   } catch {

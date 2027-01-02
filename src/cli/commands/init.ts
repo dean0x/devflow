@@ -1,3 +1,4 @@
+import { readSettingsFile } from '../../core/fs-atomic.js';
 import { Command, Option } from 'commander';
 import { existsSync, promises as fs } from 'fs';
 import * as path from 'path';
@@ -1287,7 +1288,7 @@ export const initCommand = new Command('init')
       try {
         let content: string;
         try {
-          content = await fs.readFile(settingsPath, 'utf-8');
+          content = await readSettingsFile(settingsPath);
         } catch {
           content = '{}';
         }
@@ -1410,7 +1411,7 @@ export const initCommand = new Command('init')
       : null;
     let earlySettingsJson: string | null = null;
     try {
-      earlySettingsJson = await fs.readFile(target.settingsPath, 'utf-8');
+      earlySettingsJson = await readSettingsFile(target.settingsPath);
     } catch { /* settings.json absent — treated as empty */ }
     // --reset: factory reset — treat as a fresh install for all seeding and routing decisions.
     // The REAL existingManifest / earlySettingsJson are still used below for installedAt
@@ -2173,7 +2174,7 @@ export const initCommand = new Command('init')
     } catch (error) {
       s.stop('Installation failed');
       p.log.error(`${error}`);
-      p.log.info(INCOMPLETE_INSTALL_HELP);
+      if (process.platform === 'win32') p.log.info(INCOMPLETE_INSTALL_HELP);
       // A file the install moved aside before it failed is named now: nothing runs after the exit.
       backupReport.print();
       process.exit(1);
@@ -2320,8 +2321,13 @@ export const initCommand = new Command('init')
     // === Settings & hooks (all automatic based on collected choices) ===
     s.message('Configuring settings');
 
-    // This step is best effort. The final settings pass reports its own read, parse, and write failures.
-    await installSettings(claudeDir, rootDir, devflowDir, verbose);
+    const settingsInstall = await installSettings(claudeDir, rootDir, devflowDir, verbose);
+    if (process.platform === 'win32' && !settingsInstall.ok) {
+      s.stop('Installation failed');
+      p.log.error('Could not configure settings.json. Check the file and run devflow init again.');
+      process.exitCode = 1;
+      return;
+    }
 
     // Write .devflow/config.json — facts about this repo. The machine switches for
     // memory/curation/knowledge are the manifest's; a hand-written `features`
@@ -2490,6 +2496,7 @@ export const initCommand = new Command('init')
     // Keep the saved flag, settings and agent reapply under the same lock as enable and disable.
     let proxyEnabled = answers.routing.enabled;
     let waitedForProxyUpdate = false;
+    let settingsFailed = false;
     const proxyUpdate = await withProxyUpdateLock(devflowDir, proxyRefreshWaitOptions(message => {
       s.stop(message);
       waitedForProxyUpdate = true;
@@ -2575,7 +2582,7 @@ export const initCommand = new Command('init')
 
       // Configure ambient hook, memory hooks, and HUD statusLine in a single read-modify-write pass
       try {
-        let content = await fs.readFile(settingsPath, 'utf-8');
+        let content = await readSettingsFile(settingsPath);
         const original = content;
 
         // Ambient hooks — remove-then-add, upgrading a legacy ambient-prompt hook to preamble
@@ -2665,8 +2672,8 @@ export const initCommand = new Command('init')
           }
         }
       } catch (err) {
-        // settings.json write failed — warn but do not abort. The manifest records the
-        // intended state; the user can re-run devflow init to retry the settings write.
+        settingsFailed = true;
+        // The manifest records the intended state for the next install attempt.
         p.log.warn(
           `Could not configure settings.json: ${err instanceof Error ? err.message : err}. ` +
           'Manifest records intended state; run devflow init again to retry.',
@@ -2726,7 +2733,7 @@ export const initCommand = new Command('init')
         preserveAttempts: renamedSetup && !options.reset && options.tracker === undefined &&
           existingManifest?.features.tracker.provider === answers.tracker,
         io: buildTrackerLifecycleIO(),
-        captureIO: { readFile: fs.readFile, writeSettings: writeTargetSettings },
+        captureIO: { readFile: readSettingsFile, writeSettings: writeTargetSettings },
       }, manifestState);
       if (trackerLifecycle === null || !handle.stillHeld()) return null;
       const installDir = path.join(claudeDir, 'agents', 'devflow');
@@ -2765,11 +2772,17 @@ export const initCommand = new Command('init')
       warn: p.log.warn,
       error: p.log.error,
       setExitCode: code => { process.exitCode = code; },
-      readSettings: fs.readFile,
+      readSettings: readSettingsFile,
       lookupDrainLedgerRoot,
       drain: defaultQueueDrainIO,
     });
     if (settlement.kind === 'stop') return;
+    if (process.platform === 'win32' && settingsFailed) {
+      if (!waitedForProxyUpdate) s.stop('Installation failed');
+      p.log.info(INCOMPLETE_INSTALL_HELP);
+      process.exitCode = 1;
+      return;
+    }
     const { agentMappingLinks, unapplied, trackerLifecycle, installRecord, savedFeatures } = settlement.value;
 
     if (waitedForProxyUpdate) p.log.success('Installation complete');

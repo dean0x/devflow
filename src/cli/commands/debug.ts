@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getClaudeDirectory, getHomeDirectory } from '../../targets/claude-code/claude-paths.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 
 interface DebugOptions {
   enable?: boolean;
@@ -122,7 +122,7 @@ export const debugCommand = new Command('debug')
       // shared read/parse/write pattern to keep the branch self-contained.
       let settingsJson: string;
       try {
-        settingsJson = await fs.readFile(settingsPath, 'utf-8');
+        settingsJson = await readSettingsFile(settingsPath);
       } catch {
         settingsJson = '{}';
       }
@@ -148,7 +148,7 @@ export const debugCommand = new Command('debug')
     // Read current settings (shared by enable and disable paths)
     let settingsJson: string;
     try {
-      settingsJson = await fs.readFile(settingsPath, 'utf-8');
+      settingsJson = await readSettingsFile(settingsPath);
     } catch {
       settingsJson = '{}';
     }

@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as p from '@clack/prompts';
 import color from 'picocolors';
 import { getClaudeDirectory, getDevFlowDirectory } from '../../targets/claude-code/claude-paths.js';
-import { writeSettingsFileAtomic } from '../../core/fs-atomic.js';
+import { readSettingsFile, writeSettingsFileAtomic } from '../../core/fs-atomic.js';
 import { discoverProjectGitRoots } from '../../targets/claude-code/post-install.js';
 import { getGitRoot } from '../../core/git.js';
 import { firstSymbolicLink } from '../../core/linked-path.js';
@@ -425,7 +425,7 @@ export const memoryCommand = new Command('memory')
 
     let settingsContent: string;
     try {
-      settingsContent = await fs.readFile(settingsPath, 'utf-8');
+      settingsContent = await readSettingsFile(settingsPath);
     } catch {
       settingsContent = '{}';
     }
