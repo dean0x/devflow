@@ -13,6 +13,8 @@ import { dirname, join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { skillFolderName } from '../src/core/plugins.js';
+import { charterInventory, CHARTER_RELPATH, renderCharter } from '../src/targets/claude-code/charter-render.js';
+import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
 import { managedCliArgs, ROOT, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { resolveScratchHome } from './fixtures/managed-settings-home.cjs';
 
@@ -160,9 +162,10 @@ describe('install, second install and uninstall', () => {
 describe('uninstall preview and removal', () => {
   const edited = join('commands', 'devflow', 'implement.md');
   const ownSkill = join('skills', 'go', 'SKILL.md');
-  const prefixed = join('skills', skillFolderName('mine'), 'SKILL.md');
+  const bareOld = join('skills', 'mine.old', 'SKILL.md');
+  const prefixed = join('skills', skillFolderName('mine.old'), 'SKILL.md');
   const ownCommand = join('commands', 'devflow', 'mine.md');
-  const own = [ownSkill, prefixed, join('agents', 'devflow', 'mine.md'), ownCommand,
+  const own = [ownSkill, bareOld, prefixed, join('agents', 'devflow', 'mine.md'), ownCommand,
     join('rules', 'devflow', 'mine.md'), join('commands', 'devflow', 'notes.txt')];
   const old = [join('skills', 'python'), join('skills', 'devflow')];
   const put = (root: string, file: string, bytes: string | Buffer): void => {
@@ -177,6 +180,7 @@ describe('uninstall preview and removal', () => {
     { mode: 'local', args: ['--scope', 'local'], removeHome: false, removeRepo: true },
   ])('$mode preview changes no bytes and names the assets the removal acts on', ({ mode, args, removeHome, removeRepo }) => {
     devflowOk('init', '--recommended');
+    put(home, join('.claude', 'settings.json'), '{}\n');
     put(repo, join('.devflow', 'manifest.json'), JSON.stringify({ version: '2.0.0', scope: 'local', plugins: ['devflow-implement'] }));
     put(repo, join('.devflow', 'scripts', 'hooks', 'run-hook'), '#!/bin/bash\n');
     const qa = join('skills', skillFolderName('qa'), 'SKILL.md');
@@ -195,50 +199,62 @@ describe('uninstall preview and removal', () => {
     expect(tree(base)).toEqual(before);
 
     const removed = devflowOk('uninstall', '--yes', '--keep-docs', ...args);
-    const after = tree(base);
-    const backup = join(home, '.devflow', 'install-backups') + sep;
-    const saved = [...after].filter(([file]) => file.startsWith(backup));
+    const expected = new Map(before);
+    const willRemove = (file: string) => previewRows.some(line => line.endsWith(file) || line.includes(`${file} (a copy goes to `));
+    const runs = removed.split(/\r?\n/).flatMap(line => /Files saved in (.+):\s*$/.exec(line)?.[1] ?? []);
+    const add = (file: string, bytes: string) => {
+      expected.set(file, bytes);
+      const parts = relative(base, file).split(sep);
+      for (let n = 1; n < parts.length; n++) expected.set(join(base, ...parts.slice(0, n)), 'dir');
+    };
+    const under = (file: string, dir: string) => file === dir || file.startsWith(dir + sep);
+    let nextRun = 0;
     for (const [root, selected] of [[home, removeHome], [repo, removeRepo]] as const) {
+      if (!selected) continue;
       const claude = join(root, '.claude');
-      const inScope = ([file]: readonly [string, string]): boolean => file.startsWith(claude + sep);
-      const scopeBefore = [...before].filter(inScope).sort();
-      const scopeAfter = [...after].filter(inScope).sort();
-      if (!selected) {
-        expect(scopeAfter).toEqual(scopeBefore);
-        continue;
-      }
-      const assets = scopeBefore.filter(([file]) => file !== join(claude, 'settings.json'));
-      expect(after.has(join(root, '.devflow', 'scripts'))).toBe(mode === 'plugin');
+      const run = runs[nextRun++] ?? '';
+      expect(dirname(run)).toBe(join(home, '.devflow', 'install-backups'));
       for (const file of own) {
+        if (mode === 'plugin' && (file === ownSkill || file === bareOld)) continue;
         const original = join(claude, file);
-        expect(after.get(original)).toBe(before.get(original));
-        // The plan does not inspect bare skill names during plugin removal.
-        if (mode === 'plugin' && file === ownSkill) continue;
-        const named = file === ownSkill || file === prefixed ? dirname(original) : original;
+        const named = file.endsWith('SKILL.md') ? dirname(original) : original;
         for (const out of [preview, removed]) expect(out).toContain(`${named} (kept:`);
       }
-      const changed = join(claude, edited);
-      for (const out of [preview, removed]) expect(out).toContain(changed);
-      expect(after.has(changed)).toBe(false);
-      expect(saved.some(([file, bytes]) => file.endsWith(sep + join('copies', edited)) && bytes === before.get(changed))).toBe(true);
-      for (const folder of old) {
-        const original = join(claude, folder);
-        if (mode === 'plugin') expect(after.get(original)).toBe('dir');
-        else {
-          for (const out of [preview, removed]) expect(out).toContain(original);
-          expect(after.has(original)).toBe(false);
-          for (const [file, bytes] of assets.filter(([file]) => file.startsWith(original + sep))) {
-            expect(saved.some(([copy, content]) => copy.endsWith(sep + relative(claude, file)) && content === bytes)).toBe(true);
-          }
+      expect(removed).toContain(join(claude, edited));
+      expect(preview).toContain(`${join(claude, edited)} (a copy goes to `);
+      const moves = mode === 'plugin' ? [] : old.map(folder => join(claude, folder));
+      for (const file of moves) {
+        expect(preview).toContain(`${file} (moves to `);
+        expect(removed).toContain(file);
+      }
+      const drops = [...before.keys()].filter(file => (under(file, claude) || under(file, join(root, '.devflow'))) && willRemove(file));
+      for (const [file, bytes] of before) {
+        if ([...moves, ...drops].some(dir => under(file, dir))) expected.delete(file);
+        if (moves.some(dir => under(file, dir))) add(join(run, relative(claude, file)), bytes);
+        if (previewRows.some(line => line.includes(`${file} (a copy goes to `)) && under(file, claude)) {
+          add(join(run, 'copies', relative(claude, file)), bytes);
         }
       }
-      for (const [file, bytes] of assets) {
-        if (!bytes.startsWith('file:') || old.some(folder => file.startsWith(join(claude, folder) + sep))) continue;
-        const willRemove = previewRows.some(line => line.endsWith(file) || line.includes(`${file} (a copy goes to `));
-        expect(after.has(file), file).toBe(!willRemove);
-        if (!willRemove) expect(after.get(file)).toBe(bytes);
-      }
     }
+    const manifest = join(home, '.devflow', 'manifest.json');
+    const settings = join(home, '.claude', 'settings.json');
+    if (mode === 'full') {
+      for (const file of [manifest, settings]) add(join(home, '.devflow', 'uninstall-copy', relative(dirname(file), file)), before.get(file) ?? 'missing');
+    } else if (mode === 'plugin') {
+      const previous = JSON.parse(Buffer.from((before.get(manifest) ?? '').slice(5), 'base64').toString('utf8')) as { plugins: string[]; updatedAt: string };
+      const { updatedAt } = JSON.parse(readFileSync(manifest, 'utf8')) as { updatedAt: string };
+      expect(new Date(updatedAt).toISOString()).toBe(updatedAt);
+      const plugins = previous.plugins.filter(name => name !== 'devflow-implement');
+      const text = JSON.stringify({ ...previous, plugins, updatedAt }, null, 2) + '\n';
+      expected.set(manifest, `file:${Buffer.from(text).toString('base64')}`);
+      const { commands, agents } = charterInventory(plugins);
+      const rendered = renderCharter(readFileSync(join(ROOT, 'src', 'assets', 'scripts', CHARTER_RELPATH), 'utf8'), commands, agents);
+      if (!rendered.ok) throw new Error('Cannot render the expected charter');
+      const charter = join(home, '.devflow', 'scripts', CHARTER_RELPATH);
+      expected.set(charter, `file:${Buffer.from(installedPromptText(charter, rendered.content)).toString('base64')}`);
+    }
+    const actual = tree(base);
+    expect([...new Set([...expected.keys(), ...actual.keys()])].filter(file => actual.get(file) !== expected.get(file))).toEqual([]);
   }, TEST_TIMEOUT_MS);
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('names a blocked file and finishes on retry', () => {
@@ -261,6 +277,17 @@ describe('uninstall preview and removal', () => {
     expect(readFileSync(keep, 'utf8')).toBe('Mine.\n');
   }, TEST_TIMEOUT_MS);
 });
+
+it.runIf(process.platform === 'win32')('keeps foreign quoted commands in settings', () => {
+  const settings = join(home, '.claude', 'settings.json');
+  const command = (root: string, file: string) => `bash "${join(root, '.devflow', 'scripts', file).replaceAll('\\', '/')}"`;
+  const hook = (root: string) => ({ type: 'command', command: `${command(root, 'hooks/run-hook')} preamble` });
+  const statusLine = { type: 'command', command: command(repo, 'hud.sh') };
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, JSON.stringify({ statusLine, hooks: { UserPromptSubmit: [{ hooks: [hook(home), hook(repo)] }] } }));
+  devflowOk('uninstall', '--scope', 'user', '--yes');
+  expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ statusLine, hooks: { UserPromptSubmit: [{ hooks: [hook(repo)] }] } });
+}, TEST_TIMEOUT_MS);
 
 describe('files with a shipped name', () => {
   it('copies an own skill file when there is no install record', () => {

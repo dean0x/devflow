@@ -33,7 +33,7 @@ import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../../core/provi
 import { OVERRIDE_FILE } from '../../core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../../core/routing-owned.js';
 import {
-  canRemoveMovedProxyLock, peekProxyUpdateLock, PROXY_UPDATE_LOCK_NAME, PROXY_UPDATE_LOCK_STALE_PREFIX,
+  canRemoveMovedProxyLock, inspectProxyUpdateAdmission, isRemovableMovedProxyLock, PROXY_UPDATE_LOCK_NAME, PROXY_UPDATE_LOCK_STALE_PREFIX,
   proxyUpdateLockMessage, withProxyUpdateLock, type ProxyUpdateLock, type ProxyUpdateLockError,
 } from '../../core/proxy-update-lock.js';
 import { hudCacheDir } from '../../core/cache.js';
@@ -72,7 +72,7 @@ import { probeTrackedArea, type TrackedAreasAnswer } from '../../core/tracked-ar
 import { restampInstalledCommands } from '../../targets/claude-code/language-stamp.js';
 import { installRenderedCharter } from '../../targets/claude-code/charter-render.js';
 import { installCommandsAndAgents } from '../../targets/claude-code/installer.js';
-import { BACKUP_ROOT_NAME, escapeName } from '../../targets/claude-code/install-backup.js';
+import { BACKUP_ROOT_NAME, escapeName, MAX_INSTALL_COPY_BYTES } from '../../targets/claude-code/install-backup.js';
 import { isUnrealFolder, newLinkReport, refuseUnrealFolder, refusedFolderStatement, type LinkReport } from '../../targets/claude-code/linked-folder.js';
 import { formatReplacedLinksSummary, type SummaryLine } from './install-report.js';
 import { loadPackagedHashes } from '../../targets/claude-code/packaged-hashes.js';
@@ -1281,6 +1281,8 @@ async function prepareScopes(
     inputs.push({ ...paths, mayRead, manifest, links });
   }
   const plans = new Map<UninstallScope, PreparedScope>();
+  let copiedBytes = 0;
+  const chargeCopy = (size: number) => (copiedBytes += size) <= MAX_INSTALL_COPY_BYTES;
   for (const { links, ...paths } of inputs) {
     let selective: SelectivePlan | null = null;
     let include: ((relative: string) => boolean) | undefined;
@@ -1298,14 +1300,20 @@ async function prepareScopes(
       if (paths.scope === 'user' && removed.has('devflow-ambient')) selected.add('rules/devflow/commands.md');
       include = relative => selected.has(relative);
     }
-    const deferred = preview && paths.scope === 'user' && selective === null &&
-      (peekProxyUpdateLock(paths.devflowDir) === 'busy' || peekDoctorMarker(paths.devflowDir) !== 'free');
-    const prepared = await planUninstall({ ...paths, packageRoot, hashes: pkg.hashes, preview, include, workflowFolders,
+    const fullUserPreview = preview && paths.scope === 'user' && selective === null;
+    const admission = fullUserPreview ? inspectProxyUpdateAdmission(paths.devflowDir) : 'free';
+    if (admission !== 'free' && admission !== 'busy') {
+      const archive = admission === 'unverified' ? await inspectArchiveUninstall(paths.devflowDir) : undefined;
+      p.log.error(archive?.kind === 'failed' ? archive.message : proxyUpdateLockMessage(admission));
+      return null;
+    }
+    const deferred = fullUserPreview && (admission === 'busy' || peekDoctorMarker(paths.devflowDir) !== 'free');
+    const prepared = await planUninstall({ ...paths, packageRoot, hashes: pkg.hashes, preview, include, workflowFolders, chargeCopy,
       mayRead: deferred ? deferredGuard(paths) : paths.mayRead,
       backupDevflowDir: paths.scope === 'local' ? getDevFlowDirectory() : paths.devflowDir,
     }, (line, level = 'info') => p.log[level](line));
     if (!prepared.ok) {
-      p.log.error(`Could not read the package: ${escapeName(prepared.reason)}. Nothing was removed.`);
+      p.log.error(`${escapeName(prepared.reason)}. Nothing was removed.`);
       return null;
     }
     plans.set(paths.scope, { assets: prepared.plan, selective, deferred });
@@ -1332,16 +1340,17 @@ export async function enumerateDryRunExtras(
   claudeDir: string,
   devflowDir: string,
   scope: UninstallScope = 'user',
-  plan?: UninstallPlan,
+  prepared?: PreparedScope,
 ): Promise<string[]> {
-  const assets = plan ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], true))?.get(scope)?.assets;
-  if (assets === undefined) return [];
+  const planned = prepared ?? (await prepareScopes([{ scope, claudeDir, devflowDir }], true))?.get(scope);
+  if (planned === undefined) return [];
+  const { assets, deferred } = planned;
   const { mayRead } = assets;
   const scripts = path.join(devflowDir, 'scripts');
   const showScripts = await mayRead(scripts);
   const archive = scope === 'user' && showScripts ? await previewArchiveUninstall(devflowDir) : { lines: [], keepsScripts: false };
   const extras: string[] = [];
-  if (plan === undefined) {
+  if (prepared === undefined) {
     if (!await assets.copy()) return [];
     await assets.remove(mayRead);
     extras.push(...assets.lines());
@@ -1357,6 +1366,8 @@ export async function enumerateDryRunExtras(
   const artifacts = await mayRead(devflowDir) ? await resolveInstallArtifactPaths(devflowDir) : [];
   for (const { relPath } of [{ relPath: 'manifest.json' }, ...artifacts]) {
     if (relPath === PROXY_UPDATE_LOCK_NAME || relPath === DOCTOR_MARKER_NAME) continue;
+    if (relPath.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) &&
+      (scope !== 'user' || deferred || !isRemovableMovedProxyLock(devflowDir, relPath))) continue;
     const fullPath = path.join(devflowDir, relPath);
     if (!await mayRead(fullPath)) continue;
     try {
@@ -1391,7 +1402,7 @@ export async function runDryRunPhase(opts: {
     const { assets, selective } = prepared;
     await assets.remove(assets.mayRead);
     extras.push(...assets.lines());
-    if (selective === null) extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, assets));
+    if (selective === null) extras.push(...await enumerateDryRunExtras(claudeDir, devflowDir, scope, prepared));
     else logLinkReport(selective.links);
     if (prepared.deferred) {
       extras.push('The routing check or update must finish before Devflow can remove the other files.');

@@ -279,13 +279,14 @@ describe('restampInstalledCommands', () => {
     expect(warnings.join('\n')).toMatch(/code-review\.md.*no stamp line/);
   });
 
-  it('skips a target the change guard refuses', async () => {
-    await seedReview(TEMPLATE);
+  it('skips a target the change guard refuses before it reads the file', async () => {
+    await seedReview('# No stamp\n');
     const result = await restampInstalledCommands({
       claudeDir, effectivePlugins: [CORE, GO], warn: m => warnings.push(m), mayChange: async () => false,
     });
-    expect(result.rewritten).toEqual([]);
-    expect(await readInstalledReview()).toBe(TEMPLATE);
+    expect(result.failed).toEqual(['code-review']);
+    expect(warnings).toEqual([]);
+    expect(await readInstalledReview()).toBe('# No stamp\n');
   });
 
   it('reports a claudeDir that is not absolute instead of resolving it against the cwd', async () => {

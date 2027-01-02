@@ -340,7 +340,7 @@ export interface BackupSession {
     { readonly ok: true } | { readonly ok: false; readonly path: string; readonly code: string }
   >;
   /** Check that a listed file is still below the folders seen in the scan. */
-  canReadListed(file: string): Promise<boolean>;
+  listedReadRefusal(file: string): Promise<string | null>;
   /** Scan each folder. Unless keep is set, move unlisted entries into the run folder. */
   prepass(targets: ReadonlyArray<string | PrepassTarget>): Promise<PrepassResult>;
   /** Remove listed entries and empty folders. A false reply from beforeRemove keeps a listed regular file. */
@@ -941,19 +941,23 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     });
   }
 
-  async function canReadListed(file: string): Promise<boolean> {
-    if (!isContainedIn(claudeDir, file) || !(await checkAncestors(file, true)).ok) return false;
+  async function listedReadRefusal(file: string): Promise<string | null> {
+    if (!isContainedIn(claudeDir, file)) return 'outside-install-dirs';
+    const ancestors = await checkAncestors(file, true);
+    if (!ancestors.ok) return ancestors.reason;
     let parent = path.dirname(file);
     for (let step = 0; step < MAX_ANCESTOR_STEPS && parent !== claudeDir; step++) {
       const folder = scanned.get(parent);
       if (folder !== undefined) {
         const current = await lstatBig(parent);
-        if (!current.ok || !sameIdentity(current.stats, folder.identity)) return false;
+        if (!current.ok) return current.code;
+        if (!sameIdentity(current.stats, folder.identity)) return 'changed-since-scan';
       }
       parent = path.dirname(parent);
     }
     const current = await lstatBig(file);
-    return current.ok && current.stats.isFile();
+    if (!current.ok) return current.code;
+    return current.stats.isFile() ? null : 'changed-since-scan';
   }
 
   async function removeFolder(
@@ -1189,7 +1193,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
   return Object.freeze({
     listedFiles: () => [...new Set([...sets.shipped.files, ...sets.retired.files])].sort(),
     copyChanged,
-    canReadListed,
+    listedReadRefusal,
     prepass,
     removeListed,
     moveWhole,

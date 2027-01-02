@@ -27,7 +27,6 @@ import { addProxyHooks } from '../src/cli/commands/proxy.js';
 import { runHookCommand, scriptCommand, type Settings } from '../src/targets/claude-code/hooks.js';
 import { getDevFlowDirectory, getManagedSettingsPath } from '../src/targets/claude-code/claude-paths.js';
 import { getPackageRoot } from '../src/core/paths.js';
-import { rewriteAgentFrontmatter } from '../src/core/agent-frontmatter.js';
 
 vi.mock('../src/targets/claude-code/claude-paths.js', async importOriginal => {
   const paths = await importOriginal<typeof import('../src/targets/claude-code/claude-paths.js')>();
@@ -2192,7 +2191,14 @@ describe('full uninstall with a routing check', () => {
     const stale = path.join(devflowDir, `${PROXY_UPDATE_LOCK_NAME}.stale-1-${'b'.repeat(16)}`);
     await fs.mkdir(stale);
     await fs.writeFile(path.join(stale, 'holder'), `2147483647 ${'b'.repeat(32)}`, { mode: 0o600 });
+    const kept = `${stale}b`;
+    await fs.mkdir(kept);
+    await fs.writeFile(path.join(kept, 'holder'), `${process.pid} ${'b'.repeat(32)}`, { mode: 0o600 });
+    const preview = await enumerateDryRunExtras(claudeDir, devflowDir);
+    expect(preview).toContain(stale);
+    expect(preview).not.toContain(kept);
     await run(false);
+    await fs.access(kept);
     for (const target of [stale, agent, ...writerArtifacts.map(name => path.join(devflowDir, name))]) {
       await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
     }
@@ -2243,6 +2249,11 @@ describe('full uninstall with a routing check', () => {
     const seeded = {
       ...own, hooks: { SessionStart: group('own-hook', proxy), UserPromptSubmit: group(proxy, ambient) }, env, statusLine,
     };
+    const oldRule = path.join(claudeDir, 'rules', 'devflow', 'commands.md');
+    if (mode === 'full') {
+      await fs.mkdir(path.dirname(oldRule), { recursive: true });
+      await fs.writeFile(oldRule, 'my old rule');
+    }
     const before = JSON.stringify(mode === 'foreign' ? own : seeded);
     await fs.writeFile(settingsPath, before);
     const args = ['--scope', 'user', '--yes', ...(mode === 'ambient' ? ['--plugin', 'devflow-ambient'] :
@@ -2251,6 +2262,7 @@ describe('full uninstall with a routing check', () => {
     expect(await runCommand(false, [...args, '--dry-run'])).toBe(0);
     await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(before);
     const lines = log.mock.calls.flat().filter(line => line.includes('settings.json')).map(line => line.trim());
+    if (mode === 'full') await expect(fs.readFile(oldRule, 'utf8')).resolves.toBe('my old rule');
     const ambientLine = `settings.json (user): UserPromptSubmit hook: ${ambient}`;
     expect(lines).toEqual(mode === 'full' ? [
       `settings.json (user): SessionStart hook: ${proxy}`,
@@ -2264,6 +2276,23 @@ describe('full uninstall with a routing check', () => {
     expect(after).toEqual(mode === 'ambient' ? {
       ...seeded, hooks: { ...seeded.hooks, UserPromptSubmit: group(proxy) },
     } : mode === 'other' ? seeded : own);
+  });
+
+  it.each(['EACCES', 'EFBIG'])('stops both runs when a listed file cannot be copied (%s)', async code => {
+    const settings = await seedProxySettings();
+    if (code === 'EFBIG') await fs.truncate(agent, 8 * 1024 * 1024 + 1);
+    const open = fs.open.bind(fs);
+    if (code === 'EACCES') vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      if (file === agent) throw Object.assign(new Error(), { code });
+      return open(file, flags, mode);
+    });
+    const error = vi.spyOn(clack.log, 'error');
+    for (const args of [['--dry-run'], ['--yes']]) {
+      expect(await runCommand(false, ['--scope', 'user', ...args])).toBe(1);
+      expect(error.mock.calls.at(-1)?.[0]).toContain(`${agent} (${code})`);
+      await expect(fs.readFile(path.join(claudeDir, 'settings.json'), 'utf8')).resolves.toBe(settings);
+      await fs.stat(agent);
+    }
   });
 
   it('does not preview a full removal when the settings file needs repair', async () => {
@@ -2297,6 +2326,20 @@ describe('full uninstall with a routing check', () => {
     await fs.writeFile(file, 'local edit');
     return { repo, file };
   }
+
+  it('caps the total copies for both scopes in one run', async () => {
+    const { repo, file } = await seedLocalCommand();
+    for (const root of [home, repo]) {
+      for (const name of ['code', 'debug', 'evaluate', 'plan', 'track']) {
+        const target = path.join(root, '.claude', 'agents', 'devflow', `${name}.md`);
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, 'edit');
+        await fs.truncate(target, 8 * 1024 * 1024);
+      }
+    }
+    expect(await runCommand(false, ['--dry-run'], repo)).toBe(1);
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+  });
 
   it('removes the local scope even when the user scope must wait', async () => {
     const { repo, file } = await seedLocalCommand();
@@ -2399,26 +2442,31 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.readFile(path.join(backups, moved ?? ''), 'utf8')).resolves.toBe('retired skill');
   });
 
-  it.each(['user', 'local'])('does not remove either plugin when the second %s copy fails', async scope => {
+  it.each(['full', 'local', 'plugin', 'plugin-local'])('keeps the install when the second copy fails (%s)', async mode => {
     const { repo, file } = await seedLocalCommand();
-    const first = path.join(claudeDir, 'commands', 'devflow', 'bug-analysis.md');
-    const debug = ['.claude', 'agents', 'devflow', 'debug.md'];
-    const second = path.join(scope === 'user' ? home : repo, ...debug);
+    const local = mode === 'local' || mode === 'plugin-local';
+    const first = mode === 'local' ? file : path.join(claudeDir, 'commands', 'devflow', 'bug-analysis.md');
+    const second = mode === 'full' ? agent : path.join(local ? repo : home, '.claude', 'agents', 'devflow', 'debug.md');
+    const settings = path.join(path.dirname(path.dirname(path.dirname(second))), 'settings.json');
+    const bytes = JSON.stringify({ statusLine: { type: 'command', command: 'bash /home/user/.devflow/scripts/hud.sh' } });
+    await fs.writeFile(settings, bytes);
     await fs.mkdir(path.dirname(first), { recursive: true });
     await fs.mkdir(path.dirname(second), { recursive: true });
     await fs.writeFile(first, 'user edit');
     await fs.writeFile(second, 'second edit');
     const open = fs.open.bind(fs);
     vi.spyOn(fs, 'open').mockImplementation(async (dest, flags, mode) => {
-      if (flags === 'wx' && String(dest).endsWith('debug.md')) throw Object.assign(new Error(), { code: 'EACCES' });
+      if (flags === 'wx' && String(dest).endsWith(path.basename(second))) throw Object.assign(new Error(), { code: 'EACCES' });
       return open(dest, flags, mode);
     });
     const error = vi.spyOn(clack.log, 'error').mockImplementation(() => undefined);
-    expect(await runCommand(false, ['--plugin', 'bug-analysis'], repo)).toBe(1);
+    const args = mode.startsWith('plugin') ? ['--plugin', 'bug-analysis'] : ['--scope', mode === 'local' ? 'local' : 'user'];
+    expect(await runCommand(false, [...args, '--yes'], repo)).toBe(1);
     expect(error.mock.calls.flat().join('\n')).toContain(second);
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(bytes);
     await expect(fs.readFile(first, 'utf8')).resolves.toBe('user edit');
     await expect(fs.readFile(second, 'utf8')).resolves.toBe('second edit');
-    await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
+    if (mode !== 'local') await expect(fs.readFile(file, 'utf8')).resolves.toBe('local edit');
   });
 
   it('previews both scopes with their own manifest and does not heal either file', async () => {
@@ -2428,7 +2476,7 @@ describe('full uninstall with a routing check', () => {
     const localCla = path.join(repo, '.claude');
     const localState = path.join(repo, '.devflow');
     const paths = [devflowDir, localState].map(dir => path.join(dir, 'manifest.json'));
-    const old = JSON.stringify({ version: '3.3.0', plugins: [], features: {
+    const old = JSON.stringify({ version: '3.3.0', plugins: [], installedAt: 'then', updatedAt: 'then', features: {
       ambient: false, hud: false, kb: false, rules: false,
     } });
     const listed = path.join(localCla, 'commands', 'devflow', 'bug-analysis.md');
@@ -2506,12 +2554,14 @@ describe('full uninstall with a routing check', () => {
     expect(JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'))).toEqual({});
   });
 
-  it('keeps all artifacts when the lock record cannot be verified', async () => {
+  it.each([false, true])('keeps all artifacts when the lock record cannot be verified (preview: %s)', async preview => {
     const lockDir = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
     await fs.mkdir(lockDir, { mode: 0o700 });
     await fs.writeFile(path.join(lockDir, 'holder'), 'unverified', { mode: 0o600 });
+    const info = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
     const error = vi.spyOn(clack.log, 'error');
-    expect(await runCommand(false)).toBe(1);
+    expect(await runCommand(false, ['--scope', 'user', '--yes', ...(preview ? ['--dry-run'] : [])])).toBe(1);
+    expect(info.mock.calls.flat().join('\n')).not.toContain('tokenmeter.json');
     expect(error).toHaveBeenCalledWith('Devflow cannot verify the update lock. No change was made.');
     await fs.access(path.join(devflowDir, 'tokenmeter.json'));
     await fs.access(agent);
@@ -2744,33 +2794,24 @@ describe('runFullPhaseForScope (A8)', () => {
     }
   });
 
-  it.each(['user', 'local'] as const)('copies only agents that differ from the package and their saved choices in the %s scope', async scope => {
+  it.each(['user', 'local'] as const)('copies only manual model or effort edits in the %s scope', async scope => {
     const folder = path.join(claudeDir, 'agents', 'devflow');
-    await fs.mkdir(folder, { recursive: true });
-    const assets = [
-      ['explore', 'src/assets/agents', 'haiku'],
-      ['plan', 'src/assets/agents', 'sonnet'],
-      ['code', 'dist/agents', 'haiku'],
-    ] as const;
-    const edits = new Map<string, string>();
-    for (const [name, sourceDir, model] of assets) {
-      const source = await fs.readFile(path.join(getPackageRoot(), sourceDir, `${name}.md`), 'utf8');
-      const render = rewriteAgentFrontmatter(source, { model, effort: 'low' });
-      if (!render.ok) throw new Error(render.error);
-      edits.set(`${name}.md`, render.value.content);
-      await fs.writeFile(path.join(folder, `${name}.md`), render.value.content);
-    }
-    await fs.writeFile(path.join(devflowDir, 'agent-models.json'), JSON.stringify({ version: 1,
-      agents: { plan: { model: 'sonnet', effort: 'low' }, code: { model: 'opus', effort: 'low' } },
-    }));
+    const file = path.join(folder, 'explore.md');
+    const source = await fs.readFile(path.join(getPackageRoot(), 'src/assets/agents/explore.md'), 'utf8');
+    const modelEdit = source.replace(/^model: sonnet$/m, 'model: haiku');
+    const mapping = JSON.stringify({ version: 1, agents: { explore: { model: 'haiku', effort: 'high' } } });
     const root = path.join(scope === 'user' ? devflowDir : getDevFlowDirectory(), BACKUP_ROOT_NAME);
-    const existing = await fs.readdir(root).catch(() => []);
-    expect(await runFull(scope)).toBe('complete');
-    const [run] = (await fs.readdir(root)).filter(name => !existing.includes(name));
-    const copies = path.join(root, run, 'copies', 'agents', 'devflow');
-    expect((await fs.readdir(copies)).sort()).toEqual(['code.md', 'explore.md']);
-    for (const name of ['code.md', 'explore.md']) await expect(fs.readFile(path.join(copies, name), 'utf8')).resolves.toBe(edits.get(name));
-    await expect(fs.lstat(folder)).rejects.toMatchObject({ code: 'ENOENT' });
+    for (const [bytes, saved] of [[modelEdit, false], [modelEdit, true], [modelEdit.replace(/^effort: high$/m, 'effort: low'), true]] as const) {
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(file, bytes);
+      if (saved) await fs.writeFile(path.join(devflowDir, 'agent-models.json'), mapping);
+      const existing = await fs.readdir(root).catch(() => []);
+      expect(await runFull(scope)).toBe('complete');
+      const runs = (await fs.readdir(root)).filter(name => !existing.includes(name));
+      expect(runs).toHaveLength(saved && bytes === modelEdit ? 0 : 1);
+      for (const run of runs) await expect(fs.readFile(path.join(root, run, 'copies', 'agents', 'devflow', 'explore.md'), 'utf8')).resolves.toBe(bytes);
+      await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
   });
 
   it.each(['full', 'plugin'])('%s uninstall keeps and names a listed file that changes after its copy', async mode => {
@@ -2826,20 +2867,22 @@ describe('runFullPhaseForScope (A8)', () => {
     await expect(fs.readFile(path.join(root, run, 'copies', 'rules', 'devflow', 'commands.md'), 'utf8')).resolves.toBe('my old rule');
   });
 
-  it.each(['folder', 'file'])('names and keeps a shadow with an unreadable %s', async kind => {
-    const shadow = path.join(devflowDir, 'skills', 'typescript');
-    const source = path.join(shadow, 'SKILL.md');
-    await fs.mkdir(shadow, { recursive: true });
+  it.each(['folder', 'file', 'rule'])('names and keeps a shadow with an unreadable %s', async kind => {
+    const root = path.join(devflowDir, 'skills', 'typescript');
+    const source = kind === 'rule' ? path.join(devflowDir, 'rules', 'compliance.md') : path.join(root, 'SKILL.md');
+    const shadow = kind === 'rule' ? source : root;
+    await fs.mkdir(path.dirname(source), { recursive: true });
     await fs.writeFile(source, 'my shadow');
     const readdir = fs.readdir.bind(fs);
-    const access = fs.access.bind(fs);
+    const open = fs.open.bind(fs);
     const denied = Object.assign(new Error('cannot read shadow'), { code: 'EACCES' });
     const spy = kind === 'folder' ? vi.spyOn(fs, 'readdir').mockImplementation(async (file, options) => {
       if (file === shadow) throw denied;
       return readdir(file, options);
-    }) : vi.spyOn(fs, 'access').mockImplementation(async (file, mode) => {
-      if (file === source) throw denied;
-      return access(file, mode);
+    }) : vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      const handle = await open(file, flags, mode);
+      if (file === source) vi.spyOn(handle, 'read').mockRejectedValueOnce(denied);
+      return handle;
     });
     const log = vi.spyOn(clack.log, 'info').mockImplementation(() => undefined);
     try {
@@ -3201,10 +3244,11 @@ describe('uninstall and the install backups', () => {
 
   it('keeps a file that cannot be read during the wipe check', async () => {
     await seedBackups();
-    const access = fs.access.bind(fs);
-    const spy = vi.spyOn(fs, 'access').mockImplementation(async (file, mode) => {
-      if (file === backupFile && mode !== undefined) throw Object.assign(new Error('cannot read backup'), { code: 'EACCES' });
-      return access(file, mode);
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (file, flags, mode) => {
+      const handle = await open(file, flags, mode);
+      if (file === backupFile) vi.spyOn(handle, 'read').mockRejectedValueOnce(Object.assign(new Error(), { code: 'EIO' }));
+      return handle;
     });
     try {
       const { outcome, out } = await run({ isTTY: true, answer: true });

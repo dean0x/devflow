@@ -167,12 +167,27 @@ export function peekProxyUpdateLock(devflowDir: string): 'free' | 'busy' {
   return kind === 'absent' || kind === 'empty' || kind === 'dead' ? 'free' : 'busy';
 }
 
+/** Check admission without a lock attempt. The real run must still acquire the lock. */
+export function inspectProxyUpdateAdmission(devflowDir: string): 'free' | 'busy' | 'unverified' | 'root-writable' | 'lock-io' {
+  try {
+    const root = fs.lstatSync(devflowDir);
+    if (!isOwnDirectory(root)) return isDirectoryOwnedByUser(root) ? 'root-writable' : 'unverified';
+    const { kind } = inspect(join(devflowDir, PROXY_UPDATE_LOCK_NAME));
+    return kind === 'unverified' || kind === 'busy' ? kind : 'free';
+  } catch (err) {
+    return errorCode(err) === 'ENOENT' ? 'free' : 'lock-io';
+  }
+}
+
 /** @D-UPDATE-LOCK A stale-break directory can still contain a live or unverifiable holder. */
-export function canRemoveMovedProxyLock(handle: ProxyUpdateLock, name: string): boolean {
-  if (!name.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) || name.includes('/') ||
-      name.includes('\\') || !handle.stillHeld()) return false;
-  const { kind } = inspect(join(handle.devflowDir, name), () => false);
+export function isRemovableMovedProxyLock(devflowDir: string, name: string): boolean {
+  if (!name.startsWith(PROXY_UPDATE_LOCK_STALE_PREFIX) || name.includes('/') || name.includes('\\')) return false;
+  const { kind } = inspect(join(devflowDir, name), () => false);
   return kind === 'empty' || kind === 'dead';
+}
+
+export function canRemoveMovedProxyLock(handle: ProxyUpdateLock, name: string): boolean {
+  return handle.stillHeld() && isRemovableMovedProxyLock(handle.devflowDir, name);
 }
 
 function matchesDirectory(dir: string, expected: fs.Stats): boolean {

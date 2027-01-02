@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { constants, promises as fs } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { rewriteAgentFrontmatter } from '../../core/agent-frontmatter.js';
 import { loadShippedAgentDefaults, readAgentMapping, resolveEffective } from '../../core/agent-models.js';
@@ -9,7 +9,7 @@ import type { ManifestData } from '../../core/manifest.js';
 import { WORKFLOW_FOLDERS, type WorkflowFolder } from '../../core/mds-variants.js';
 import { createPathSet } from '../../core/path-set.js';
 import { skillFolderName, skillNameOfFolder } from '../../core/plugins.js';
-import { readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { probeRegularFile, readRegularFileBytes } from '../../core/read-file-bytes.js';
 import { RETIRED_SHIPPED, retiredPathSet } from '../../core/retired-shipped-names.js';
 import { createBackupSession, DEFAULT_ENTRY_CAP, escapeName, MAX_INSTALL_COPY_BYTES, MAX_INSTALL_FILE_BYTES, MAX_WALK_DEPTH, type PrepassTarget } from './install-backup.js';
 import { getInstallTarget } from './install-targets.js';
@@ -34,6 +34,7 @@ type Options = {
   /** Select exact paths relative to the Claude directory, with `/` separators. */
   readonly include?: (relative: string) => boolean;
   readonly workflowFolders?: readonly WorkflowFolder[];
+  readonly chargeCopy?: (bytes: number) => boolean;
 };
 
 export type UninstallPlan = {
@@ -98,7 +99,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     mayReadShadow: mayRead,
     onUnreadableShadow: folder => notes.set(folder, left(folder, 'could not read the shadow')),
   });
-  if (!shipped.ok) return shipped;
+  if (!shipped.ok) return { ok: false, reason: `Could not read the package: ${shipped.reason}` };
   const session = createBackupSession({
     ...opts, keep: true, now: () => new Date(), bytes: randomBytes, shipped: shipped.shipped,
     retired: createPathSet([...retiredPathSet().files, 'rules/devflow/commands.md']),
@@ -167,7 +168,7 @@ export async function planUninstall(opts: Options, report: (line: string, level?
         await addFolder(folder, true);
       } else if (include === undefined && bareSkills.has(name)) {
         await addFolder(folder, false, name);
-      } else if (prefixed && await mayRead(folder)) {
+      } else if ((prefixed || (include === undefined && name.endsWith('.old'))) && await mayRead(folder)) {
         notes.set(folder, own(folder));
       }
     }
@@ -178,19 +179,23 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const checked = new Map<string, { digest: string; copy: boolean }>();
   const agents = new Set<string>();
   async function read(file: string) {
-    if (!await mayRead(file) || !await session.canReadListed(file)) return null;
-    const result = await readRegularFileBytes(file, MAX_INSTALL_FILE_BYTES, { noFollow: true });
-    return result.ok ? result.bytes : null;
+    if (!await mayRead(file)) return { ok: false, code: 'changed-since-scan' } as const;
+    const code = await session.listedReadRefusal(file);
+    return code === null ? readRegularFileBytes(file, MAX_INSTALL_FILE_BYTES, { noFollow: true }) : { ok: false, code } as const;
   }
   for (const entry of session.snapshot().records ?? []) {
     if (entry.kind !== 'file' || entry.action !== 'remove' || path.basename(entry.path) === '.DS_Store') continue;
     if (path.dirname(entry.path) === agentsDir) agents.add(entry.path);
-    const bytes = await read(entry.path);
-    if (bytes === null) {
+    const result = await read(entry.path);
+    if (!result.ok) {
+      if (result.code === 'ENOENT') continue;
+      if (result.code !== 'changed-since-scan') {
+        return { ok: false, reason: `Could not read ${entry.path} (${result.code})` };
+      }
       notes.set(entry.path, left(entry.path, 'could not read it'));
       continue;
     }
-    const digest = hashBytes(bytes);
+    const digest = hashBytes(result.bytes);
     checked.set(entry.path, { digest, copy: !opts.hashes.has(digest) && !await expected(entry.path, digest) });
   }
 
@@ -210,10 +215,10 @@ export async function planUninstall(opts: Options, report: (line: string, level?
       if (stat.isSymbolicLink()) detail = await fs.readlink(file);
       else if (changed.has(file)) {
         if (!stat.isFile()) return false;
-        const bytes = await read(file);
-        if (bytes === null) return false;
-        detail = hashBytes(bytes);
-      } else if (stat.isFile()) await fs.access(file, constants.R_OK);
+        const result = await read(file);
+        if (!result.ok) return false;
+        detail = hashBytes(result.bytes);
+      } else if (stat.isFile() && await probeRegularFile(file) !== null) return false;
       entries.push(JSON.stringify([file, String(stat.mode), String(stat.size), String(stat.mtimeNs), detail]));
       if (!stat.isDirectory()) return true;
       const dir = await fs.opendir(file);
@@ -238,21 +243,23 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   }
 
   const savedCopies = new Set<string>();
+  let copiedBytes = 0;
+  const chargeCopy = opts.chargeCopy ?? ((size: number) => (copiedBytes += size) <= MAX_INSTALL_COPY_BYTES);
   const copies = async (guard?: UninstallGuard): Promise<boolean> => {
-    let copiedBytes = 0;
     for (const [file, { digest, copy }] of checked) {
       if (!copy || savedCopies.has(file) || await guard?.(file) === false) continue;
-      const bytes = await read(file);
-      if (bytes === null) {
-        report(`Could not read ${escapeName(file)} for its copy. Nothing was removed.`, 'error');
+      const source = await read(file);
+      if (!source.ok) {
+        if (source.code === 'ENOENT') continue;
+        report(`Could not read ${escapeName(file)} (${source.code}). Nothing was removed.`, 'error');
         return false;
       }
+      const { bytes } = source;
       if (hashBytes(bytes) !== digest) {
         notes.set(file, left(file, 'it changed during uninstall'));
         continue;
       }
-      copiedBytes += bytes.length;
-      if (copiedBytes > MAX_INSTALL_COPY_BYTES) {
+      if (!chargeCopy(bytes.length)) {
         report(`Could not save ${escapeName(file)}: copy size limit. Nothing was removed.`, 'error');
         return false;
       }
@@ -278,8 +285,8 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     for (const { folder } of folders) {
       await session.removeListed(folder, async file => {
         const wanted = checked.get(file);
-        const bytes = await read(file);
-        if (bytes === null || hashBytes(bytes) !== wanted?.digest) {
+        const result = await read(file);
+        if (!result.ok || hashBytes(result.bytes) !== wanted?.digest) {
           if (!notes.has(file)) notes.set(file, left(file, 'it changed during uninstall'));
           return false;
         }

@@ -19,7 +19,7 @@
  * {@link buildShippedSet} is pure. {@link loadShippedSet} reads the package and the shadows from
  * disk, within fixed bounds, and answers with a reason instead of a smaller set when it cannot.
  */
-import { constants, promises as fs } from 'fs';
+import { promises as fs } from 'fs';
 import * as path from 'path';
 
 import { skillsDir } from '../../core/assets.js';
@@ -41,6 +41,7 @@ import {
   getAllSkillNames,
   skillFolderName,
 } from '../../core/plugins.js';
+import { probeRegularFile } from '../../core/read-file-bytes.js';
 import { validateSkillShadow } from './installer.js';
 import { SETUP_AGENT_NAME } from './tracker-install.js';
 
@@ -142,8 +143,8 @@ async function listFiles(root: string, shadow?: LoadShippedSetOptions): Promise<
         if (entry.isFile() && shadow?.onUnreadableShadow !== undefined) {
           const file = path.join(next.dir, entry.name);
           if (await shadow.mayReadShadow?.(file) === false) continue;
-          try { await fs.access(file, constants.R_OK); }
-          catch { return { ok: false, reason: `could not read ${file}` }; }
+          const fault = await probeRegularFile(file);
+          if (fault !== null) return { ok: false, reason: `could not read ${file}` };
         }
         files.push(rel);
       }
@@ -212,6 +213,14 @@ export async function loadShippedSet(options: LoadShippedSetOptions): Promise<Lo
     shadowListings = found;
   }
 
+  if (options.onUnreadableShadow !== undefined) {
+    for (const name of [...getAllRuleNames(), ...FEATURE_OWNED_RULES]) {
+      const file = path.join(options.devflowDir, 'rules', `${name}.md`);
+      if (await options.mayReadShadow?.(file) === false) continue;
+      const fault = await probeRegularFile(file);
+      if (fault !== null && fault !== 'ENOENT' && fault !== 'ENOTDIR') options.onUnreadableShadow(file);
+    }
+  }
   return {
     ok: true,
     shipped: buildShippedSet({ packageSkillFiles, shadowListings, workflowFolders: options.workflowFolders }),
