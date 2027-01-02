@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Feature knowledge is saved in a repository with line-ending rules** — a rule such as `* text=auto eol=lf` in `.gitattributes`, or `core.autocrlf`, no longer stops the save on macOS and Linux. Before, the save stopped with "unsupported git transform" and the knowledge of the run was lost. If a knowledge file has CRLF line ends and such a rule applies, the save still stops. The update of feature knowledge stays off on Windows.
+
 ---
 
 ## [3.40.0] - 2027-01-02
