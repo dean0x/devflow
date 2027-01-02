@@ -191,8 +191,9 @@ export function formatInitResult(input: {
 }
 
 export function formatInitReady(commands: readonly string[]): string {
-  const command = commands.includes('/plan') ? '/plan' : commands[0];
-  return command === undefined ? 'Ready' : `Ready. Open Claude Code and run /devflow:${command.slice(1)}`;
+  const names = commands.map(command => command.slice(1));
+  const name = names.includes('plan') ? 'plan' : names[0];
+  return name === undefined ? 'Ready' : `Ready. Open Claude Code and run /devflow:${name}`;
 }
 
 export function formatInitSettingsSkip(file: string, skipped: readonly string[], denyEffect = ''): string {
