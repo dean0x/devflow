@@ -179,6 +179,28 @@ describe('init --recommended in a terminal', () => {
     expect(out).toContain('npx devflow-kit init --plugin=python');
   }, TEST_MS);
 
+  it.each([
+    { version: '1.9.0', legacy: {}, curation: false, knowledge: false, memory: true },
+    { version: '1.9.0', legacy: { decisions: true, kb: true }, curation: true, knowledge: true, memory: true },
+    { version: '1.9.0', legacy: { learning: true }, curation: true, knowledge: false, memory: true },
+    { version: '2.0.0', legacy: {}, curation: true, knowledge: true, memory: true },
+    { version: '2.1.0-rc.1', legacy: {}, curation: true, knowledge: true, memory: true },
+    { version: '0.9.0', legacy: {}, curation: false, knowledge: false, memory: false },
+  ])('keeps the switches known to $version or stored as $legacy', ({ version, legacy, curation, knowledge, memory }) => {
+    initWithNoTerminal('--recommended');
+    const { knownSettings: _known, features, ...manifest } = readManifest();
+    const raw: Record<string, unknown> = { ...features };
+    for (const key of ['curation', 'learning', 'knowledge', 'memory']) delete raw[key];
+    writeFileSync(manifestPath(), JSON.stringify({ ...manifest, version, features: { ...raw, ...legacy } }));
+
+    const out = initWithNoTerminal();
+    const memoryOn = memory && process.platform !== 'win32';
+    expect(readManifest().features).toMatchObject({ curation, learning: curation, knowledge: knowledge && process.platform !== 'win32', memory: memoryOn });
+    expect(readFileSync(userSettingsPath(), 'utf-8').includes('memory-worker')).toBe(memoryOn);
+    expect(out).not.toMatch(/New and [^:]+: (Curation|Working memory)/);
+    expect(readManifest().knownSettings?.curation).toBe(version === '2.0.0' ? '2.0.0' : undefined);
+  }, TEST_MS);
+
   it('keeps the known settings record without opening a question or printing its ids', () => {
     initInTerminal('--recommended');
     const knownSettings = { ...readManifest().knownSettings, 'later-setting': '9.0.0' };

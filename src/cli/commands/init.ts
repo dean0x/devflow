@@ -1503,12 +1503,13 @@ export const initCommand = new Command('init')
     }
     const featureSeed = profile === 'recommended' ? recommendation : startSeed.features;
     const offIfUnanswered = new Set(seedManifest === null ? [] : newItems.offIfUnanswered);
-    const keepNewSwitchOff = (key: 'hud' | 'rules' | 'knowledge' | 'tdd') =>
+    const keepNewSwitchOff = (key: 'hud' | 'rules' | 'knowledge' | 'tdd' | 'curation' | 'memory') =>
       offIfUnanswered.has(INIT_SETTINGS[key].id) ? false : featureSeed[key];
     const seed = {
       ...featureSeed,
       hud: keepNewSwitchOff('hud'), rules: keepNewSwitchOff('rules'),
       knowledge: keepNewSwitchOff('knowledge'), tdd: keepNewSwitchOff('tdd'),
+      curation: keepNewSwitchOff('curation'), memory: keepNewSwitchOff('memory'),
     };
     if (savedMachineYes && archiveSource !== undefined && !options.reset) answeredSettings.add(INIT_SETTINGS.archive.id);
     const archive = await askArchiveQuestion({

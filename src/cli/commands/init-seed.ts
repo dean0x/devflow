@@ -24,7 +24,7 @@ import {
 import { type FeatureConfig } from '../../core/feature-config.js';
 import { isOptInFeatureOn, readStoredMachineFeature } from '../../core/feature-switch.js';
 import { DEFAULT_GATE_LEVEL, type GateLevel } from '../../core/gate-level.js';
-import { isKnownSetting, type ManifestData, type SecurityMode } from '../../core/manifest.js';
+import { detectUpgrade, isKnownSetting, type ManifestData, type SecurityMode } from '../../core/manifest.js';
 import { PREVIOUS_COMMAND_PLUGINS, STARTER_COMMAND_PLUGINS, partitionSelectablePlugins, type PluginDefinition } from '../../core/plugins.js';
 import { type ComplianceFeatureState } from '../../core/compliance.js';
 import { DEFAULT_TRACKER_PROVIDER, type TrackerFeatureState } from '../../core/tracker.js';
@@ -337,10 +337,16 @@ export function resolveNewInitItems(
   const commands = partitionSelectablePlugins(plugins).workflow.filter(plugin =>
     !plugin.optional && !knownPlugins.has(plugin.name),
   );
-  const offIfUnanswered = settings.filter(({ id, start, recommended }) =>
-    (start === true || recommended === true) &&
-    options.storedFeatures !== undefined && !hasStoredSwitch(options.storedFeatures, id),
-  ).map(({ id }) => id);
+  const offIfUnanswered = settings.filter(({ id, since, start, recommended }) => {
+    if (options.storedFeatures === undefined || hasStoredSwitch(options.storedFeatures, id)) return false;
+    // The reader supplies true for these absent switches. Keep that default only
+    // for an install from a version that knew the switch.
+    if (id === INIT_SETTINGS.curation.id || id === INIT_SETTINGS.memory.id || id === INIT_SETTINGS.knowledge.id) {
+      const release = detectUpgrade(since, manifest?.version ?? null);
+      return !release.isSameVersion && !release.isDowngrade;
+    }
+    return start === true || recommended === true;
+  }).map(({ id }) => id);
   return { settings, flags, commands, offIfUnanswered, knownSettings };
 }
 
