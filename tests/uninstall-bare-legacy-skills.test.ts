@@ -14,6 +14,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { runDryRunPhase, runFullPhaseForScope } from '../src/cli/commands/uninstall.js';
+import { skillFolderName } from '../src/core/plugins.js';
 import { assertTempHome, TEMP_HOME_PREFIX } from './setup/home-isolation.js';
 
 /** The `SKILL.md` that devflow-kit 1.8.3 installed for the bare `python` skill, byte for byte. */
@@ -28,6 +29,8 @@ describe('uninstall and the bare legacy skill folders', () => {
   let devflowDir: string;
   let skillsDir: string;
   let linkTarget: string;
+  const typescript = skillFolderName('typescript');
+  const backups = () => path.join(devflowDir, 'install-backups');
 
   const skill = (name: string): string => path.join(skillsDir, name);
   const exists = (file: string): Promise<boolean> => fs.lstat(file).then(() => true, () => false);
@@ -36,6 +39,7 @@ describe('uninstall and the bare legacy skill folders', () => {
     home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), TEMP_HOME_PREFIX)));
     assertTempHome(home);
     vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     claudeDir = path.join(home, '.claude');
     devflowDir = path.join(home, '.devflow');
     skillsDir = path.join(claudeDir, 'skills');
@@ -53,10 +57,10 @@ describe('uninstall and the bare legacy skill folders', () => {
     // A link under a legacy name, to a folder that holds the released bytes: the check does not follow it.
     await fs.mkdir(linkTarget, { recursive: true });
     await fs.copyFile(RELEASED_PYTHON, path.join(linkTarget, 'SKILL.md'));
-    await fs.symlink(linkTarget, skill('java'));
-    // A folder in the namespace of devflow keeps its current behaviour: it is removed.
-    await fs.mkdir(skill('devflow:typescript'), { recursive: true });
-    await fs.writeFile(path.join(skill('devflow:typescript'), 'SKILL.md'), '# devflow file\n', 'utf-8');
+    if (process.platform !== 'win32') await fs.symlink(linkTarget, skill('java'));
+    // This skill has a listed file and no other contents.
+    await fs.mkdir(skill(typescript), { recursive: true });
+    await fs.writeFile(path.join(skill(typescript), 'SKILL.md'), '# devflow file\n', 'utf-8');
   });
 
   afterEach(async () => {
@@ -97,7 +101,6 @@ describe('uninstall and the bare legacy skill folders', () => {
       scopesToUninstall: ['user'],
       isSelectiveUninstall: false,
       selectedPlugins: [],
-      installedPlugins: [],
     }));
     return out.split('\n').filter(line => line.includes(skillsDir + path.sep));
   }
@@ -106,26 +109,58 @@ describe('uninstall and the bare legacy skill folders', () => {
     const out = await fullUninstall();
 
     expect(await exists(skill('python')), 'the released copy is removed').toBe(false);
-    expect(await exists(skill('devflow:typescript')), 'a folder in the devflow namespace is removed').toBe(false);
+    expect(await exists(skill(typescript)), 'a folder in the devflow namespace is removed').toBe(false);
     expect(await fs.readFile(path.join(skill('go'), 'SKILL.md'), 'utf-8')).toBe(USER_SKILL_BYTES);
     expect(await fs.readFile(path.join(skill('rust'), 'notes.txt'), 'utf-8')).toBe('the user wrote this\n');
-    expect((await fs.lstat(skill('java'))).isSymbolicLink(), 'the link stays a link').toBe(true);
+    if (process.platform !== 'win32') expect((await fs.lstat(skill('java'))).isSymbolicLink()).toBe(true);
     expect(await fs.readFile(path.join(linkTarget, 'SKILL.md'), 'utf-8')).toBe(await fs.readFile(RELEASED_PYTHON, 'utf-8'));
 
-    expect(out).toContain(`Kept ${skill('go')}: ${NOT_MADE}`);
-    expect(out).toContain(`Kept ${skill('rust')}: ${UNDECIDED}`);
-    expect(out).toContain(`Kept ${skill('java')}: ${UNDECIDED}`);
-    expect(out, 'a removed folder is not reported as kept').not.toContain(`Kept ${skill('python')}`);
+    expect(out).toContain(`${skill('go')} (kept: ${NOT_MADE})`);
+    expect(out).toContain(`${skill('rust')} (kept: ${UNDECIDED})`);
+    if (process.platform !== 'win32') expect(out).toContain(`${skill('java')} (kept: ${UNDECIDED})`);
+    expect(out).not.toContain(`${skill('python')} (kept:`);
+  });
+
+  it('leaves a bare skill in place if it becomes a personal skill before removal', async () => {
+    const file = path.join(skill('python'), 'SKILL.md');
+    await fs.mkdir(devflowDir);
+    await fs.writeFile(path.join(devflowDir, 'hud.json'), '{}');
+    const out = await captureStdout(() => runFullPhaseForScope({
+      scope: 'user', claudeDir, devflowDir, devflowScriptsDir: path.join(devflowDir, 'scripts'),
+      verbose: false, keepDocs: false, isTTY: true,
+      confirm: async () => { await fs.writeFile(file, USER_SKILL_BYTES); return true; },
+    }));
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe(USER_SKILL_BYTES);
+    expect(out).toContain(`${skill('python')} (kept:`);
+  });
+
+  it('saves released, retired and nested skill folders with their own notes', async () => {
+    const retired = skillFolderName('code-smell');
+    for (const name of [retired, 'devflow']) await fs.mkdir(skill(name), { recursive: true });
+    for (const name of ['python', retired, 'devflow']) await fs.writeFile(path.join(skill(name), 'notes.md'), name);
+
+    await fullUninstall();
+
+    const [run] = await fs.readdir(backups());
+    await expect(fs.readFile(path.join(backups(), run, 'skills', 'python', 'SKILL.md'))).resolves.toEqual(await fs.readFile(RELEASED_PYTHON));
+    for (const name of ['python', retired, 'devflow']) {
+      await expect(fs.readFile(path.join(backups(), run, 'skills', name, 'notes.md'), 'utf8')).resolves.toBe(name);
+      expect(await exists(skill(name))).toBe(false);
+    }
   });
 
   it('names no folder that is absent, and the user folders of a name outside the legacy list are not named', async () => {
-    await fs.mkdir(skill('security'), { recursive: true });
-    await fs.writeFile(path.join(skill('security'), 'SKILL.md'), USER_SKILL_BYTES, 'utf-8');
+    const names = ['security', 'testing', 'git', skillFolderName('my-own-skill')];
+    for (const name of names) {
+      await fs.mkdir(skill(name), { recursive: true });
+      await fs.writeFile(path.join(skill(name), 'SKILL.md'), USER_SKILL_BYTES);
+    }
 
     const out = await fullUninstall();
 
-    expect(await fs.readFile(path.join(skill('security'), 'SKILL.md'), 'utf-8')).toBe(USER_SKILL_BYTES);
-    expect(out).not.toContain(skill('security'));
+    for (const name of names) await expect(fs.readFile(path.join(skill(name), 'SKILL.md'), 'utf8')).resolves.toBe(USER_SKILL_BYTES);
+    for (const name of names.slice(0, 3)) expect(out).not.toContain(skill(name));
+    expect(out).toContain(`${skill(names[3])} (kept: devflow did not install it)`);
     expect(out).not.toContain(skill('plan'));
   });
 
@@ -138,14 +173,14 @@ describe('uninstall and the bare legacy skill folders', () => {
       .map(line => line.slice(line.indexOf(skillsDir)).trim());
     expect(previewKept.some(line => line.includes(`${skill('go')} (kept: ${NOT_MADE})`))).toBe(true);
     expect(previewKept.some(line => line.includes(`${skill('rust')} (kept: ${UNDECIDED})`))).toBe(true);
-    expect(previewKept.some(line => line.includes(`${skill('java')} (kept: ${UNDECIDED})`))).toBe(true);
-    expect(previewRemoved.sort()).toEqual([skill('devflow:typescript'), skill('python')].sort());
+    if (process.platform !== 'win32') expect(previewKept.some(line => line.includes(`${skill('java')} (kept: ${UNDECIDED})`))).toBe(true);
+    expect(previewRemoved.sort()).toEqual([
+      skill(typescript),
+      `${skill('python')} (moves to ~/.devflow/install-backups)`,
+      `${path.join(skill(typescript), 'SKILL.md')} (a copy goes to ~/.devflow/install-backups: it differs from this version)`,
+    ].sort());
 
     await fullUninstall();
-    const gone: string[] = [];
-    for (const name of ['python', 'go', 'rust', 'java', 'devflow:typescript']) {
-      if (!(await exists(skill(name)))) gone.push(skill(name));
-    }
-    expect(gone.sort(), 'the dry run and the removal act on the same folders').toEqual(previewRemoved.sort());
+    for (const line of previewRemoved) expect(await exists(line.split(' (')[0])).toBe(false);
   });
 });

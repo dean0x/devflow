@@ -3,8 +3,8 @@
  *
  * `init --scope local` is retired (D-SCOPE-RETIRED), but repos it installed into
  * still carry `<repo>/.claude` and `<repo>/.devflow` install artifacts, so
- * `uninstall` keeps detecting and removing them. What it must never do on that
- * path is reach the user's machine-wide state:
+ * `uninstall` still removes them. It saves local edits in the machine backup folder.
+ * With packaged files and no edits, it leaves the machine state intact:
  *
  *   TP-14 (AC-11) — a seeded legacy install is detected by a plain `uninstall` and
  *                   cleaned (its commands, agents, skills, scripts, manifest and
@@ -49,6 +49,7 @@ import * as p from '@clack/prompts';
 import { managedCliArgs, requireBuiltCli, sandboxEnv } from './helpers.js';
 import { runCleanupPhase, runFullPhaseForScope, runSelectivePhaseForScope } from '../src/cli/commands/uninstall.js';
 import { DEVFLOW_PLUGINS } from '../src/core/plugins.js';
+import { getPackageRoot } from '../src/core/paths.js';
 import * as claudePaths from '../src/targets/claude-code/claude-paths.js';
 import { DEVFLOW_HISTORICAL_DENY } from '../src/targets/claude-code/post-install.js';
 
@@ -125,12 +126,13 @@ async function seedLegacyRepo(repo: string): Promise<void> {
   execFileSync('git', ['init', '-q'], { cwd: repo });
   const claude = path.join(repo, '.claude');
   const devflow = path.join(repo, '.devflow');
+  const packageRoot = getPackageRoot();
   await fs.mkdir(path.join(claude, 'commands', 'devflow'), { recursive: true });
-  await fs.writeFile(path.join(claude, 'commands', 'devflow', 'implement.md'), '# implement\n');
+  await fs.copyFile(path.join(packageRoot, 'dist', 'commands', 'implement.md'), path.join(claude, 'commands', 'devflow', 'implement.md'));
   await fs.mkdir(path.join(claude, 'agents', 'devflow'), { recursive: true });
-  await fs.writeFile(path.join(claude, 'agents', 'devflow', 'code.md'), '# code\n');
+  await fs.copyFile(path.join(packageRoot, 'dist', 'agents', 'code.md'), path.join(claude, 'agents', 'devflow', 'code.md'));
   await fs.mkdir(path.join(claude, 'skills', 'devflow:testing'), { recursive: true });
-  await fs.writeFile(path.join(claude, 'skills', 'devflow:testing', 'SKILL.md'), '# testing\n');
+  await fs.copyFile(path.join(packageRoot, 'src', 'assets', 'skills', 'testing', 'SKILL.md'), path.join(claude, 'skills', 'devflow:testing', 'SKILL.md'));
   await fs.writeFile(path.join(claude, 'settings.json'), JSON.stringify({
     hooks: {
       Stop: [hookEntry(`${devflow}/scripts/hooks/run-hook capture-turn`)],
@@ -171,7 +173,7 @@ async function expectLegacyInstallCleaned(repo: string): Promise<void> {
 // In-process: the phases with every prompt answered "yes"
 // ---------------------------------------------------------------------------
 
-describe('legacy local uninstall phases never touch HOME (AC-43, in-process)', () => {
+describe('legacy local uninstall leaves the machine install intact', () => {
   let home: string;
   let repo: string;
 

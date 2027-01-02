@@ -9,11 +9,14 @@ import { bashFor, HOOKS_DIR, probeSessionStartClaudeDir } from './shell-hooks-he
 import { getAllSkillNames, skillFolderName, skillNameOfFolder } from '../src/core/plugins.js';
 import { LEGACY_SKILL_NAMES } from '../src/targets/claude-code/legacy.js';
 import {
-  devflowHookOwner, normalizeScriptCommand, scriptCommand,
+  devflowHookOwner, ensureHook, normalizeScriptCommand, scriptCommand, type HookMatcher, type Settings,
 } from '../src/targets/claude-code/hooks.js';
 import { limitHere } from '../src/core/windows-limits.js';
 import { installedPromptText } from '../src/targets/claude-code/prompt-text.js';
 import { substituteSettingsTemplate } from '../src/targets/claude-code/post-install.js';
+import { addHudStatusLine, removeHudStatusLine } from '../src/cli/commands/hud.js';
+import { addCaptureHooks, removeCaptureHooks } from '../src/cli/commands/capture.js';
+import { getDevFlowDirectory } from '../src/targets/claude-code/claude-paths.js';
 
 const ROOT = join(import.meta.dirname, '..');
 /** The characters that Windows refuses in a file name, without the path separators. */
@@ -273,10 +276,59 @@ describe('script commands on Windows', () => {
     expect(scriptCommand('/home/ada/.devflow/scripts/hud.sh', '', 'linux')).toBe('/home/ada/.devflow/scripts/hud.sh');
   });
 
-  it.runIf(process.platform === 'win32')('recognises its own hook and no other hook', () => {
-    const owns = devflowHookOwner(['preamble']);
-    expect(owns({ type: 'command', command })).toBe(true);
-    expect(owns({ type: 'command', command: 'echo "C:/x/.devflow/scripts/hooks/run-hook" preamble' })).toBe(false);
+  it('replaces Devflow hooks and the status line when init uses a new home', () => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    try {
+      const current = getDevFlowDirectory();
+      const configure = (json: string, dir: string) => addHudStatusLine(addCaptureHooks(removeCaptureHooks(json), dir), dir);
+      const result: Settings = JSON.parse(configure(configure('{}', 'D:/Old Home/.devflow'), current));
+      const fresh: Settings = JSON.parse(configure('{}', current));
+      expect.soft(result.hooks).toEqual(fresh.hooks);
+      expect(result.statusLine).toEqual(fresh.statusLine);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it.each([
+    [devflowDir, true],
+    ['D:/tools/.devflow', true],
+    ['D:/tools', false],
+    ['tools/.devflow', false],
+    [`${devflowDir}-old`, false],
+    ['D:/TOOLS/.DEVFLOW', true, 'ScRiPtS'],
+    ['C:/Custom Devflow', true, 'scripts', 'C:/Custom Devflow'],
+    ['D:/tools/../.devflow', false],
+    [`${devflowDir}/team`, false],
+    [`${devflowDir}/team/.devflow`, false],
+  ] as const)('matches hooks and the status line by their script path (%s)', (folder, owned, scripts = 'scripts', root = devflowDir) => {
+    const hook = scriptCommand(`${folder}/${scripts}/hooks/run-hook`, 'preamble', 'win32');
+    const owns = devflowHookOwner(['preamble'], [], 'win32', root);
+    expect.soft(owns({ type: 'command', command: hook })).toBe(owned);
+    const settings = JSON.stringify({ statusLine: { type: 'command', command:
+      scriptCommand(`${folder}/${scripts}/hud.sh`, '', 'win32') } });
+    expect(removeHudStatusLine(settings, 'win32', root) === settings).toBe(!owned);
+  });
+
+  it.each([devflowDir, 'D:/tools/.devflow'])('keeps commands with different arguments (%s)', folder => {
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    const hook = scriptCommand(`${folder}/scripts/hooks/run-hook`, 'preamble extra', 'win32');
+    expect.soft(owns({ type: 'command', command: hook })).toBe(false);
+    const settings = JSON.stringify({ statusLine: { command: scriptCommand(`${folder}/scripts/hud.sh`, 'extra', 'win32') } });
+    expect(removeHudStatusLine(settings, 'win32', devflowDir)).toBe(settings);
+  });
+
+  it('keeps commands with a shell variable in the folder', () => {
+    const folder = 'D:/$folder/.devflow';
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    expect.soft(owns({ type: 'command', command: `bash "${folder}/scripts/hooks/run-hook" preamble` })).toBe(false);
+    const settings = JSON.stringify({ statusLine: { command: `bash "${folder}/scripts/hud.sh"` } });
+    expect(removeHudStatusLine(settings, 'win32', devflowDir)).toBe(settings);
+  });
+
+  it('does not claim a command that prints a script path', () => {
+    const owns = devflowHookOwner(['preamble'], [], 'win32', devflowDir);
+    expect(owns({ type: 'command', command: command.replace('bash', 'echo') })).toBe(false);
   });
 
   it('removes its wrapper only on Windows', () => {
@@ -288,9 +340,17 @@ describe('script commands on Windows', () => {
   it('makes settings that parse, each command in the Windows form', () => {
     const template = readFileSync(join(ROOT, 'src', 'targets', 'claude-code', 'templates', 'settings.json'), 'utf-8');
     const text = substituteSettingsTemplate(template, devflowDir, 'win32');
-    const settings = JSON.parse(text) as { statusLine: { command: string }; hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+    const settings = JSON.parse(text) as { statusLine: { command: string }; hooks: Record<string, HookMatcher[]> };
     const commands = [settings.statusLine, ...Object.values(settings.hooks).flat().flatMap(g => g.hooks)].map(h => h.command);
     expect(commands.length).toBeGreaterThan(3);
     for (const c of commands) expect(c).toMatch(/^bash "C:\/Users\/Ada Lovelace\/\.devflow\/scripts\/(?:hud\.sh"|hooks\/run-hook" [a-z-]+)$/);
+    for (const [event, groups] of Object.entries(settings.hooks)) {
+      for (const group of groups) for (const hook of group.hooks) {
+        const marker = hook.command.slice(hook.command.lastIndexOf(' ') + 1);
+        const owns = devflowHookOwner([marker], [], 'win32', devflowDir);
+        expect(ensureHook(settings, event, owns, group), hook.command).toBe(false);
+      }
+    }
+    expect(JSON.parse(removeHudStatusLine(text, 'win32', devflowDir))).not.toHaveProperty('statusLine');
   });
 });
