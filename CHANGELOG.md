@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Windows, init keeps saved choices from manifests with a UTF-8 byte-order mark.
 - On Windows, init and `hud --disable` report an error if they cannot update settings.
 - The help text after an interrupted install appears only on Windows.
+- On Windows, uninstall completes when the archive folder has no consent file.
 
 ---
 

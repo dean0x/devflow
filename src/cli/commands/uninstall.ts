@@ -2069,8 +2069,12 @@ async function inspectArchiveUninstall(devflowDir: string): Promise<ArchiveUnins
     }
     if (!stat.isDirectory()) return { kind: 'failed', message: `The archive needs a regular folder at ${archivePathText(dir)}.` };
     const consent = loadArchiveConsent();
+    if (!consent.ok) return { kind: 'failed', message: 'Archive scripts are not available.' };
+    if (process.platform === 'win32' && await archiveLstat(consent.value.consentPath(devflowDir)) === undefined) {
+      return { kind: 'none' };
+    }
     const runtime = loadArchiveRuntime();
-    if (!consent.ok || !runtime.ok) return { kind: 'failed', message: 'Archive scripts are not available.' };
+    if (!runtime.ok) return { kind: 'failed', message: 'Archive scripts are not available.' };
     const selected = consent.value.readConsent(devflowDir);
     if (!selected.ok) {
       return { kind: 'failed', message: `The archive consent file is invalid. Delete ${archivePathText(consent.value.consentPath(devflowDir))}. ` +

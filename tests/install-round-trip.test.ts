@@ -208,6 +208,15 @@ it('reports a partial install if Windows refuses the update lock after files cha
 }, TEST_TIMEOUT_MS);
 
 describe('uninstall preview and removal', () => {
+  it.runIf(process.platform === 'win32')('completes when the archive folder is empty', () => {
+    devflowOk('init', '--recommended');
+    mkdirSync(join(home, '.devflow', 'archive'), { recursive: true });
+
+    devflowOk('uninstall', '--yes');
+
+    expect(leftovers()).toEqual([]);
+  }, TEST_TIMEOUT_MS);
+
   const edited = join('commands', 'devflow', 'implement.md');
   const ownSkill = join('skills', 'go', 'SKILL.md');
   const bareOld = join('skills', 'mine.old', 'SKILL.md');
