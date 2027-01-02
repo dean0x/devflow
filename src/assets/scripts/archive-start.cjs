@@ -70,15 +70,30 @@ function finish(devflowDir, project, code) {
   if (stillConsented(devflowDir, project.key)) {
     recordCode(project.key, code);
   } else {
+    const store = setup.checkArchiveStore(project);
+    if (store.kind === 'stand-alone') { recordCode(project.key, store.code); return; }
     // Off can race with init. Only the installed entry can remove its hooks.
     setup.uninstallArchiveProject(devflowDir, project);
     recordCode(project.key, 'ok');
   }
 }
 
+function recordStoreBlock(devflowDir, project, store) {
+  if (store.kind === 'other-sessions') {
+    const change = consent.projectOff(devflowDir, project.key);
+    if (!change.ok) { recordCode(project.key, change.error); return; }
+    setup.uninstallArchiveProject(devflowDir, project);
+  }
+  recordCode(project.key, store.code);
+}
+
 function setupAndRecord(devflowDir, project) {
   const result = setup.setupArchiveProject(devflowDir, project);
   if (result.kind === 'busy') return;
+  if (result.kind === 'stand-alone' || result.kind === 'store-unavailable' || result.kind === 'other-sessions') {
+    recordStoreBlock(devflowDir, project, result);
+    return;
+  }
   if (result.kind === 'turned-off') { recordCode(project.key, 'ok'); return; }
   if (result.kind === 'ready') {
     const code = stillConsented(devflowDir, project.key) ? diagnose(devflowDir, project).code : 'ok';
@@ -112,6 +127,9 @@ function start(devflowDir, cwd, key) {
   if (policy.kind === 'busy') return;
   if (policy.kind === 'forbidden') { finish(devflowDir, project, 'ok'); return; }
   if (policy.kind === 'failed') { recordCode(key, policy.code); return; }
+
+  const store = setup.checkArchiveStore(project);
+  if (store.kind !== 'ready') { recordStoreBlock(devflowDir, project, store); return; }
 
   const initial = diagnose(devflowDir, project);
   if (initial.code === 'LOCK_BUSY') return;

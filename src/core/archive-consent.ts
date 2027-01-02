@@ -40,7 +40,7 @@ export interface ArchiveConsentModule {
   >;
   listProjects(devflowDir: string): Result<readonly (readonly [string, ArchiveConsentEntry])[], 'INVALID_CONSENT'>;
   projectHasConsent(consent: ArchiveConsent, projectKey: string, now?: Date): boolean;
-  machineYes(devflowDir: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
+  machineYes(devflowDir: string, version: string, options?: ArchiveConsentDeps & { readonly keepProjectOff?: string }): ArchiveConsentChange;
   machineOff(devflowDir: string): ArchiveConsentChange;
   projectYes(devflowDir: string, projectKey: string, version: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;
   projectOff(devflowDir: string, projectKey: string, deps?: ArchiveConsentDeps): ArchiveConsentChange;

@@ -15,10 +15,17 @@ export interface ArchiveRun {
   readonly code: string | undefined;
 }
 
+export type ArchiveStoreBlock =
+  | { readonly kind: 'stand-alone' | 'store-unavailable'; readonly code: 'ARCHIVE_NEEDS_UPDATE' }
+  | { readonly kind: 'other-sessions'; readonly code: 'ARCHIVE_OTHER_SESSIONS' };
+
+export type ArchiveStoreCheck = { readonly kind: 'ready' } | ArchiveStoreBlock;
+
 export type ArchiveSetupResult =
   | { readonly kind: 'ready' | 'turned-off'; readonly run: ArchiveRun }
   | { readonly kind: 'busy' | 'forbidden' | 'no-consent' }
-  | { readonly kind: 'failed'; readonly code: string; readonly run?: ArchiveRun };
+  | { readonly kind: 'failed'; readonly code: string; readonly run?: ArchiveRun }
+  | ArchiveStoreBlock;
 
 export type ArchiveExecutableIssue =
   | { readonly kind: 'check' | 'version-check'; readonly code: string }
@@ -35,6 +42,7 @@ export interface ArchiveDoctor {
 export interface ArchiveSetupModule {
   resolveArchiveProject(cwd: string): Result<ArchiveProject, 'NO_PROJECT' | 'GIT_FAILED'>;
   readArchiveProjectPolicy(project: ArchiveProject): Result<'allowed' | 'forbidden', 'GIT_FAILED' | 'PROJECT_CONFIG_INVALID'>;
+  checkArchiveStore(project: ArchiveProject): ArchiveStoreCheck;
   runArchiveEntry(devflowDir: string, cwd: string, argv: readonly string[]): ArchiveRun;
   diagnoseArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveDoctor;
   setupArchiveProject(devflowDir: string, project: ArchiveProject): ArchiveSetupResult;
@@ -45,7 +53,7 @@ export interface ArchiveSetupModule {
 }
 
 const SURFACE = {
-  resolveArchiveProject: 'function', readArchiveProjectPolicy: 'function', runArchiveEntry: 'function',
+  resolveArchiveProject: 'function', readArchiveProjectPolicy: 'function', checkArchiveStore: 'function', runArchiveEntry: 'function',
   diagnoseArchiveProject: 'function', setupArchiveProject: 'function', uninstallArchiveProject: 'function',
   listArchiveSetupMarkers: 'function',
 } as const satisfies Record<keyof ArchiveSetupModule, SurfaceKind>;

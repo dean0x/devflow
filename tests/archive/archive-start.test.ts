@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, cpSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,18 +10,28 @@ import { sandboxEnv } from '../helpers.js';
 
 const TIMEOUT = 60_000;
 const VERSION = '1.2.3';
+const PROJECT_RECORD = {
+  schema: 1, project_id: '00000000-0000-4000-8000-000000000001', created_at: '2026-12-01T00:00:00Z', remote: null,
+};
 
 const fakeArchive = `
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 const dir = process.cwd() + '/.git/';
+const settings = process.cwd() + '/.claude/settings.json';
 const file = name => dir + name;
 const read = name => existsSync(file(name)) ? readFileSync(file(name), 'utf8').trim() : '';
 const write = (name, data = '') => writeFileSync(file(name), data);
 const command = process.argv[2];
 write('calls', command + '\\n');
+const choice = () => JSON.parse(readFileSync(process.env.ARCHIVE_CONSENT_FILE, 'utf8')).projects[file('').slice(0, -1)]?.state;
+const standaloneRecord = ${JSON.stringify(JSON.stringify(PROJECT_RECORD))};
 function fail(code) { console.error(code + ': Test diagnostic.'); process.exitCode = 1; }
 if (command === 'doctor') {
+  if (existsSync(file('store-at-doctor'))) {
+    mkdirSync(file('archive-store'));
+    write('archive-store/project.json', standaloneRecord);
+  }
   if (read('doctor-code')) fail(read('doctor-code'));
   else if (!existsSync(file('store'))) fail('NOT_ACTIVE');
   else {
@@ -46,9 +56,13 @@ if (command === 'doctor') {
     const already = existsSync(file('store')) && existsSync(file('module-hooks'));
     write('store');
     write('module-hooks');
+    if (existsSync(settings)) writeFileSync(settings, '{"hooks":{}}');
     console.log(already ? 'already initialized' : 'initialized');
   }
 } else if (command === 'uninstall') {
+  if (existsSync(file('expect-project-off'))) write('observed-choice', choice() ?? 'absent');
+  if (process.argv.length > 3) fail('BAD_INPUT');
+  if (existsSync(settings)) writeFileSync(settings, '{}');
   const hadHooks = existsSync(file('module-hooks'));
   if (hadHooks) unlinkSync(file('module-hooks'));
   if (existsSync(file('store'))) console.log('uninstalled');
@@ -103,6 +117,20 @@ function commitPolicy(curation: boolean): void {
   git(repo, 'commit', '-qm', 'Set project policy');
 }
 
+function makeStore(managed: boolean, folder = join(key, 'archive-store')): string {
+  mkdirSync(folder, { recursive: true });
+  const record = join(folder, 'project.json');
+  writeFileSync(record, JSON.stringify({ ...PROJECT_RECORD, ...(managed ? { managed: true } : {}) }));
+  return record;
+}
+
+function makeSessionFolder(): string {
+  makeStore(true);
+  const folder = join(key, 'archive-store', 'archive', 'sessions', '2026', '12');
+  mkdirSync(folder, { recursive: true });
+  return folder;
+}
+
 const CODE = 'devflow-archive-code';
 const SILENT = { status: 0, stdout: '', stderr: '' };
 beforeEach(() => {
@@ -125,6 +153,130 @@ afterEach(() => rmSync(scratch, { recursive: true, force: true }));
 
 const supported = process.platform === 'darwin' || process.platform === 'linux';
 describe.skipIf(!supported)('archive start', { timeout: TIMEOUT }, () => {
+  it('leaves the stand-alone archive and its hooks as they are', async () => {
+    const record = makeStore(false);
+    const settings = join(repo, '.claude', 'settings.json');
+    mkdirSync(dirname(settings));
+    writeFileSync(settings, '{"hooks":{"SessionStart":[]}}\n');
+    put('module-hooks', 'stand-alone hooks');
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    const paths = [record, settings, join(devflow, 'archive', 'consent.json')];
+    const before = paths.map(file => readFileSync(file));
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(paths.map(file => readFileSync(file))).toEqual(before);
+    expect(get('module-hooks')).toBe('stand-alone hooks');
+    expect(ready('calls')).toBe(false);
+    expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+  });
+
+  it('keeps the stand-alone archive hooks when the project does not permit the Devflow archive', async () => {
+    makeStore(false);
+    put('module-hooks');
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    commitPolicy(false);
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(ready('module-hooks')).toBe(true);
+    expect(ready('calls')).toBe(false);
+    expect(latestConsent().projects[key]?.state).toBe('no');
+  });
+
+  it.each(['older store', 'both stores', 'separate store folder', 'missing record'])(
+    'leaves the store as it is with %s', async location => {
+      const active = join(key, 'archive-store');
+      if (location === 'both stores') makeStore(true);
+      if (location === 'missing record') mkdirSync(active);
+      else if (location === 'separate store folder') {
+        const separate = join(scratch, 'separate');
+        makeStore(true, separate);
+        symlinkSync(separate, active);
+      } else makeStore(false, join(repo, '.archive'));
+      expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+
+      expect(await start()).toEqual(SILENT);
+
+      expect(latestConsent().projects).toEqual({});
+      expect(ready('calls')).toBe(false);
+      expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+    },
+  );
+
+  it.each(['external record', 'large record', 'damaged record'])('leaves the store as it is with a %s', async issue => {
+    const record = makeStore(true);
+    if (issue === 'external record') {
+      const separate = makeStore(true, join(scratch, 'separate'));
+      rmSync(record);
+      symlinkSync(separate, record);
+    } else writeFileSync(record, issue === 'large record' ? readFileSync(record, 'utf8').padEnd(64 * 1024 + 1) : '{');
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(latestConsent().projects).toEqual({});
+    expect(ready('calls')).toBe(false);
+    expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+  });
+
+  it('leaves the stand-alone archive that appears before setup as it is', async () => {
+    expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    put('store-at-doctor');
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(get('calls')).toBe('doctor');
+    expect(ready('module-hooks')).toBe(false);
+    expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+  });
+
+  it.each([true, false])('turns the archive off and keeps the sessions (project yes: %s)', async projectYes => {
+    const folder = makeSessionFolder();
+    const files = [join(folder, 'other.jsonl'), join(folder, 'other.agent.json')];
+    files.forEach((file, index) => writeFileSync(file, String(index)));
+    const before = files.map(file => readFileSync(file));
+    expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+    if (projectYes) expect(consent.projectYes(devflow, key, VERSION).ok).toBe(true);
+    put('module-hooks');
+    put('expect-project-off');
+
+    expect(await start()).toEqual(SILENT);
+
+    expect(latestConsent().projects[key]?.state).toBe('no');
+    expect(get('observed-choice')).toBe('no');
+    expect(get('calls')).toBe('uninstall');
+    expect(ready('module-hooks')).toBe(false);
+    expect(files.map(file => readFileSync(file))).toEqual(before);
+    expect(get(CODE)).toBe('ARCHIVE_OTHER_SESSIONS');
+    expect(await start()).toEqual(SILENT);
+    expect(ready(CODE)).toBe(false);
+  });
+
+  it.each(['separate folder', 'unavailable folder', 'many entries'])(
+    'leaves the sessions as they are with a store that has a %s', async issue => {
+      const folder = makeSessionFolder();
+      if (issue === 'separate folder') {
+        rmdirSync(folder);
+        symlinkSync(scratch, folder);
+      } else if (issue === 'unavailable folder') chmodSync(folder, 0o000);
+      else for (let index = 0; index < 4097; index++) writeFileSync(join(folder, String(index)), '');
+      expect(consent.machineYes(devflow, VERSION).ok).toBe(true);
+      const file = join(devflow, 'archive', 'consent.json');
+      const before = readFileSync(file);
+
+      try {
+        expect(await start()).toEqual(SILENT);
+      } finally {
+        if (issue === 'unavailable folder') chmodSync(folder, 0o700);
+      }
+
+      expect(readFileSync(file)).toEqual(before);
+      expect(ready('calls')).toBe(false);
+      expect(get(CODE)).toBe('ARCHIVE_NEEDS_UPDATE');
+    },
+  );
+
   it('does not set up a repository at HOME', async () => {
     const homeKey = join(home, '.git');
     git(home, 'init', '-q');

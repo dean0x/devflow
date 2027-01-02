@@ -206,7 +206,7 @@ function change(devflowDir, createWith, transform, maxBytes = MAX_BYTES) {
 function machineYes(devflowDir, version, deps = defaults) {
   if (!bundleText(version)) return { ok: false, error: 'INVALID_CHANGE' };
   return change(devflowDir, version, base => {
-    const off = Object.entries(base.projects).filter(([, entry]) => entry.state === 'off');
+    const off = Object.entries(base.projects).filter(([key, entry]) => entry.state === 'off' && key !== deps.keepProjectOff);
     if (base.all && base.bundle === version && off.length === 0) return { ok: true, value: base };
     const revived = Object.fromEntries(off.map(([key]) => [key, newEntry('on', deps)]));
     return { ok: true, value: { ...base, all: true, bundle: version, projects: { ...base.projects, ...revived } } };
