@@ -5335,23 +5335,20 @@ describe('ensure-proxy behavioral tests', () => {
     expect(stdout).toBe('');
   });
 
-  it('exits 0 silently when proxy.json contains malformed JSON (TEST-6)', () => {
-    // Regression: a corrupted proxy.json (partial write, manual edit) must never
-    // crash the hook or emit any output. json_field_file returns the default value
-    // ("false") when parsing fails, so PROXY_ENABLED!="true" → early silent exit.
-    fs.writeFileSync(
-      path.join(homeDir, '.devflow', 'proxy.json'),
-      'not-json{{{',
-    );
+  it.each(['not-json{{{', '{"enabled":true,"port":0}\n{'])('starts no relay and emits no notice (%#)', (bytes) => {
+    fs.writeFileSync(path.join(homeDir, '.devflow', 'proxy.json'), bytes);
+
     const result = spawnSync('bash', [PROXY_HOOK], {
       input: JSON.stringify(SESSION_INPUT),
-      env: { ...process.env, HOME: homeDir },
-      encoding: 'utf-8',
+      env: { ...process.env, ...withoutRelayResolvers(), HOME: homeDir },
+      encoding: 'utf-8', timeout: NODE_RUN_MS, killSignal: 'SIGKILL',
     });
+
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe('');
-  });
+    expect(fs.existsSync(claimDir())).toBe(false);
+  }, NODE_RUN_MS);
 
   it('exits 0 silently when proxy is disabled', async () => {
     writeProxyJson({ enabled: false, port: await allocateFreePort() });
