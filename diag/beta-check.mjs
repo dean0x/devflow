@@ -1,14 +1,19 @@
-// Checks the state of the home folder between the steps of beta-check.yml. It changes nothing in `.claude` or `.devflow`.
+// Checks the state of the home folder between the steps of beta-check.yml. Only the check `own` writes files in `.claude`.
 import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 const { EXPECTED, LATEST } = process.env;
 const claude = join(homedir(), '.claude');
 const devflow = join(homedir(), '.devflow');
 const snapshotFile = join(process.env.RUNNER_TEMP ?? tmpdir(), 'beta-check-snapshot.json');
+const ownFiles = {
+  'skills/devflow.notes/SKILL.md': '---\nname: notes\ndescription: my notes\n---\nmine\n',
+  'commands/devflow/own.md': '---\ndescription: my command\n---\nmine\n',
+  'agents/devflow/own.md': '---\nname: own\ndescription: my agent\n---\nmine\n',
+};
 const problems = [];
 const check = (ok, text) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`);
@@ -37,6 +42,18 @@ const snapshot = () => Object.fromEntries(
 );
 
 const checks = {
+  own() {
+    for (const [file, text] of Object.entries(ownFiles)) {
+      mkdirSync(dirname(join(claude, file)), { recursive: true });
+      writeFileSync(join(claude, file), text);
+    }
+    console.log(`ok   wrote ${Object.keys(ownFiles).length} files of the user`);
+  },
+  kept() {
+    for (const [file, text] of Object.entries(ownFiles)) {
+      check(existsSync(join(claude, file)) && readFileSync(join(claude, file), 'utf-8') === text, `${file} is kept with the same content`);
+    }
+  },
   tags() {
     const tags = JSON.parse(execSync('npm view devflow-kit dist-tags --json', { encoding: 'utf-8' }));
     check(tags.beta === EXPECTED, `npm tag beta is ${tags.beta}`);
@@ -69,8 +86,15 @@ const checks = {
     check(manifestVersion() === EXPECTED, `the manifest records ${manifestVersion()}`);
   },
   removed() {
-    const left = ['skills', 'commands', 'agents', 'rules']
-      .flatMap(kind => list(claude, kind).filter(name => name.startsWith('devflow')).map(name => `${kind}/${name}`));
+    const own = Object.keys(ownFiles).filter(file => existsSync(join(claude, file)));
+    const left = ['skills', 'commands', 'agents', 'rules'].flatMap(kind =>
+      list(claude, kind).filter(name => name.startsWith('devflow')).flatMap(name => {
+        const folder = `${kind}/${name}`;
+        const files = readdirSync(join(claude, folder), { recursive: true, withFileTypes: true })
+          .filter(entry => !entry.isDirectory())
+          .map(entry => relative(claude, join(entry.parentPath, entry.name)).replaceAll('\\', '/'));
+        return files.length === 0 ? [folder] : files.filter(file => !own.includes(file));
+      }));
     check(left.length === 0, `left in .claude: ${left.join(', ') || 'none'}`);
     check(ourCommands().length === 0, `settings.json starts ${ourCommands().length} devflow commands`);
     check(!existsSync(join(devflow, 'scripts')), 'the scripts folder is gone');
