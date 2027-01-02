@@ -161,7 +161,7 @@ jobs:
             fi
             failed=1
             if (( bail > 0 )); then
-              count=$(jq -er '.numFailedTests | select(type == "number" and . > 0 and . == floor)' "$result") || exit 1
+              count=$(jq -erj '.numFailedTests | select(type == "number" and . > 0 and . == floor)' "$result") || exit 1
               bail=$((bail - count))
               if (( bail <= 0 )); then exit 1; fi
             fi
