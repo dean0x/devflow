@@ -21,6 +21,7 @@ import { PROVIDER_NOTICE_CLAIM_DIR, PROVIDER_STATE_FILE } from '../src/core/prov
 import { OVERRIDE_FILE } from '../src/core/proxy-providers-override.js';
 import { ROUTING_OWNED_FILE } from '../src/core/routing-owned.js';
 import { PROXY_UPDATE_LOCK_NAME, withProxyUpdateLock } from '../src/core/proxy-update-lock.js';
+import * as locks from '../src/core/proxy-update-lock.js';
 import { refreshProviderState } from '../src/core/provider-refresh.js';
 import { buildProxyState, writeProxyState } from '../src/core/proxy-state.js';
 import { addProxyHooks } from '../src/cli/commands/proxy.js';
@@ -2798,6 +2799,76 @@ describe('full uninstall with a routing check', () => {
     expect(JSON.parse(await fs.readFile(path.join(claudeDir, 'settings.json'), 'utf-8'))).toEqual({});
     await expect(fs.access(path.join(devflowDir, 'proxy.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
+
+  it.each(['empty folder', 'project data', 'user settings', 'user settings lock', 'shell profile'] as const)(
+    'on Windows, reports an incomplete uninstall when it cannot remove %s after confirmation', async item => {
+      const repo = path.join(home, 'project');
+      const projectFile = path.join(repo, '.devflow', 'local.txt');
+      const settings = path.join(claudeDir, 'settings.json');
+      const lock = path.join(devflowDir, PROXY_UPDATE_LOCK_NAME);
+      const profile = path.join(home, '.bashrc');
+      if (item === 'project data') {
+        await fs.mkdir(path.dirname(projectFile), { recursive: true });
+        initGitRepo(repo);
+        await fs.writeFile(projectFile, 'local data');
+      }
+      if (item.startsWith('user settings')) {
+        await fs.writeFile(settings, JSON.stringify({ permissions: { deny: [...DEVFLOW_HISTORICAL_DENY] } }));
+      }
+      if (item === 'shell profile') {
+        await fs.writeFile(profile, '# >>> Devflow safe-delete >>>\n# <<< Devflow safe-delete <<<\n');
+      }
+      const faultReached = vi.fn();
+      const fail = () => { faultReached(); throw Object.assign(new Error('Could not remove item'), { code: 'EPERM' }); };
+      const outro = vi.spyOn(clack, 'outro');
+      const warn = vi.spyOn(clack.log, 'warn');
+      vi.mocked(clack.confirm).mockReset().mockImplementation(async ({ message }) => {
+        if (item === 'empty folder' && message.startsWith('Remove entire')) {
+          const rmdir = fs.rmdir.bind(fs);
+          vi.spyOn(fs, 'rmdir').mockImplementation(async (dir, options) => {
+            if (dir === devflowDir) fail();
+            return rmdir(dir, options);
+          });
+        } else if (item === 'project data' && message.startsWith('Remove the project data')) {
+          const rm = fs.rm.bind(fs);
+          vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
+            if (file === projectFile) fail();
+            return rm(file, options);
+          });
+        } else if (item === 'user settings' && message.startsWith('Remove Devflow security deny list')) {
+          const rename = fs.rename.bind(fs);
+          vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+            if (to === settings) fail();
+            return rename(from, to);
+          });
+        } else if (item === 'user settings lock' && message.startsWith('Remove Devflow security deny list')) {
+          vi.spyOn(locks, 'withProxyUpdateLock').mockImplementationOnce(async () => {
+            faultReached();
+            return { ok: false, error: 'refused', path: lock, code: 'EPERM' };
+          });
+        } else if (item === 'shell profile' && message.startsWith('Remove safe-delete')) {
+          const unlink = fs.unlink.bind(fs);
+          vi.spyOn(fs, 'unlink').mockImplementation(async file => {
+            if (file === profile) fail();
+            return unlink(file);
+          });
+        } else return false;
+        return true;
+      });
+      const platform = process.platform;
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      try {
+        expect(await runCommand(true, ['--scope', 'user', '--yes'], item === 'project data' ? repo : home)).toBe(1);
+      } finally {
+        Object.defineProperty(process, 'platform', { value: platform });
+      }
+      expect(faultReached).toHaveBeenCalled();
+      expect(outro).toHaveBeenCalledWith(expect.stringContaining('Devflow uninstall did not complete.'));
+      if (item === 'user settings lock') {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`at "${lock}" (EPERM)`));
+      }
+    },
+  );
 
   it.each([false, true])('rechecks user settings after the deny-list prompt (reinstall: %s)', async reinstall => {
     const settingsPath = path.join(claudeDir, 'settings.json');
