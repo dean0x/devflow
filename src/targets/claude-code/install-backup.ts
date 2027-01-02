@@ -21,7 +21,8 @@ import { readRegularFileBytes } from '../../core/read-file-bytes.js';
  * the caller names by its exact path from a frozen list of retired names
  * ({@link BackupSession.removeExact}). A move is a single `rename`:
  * no copy, so a rename that fails (another volume, no permission) leaves the file where it is.
- * Nothing is read through a link, and a special file is renamed, never opened.
+ * Init never reads through an asset link. A user uninstall can walk a linked asset root, but
+ * it does not follow links below it. A special file is never opened.
  *
  * Failures are records in {@link BackupSession.snapshot}, never throws.
  *
@@ -51,6 +52,7 @@ const RUN_FOLDER_BYTES = 4;
 const MAX_ANCESTOR_STEPS = 256;
 const SHOWN_NAMES = 5;
 const JUNK_FILE_NAME = '.DS_Store';
+const USER_ASSET_ROOTS = new Set(['commands', 'agents', 'rules', 'skills']);
 const COMPLIANCE_SKILL_SIDECAR = `skills/${skillFolderName('compliance')}.tmp`;
 
 /**
@@ -249,7 +251,15 @@ export interface RootRefusal {
   readonly reason: string;
 }
 
+export interface BackupEntry {
+  readonly path: string;
+  readonly kind: EntryKind | 'unknown';
+  readonly action: 'remove' | 'copy-remove' | 'keep' | 'failed';
+}
+
 export interface BackupSnapshot {
+  /** Paths found or acted on in keep or preview mode, in path order. */
+  readonly records?: readonly BackupEntry[];
   readonly backupRoot: string;
   readonly runFolder: string | null;
   readonly moved: readonly MovedUnit[];
@@ -310,7 +320,15 @@ export interface BackupSessionOptions {
   readonly now: () => Date;
   readonly bytes: (size: number) => Uint8Array;
   readonly entryCap?: number;
+  /** Keep unlisted entries in place. */
+  readonly keep?: boolean;
+  /** Check and report each action without a write. */
+  readonly preview?: boolean;
+  /** Only a user uninstall may walk through a linked asset root. */
+  readonly scope?: 'user' | 'local';
 }
+
+type BeforeRemove = (file: string) => boolean | Promise<boolean>;
 
 export interface BackupSession {
   /** The exact shipped and retired file paths, relative to the Claude directory. */
@@ -319,10 +337,10 @@ export interface BackupSession {
   copyChanged(file: string, bytes: Buffer): Promise<
     { readonly ok: true } | { readonly ok: false; readonly path: string; readonly code: string }
   >;
-  /** Scan each folder and move the entries devflow did not ship into the run folder. A folder below a link stays unscanned. */
+  /** Scan each folder. Unless keep is set, move unlisted entries into the run folder. */
   prepass(targets: ReadonlyArray<string | PrepassTarget>): Promise<PrepassResult>;
-  /** Remove the entries the scan listed under `folder` and were not kept, then `rmdir` it and its scanned folders. */
-  removeListed(folder: string): Promise<RemoveResult>;
+  /** Remove listed entries and empty folders. A false reply from beforeRemove keeps a listed regular file. */
+  removeListed(folder: string, beforeRemove?: BeforeRemove): Promise<RemoveResult>;
   /** Move one entry whole with a single rename and no walk. An entry the session kept, one below a kept folder and one below a link stay. */
   moveWhole(entry: string): Promise<MoveWholeResult>;
   /**
@@ -351,6 +369,8 @@ interface Identity {
 interface ListedEntry {
   readonly path: string;
   readonly retired: boolean;
+  readonly kind: EntryKind;
+  readonly junk?: boolean;
 }
 
 interface ScannedFolder {
@@ -359,6 +379,8 @@ interface ScannedFolder {
   readonly listed: ListedEntry[];
   readonly dirs: ScannedFolder[];
   readonly capped: boolean;
+  readonly link?: Identity;
+  readonly left: string[];
 }
 
 interface ReadyBackup {
@@ -451,6 +473,12 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
   const requestedCap = options.entryCap ?? DEFAULT_ENTRY_CAP;
   const entryCap = Number.isInteger(requestedCap) && requestedCap > 0 ? requestedCap : DEFAULT_ENTRY_CAP;
 
+  const { keep = false, preview = false } = options;
+  const reportEntries = keep || preview;
+  const followsUserRoot = (target: string): boolean =>
+    keep && options.scope === 'user' && USER_ASSET_ROOTS.has(relFromClaude(target));
+  const records = new Map<string, BackupEntry>();
+  const destinations = new Set<string>();
   const scanned = new Map<string, ScannedFolder>();
   const kept = new Set<string>();
   const moved: MovedUnit[] = [];
@@ -468,8 +496,15 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
 
   const relFromClaude = (target: string): string => toPosix(path.relative(claudeDir, target));
 
-  function fail(target: string, action: FailureAction, reason: string, keep = true): void {
-    if (keep) kept.add(target);
+  function record(target: string, kind: BackupEntry['kind'], action: BackupEntry['action']): void {
+    if (reportEntries) records.set(target, Object.freeze({ path: target, kind, action }));
+  }
+
+  function fail(target: string, action: FailureAction, reason: string, keepPath = true): void {
+    if (keepPath) {
+      kept.add(target);
+      record(target, records.get(target)?.kind ?? 'unknown', 'failed');
+    }
     const key = `${action}:${target}`;
     if (failureKeys.has(key)) return;
     failureKeys.add(key);
@@ -511,7 +546,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       if (!existing.stats.isDirectory()) return refuse('not-a-directory', backupRoot);
     } else if (existing.code !== 'ENOENT') {
       return refuse(existing.code, backupRoot);
-    } else {
+    } else if (!preview) {
       try {
         const firstMade = await fs.mkdir(backupRoot, { recursive: true, mode: BACKUP_DIR_MODE });
         rootMade = true;
@@ -522,6 +557,13 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     }
     for (let attempt = 0; attempt < MAX_RUN_FOLDER_ATTEMPTS; attempt++) {
       const candidate = path.join(backupRoot, runFolderName(options.now(), options.bytes(RUN_FOLDER_BYTES)));
+      if (preview) {
+        const probe = await lstatBig(candidate);
+        if (probe.ok) continue;
+        if (probe.code !== 'ENOENT') return refuse(probe.code, candidate);
+        runFolder = candidate;
+        return { runFolder: candidate };
+      }
       try {
         await fs.mkdir(candidate, { mode: BACKUP_DIR_MODE });
         runFolder = candidate;
@@ -550,7 +592,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
    * ancestor that is absent passes, as the target below it is then absent too. One that cannot be
    * inspected, and a walk that ends at the step bound, refuse.
    */
-  async function checkAncestors(target: string): Promise<AncestorCheck> {
+  async function checkAncestors(target: string, forWalk = false): Promise<AncestorCheck> {
     const root = installRootOf(target);
     if (root === null) return { ok: false, reason: 'outside-install-dirs' };
     let current = path.dirname(target);
@@ -558,7 +600,9 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       if (!isContainedIn(root, current)) return { ok: true };
       const probe = await lstatBig(current);
       if (probe.ok) {
-        if (probe.stats.isSymbolicLink()) return { ok: false, reason: 'linked-ancestor' };
+        if (probe.stats.isSymbolicLink() && !(forWalk && followsUserRoot(current))) {
+          return { ok: false, reason: 'linked-ancestor' };
+        }
       } else if (probe.code !== 'ENOENT') {
         return { ok: false, reason: probe.code };
       }
@@ -573,7 +617,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
    */
   async function releaseEmptyRun(): Promise<void> {
     if (moved.length > 0 || copied.length > 0 || runFolder === null) return;
-    if (!(await removeEmptyFolder(runFolder))) return;
+    if (!preview && !(await removeEmptyFolder(runFolder))) return;
     runFolder = null;
     backup = null;
     await dropMadeRoot();
@@ -589,6 +633,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     const missing: string[] = [];
     let current = parent;
     for (let step = 0; step < MAX_ANCESTOR_STEPS && isContainedIn(runDir, current); step++) {
+      if (preview && destinations.has(current)) return { made: [], code: 'ENOTDIR' };
       const probe = await lstatBig(current);
       if (probe.ok) {
         if (!checkExisting) break;
@@ -600,6 +645,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       current = path.dirname(current);
     }
     const made: string[] = [];
+    if (preview) return { made, code: null };
     for (const folder of [...missing].reverse()) {
       try {
         await fs.mkdir(folder, { mode: BACKUP_DIR_MODE });
@@ -623,6 +669,10 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     if (!isContainedIn(claudeDir, source)) return { ok: false, path: source, code: 'outside-claude-dir' };
     const ready = await ensureBackup(true);
     if (ready === null) {
+      if (reportEntries) {
+        kept.add(source);
+        record(source, 'file', 'failed');
+      }
       return { ok: false, path: rootRefusal?.path ?? backupRoot, code: rootRefusal?.reason ?? 'backup-unavailable' };
     }
     // Moves preserve the path directly below the run folder. Copies never take that slot.
@@ -630,7 +680,13 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     const parents = await makeMissingParents(path.dirname(destination), ready.runFolder, true);
     let code = parents.code;
     let created = false;
-    if (code === null) {
+    if (code === null && preview) {
+      const occupied = await lstatBig(destination);
+      if (occupied.ok || destinations.has(destination)) code = 'EEXIST';
+      else if (occupied.code !== 'ENOENT') code = occupied.code;
+      else if (bytes.length > MAX_INSTALL_FILE_BYTES) code = 'EFBIG';
+    }
+    if (code === null && !preview) {
       try {
         const handle = await fs.open(destination, 'wx', 0o600);
         created = true;
@@ -656,8 +712,14 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       }
       await removeMadeParents(parents.made);
       await releaseEmptyRun();
+      if (reportEntries) {
+        kept.add(source);
+        record(source, 'file', 'failed');
+      }
       return { ok: false, path: destination, code };
     }
+    if (preview) destinations.add(destination);
+    record(source, 'file', 'copy-remove');
     copied.push(Object.freeze({ original: source, backup: destination }));
     return { ok: true };
   }
@@ -669,15 +731,16 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       return { status: 'kept', reason: 'outside-run-folder' };
     }
     const occupied = await lstatBig(destination);
-    if (occupied.ok || occupied.code !== 'ENOENT') {
-      const reason = occupied.ok ? 'destination-exists' : occupied.code;
+    const alreadyPlaced = occupied.ok || destinations.has(destination);
+    if (alreadyPlaced || occupied.code !== 'ENOENT') {
+      const reason = alreadyPlaced ? 'destination-exists' : occupied.code;
       fail(source, 'move', reason);
       return { status: 'kept', reason };
     }
 
     const parents = await makeMissingParents(path.dirname(destination), runDir);
     let failure = parents.code;
-    if (failure === null) {
+    if (failure === null && !preview) {
       try {
         await fs.rename(source, destination);
       } catch (err) {
@@ -691,6 +754,8 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     }
     const unit: MovedUnit = Object.freeze({ original: source, backup: destination, kind });
     kept.delete(source);
+    if (preview) destinations.add(destination);
+    record(source, kind, 'copy-remove');
     moved.push(unit);
     return { status: 'moved', unit };
   }
@@ -714,6 +779,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     const ready = await ensureBackup();
     if (ready === null) {
       kept.add(source);
+      record(source, kindOf(current.stats), 'failed');
       return { status: 'kept', reason: rootRefusal?.reason ?? 'backup-unavailable' };
     }
     const outcome = await placeInRun(source, kindOf(current.stats), ready.runFolder);
@@ -737,11 +803,28 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       if (own.code !== 'ENOENT') fail(dirPath, 'scan', own.code);
       return null;
     }
-    if (!own.stats.isDirectory()) {
+    const kind = kindOf(own.stats);
+    record(dirPath, kind, 'keep');
+    if (keep && classify(logicalRel, kind, sets) === 'sidecar') return null;
+    const link = depth === 0 && kind === 'link' && followsUserRoot(dirPath) ? own.stats : undefined;
+    if (kind !== 'directory' && link === undefined) {
       fail(dirPath, 'scan', 'not-a-real-folder');
       return null;
     }
-    const identity: Identity = { dev: own.stats.dev, ino: own.stats.ino };
+    let identity: Identity = own.stats;
+    if (link !== undefined) {
+      try {
+        const followed = await fs.stat(dirPath, { bigint: true });
+        if (!followed.isDirectory()) {
+          fail(dirPath, 'scan', 'not-a-real-folder');
+          return null;
+        }
+        identity = followed;
+      } catch (err) {
+        fail(dirPath, 'scan', errnoCode(err));
+        return null;
+      }
+    }
 
     let entries;
     try {
@@ -756,13 +839,13 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
         capKeys.add(dirPath);
         capHits.push(Object.freeze({ folder: dirPath, entries: entries.length, cap: entryCap }));
       }
-      const whole: ScannedFolder = { path: dirPath, identity, listed: [], dirs: [], capped: true };
+      const whole: ScannedFolder = { path: dirPath, identity, listed: [], dirs: [], capped: true, left: [] };
       scanned.set(dirPath, whole);
       return whole;
     }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
-    const folder: ScannedFolder = { path: dirPath, identity, listed: [], dirs: [], capped: false };
+    const folder: ScannedFolder = { path: dirPath, identity, listed: [], dirs: [], capped: false, link, left: [] };
     scanned.set(dirPath, folder);
     const toMove: Array<{ readonly path: string; readonly stats: BigIntStats }> = [];
 
@@ -770,31 +853,29 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       const childPath = path.join(dirPath, entry.name);
       const childLogical = logicalRel === '' ? entry.name : `${logicalRel}/${entry.name}`;
       const kind = kindOf(entry);
-      if (include !== undefined && !include(toPosix(path.relative(scanRoot, childPath)), kind)) continue;
+      record(childPath, kind, 'keep');
+      const selected = include === undefined || include(toPosix(path.relative(scanRoot, childPath)), kind);
       const verdict = classify(childLogical, kind, sets);
+      if (!selected || (keep && (verdict === 'unknown' || verdict === 'sidecar' || kind === 'special'))) {
+        if (reportEntries) folder.left.push(childPath);
+        continue;
+      }
+      if (verdict !== 'unknown' && kind !== 'directory') record(childPath, kind, 'remove');
       switch (verdict) {
         case 'shipped':
-        case 'retired': {
+        case 'retired':
+        case 'sidecar':
+        case 'junk': {
           if (kind === 'directory') {
-            const sub = await scanFolder(childPath, childLogical, depth + 1, scanRoot, include);
+            const logical = verdict === 'sidecar' ? leftoverLogicalPath(childLogical) : childLogical;
+            const sub = await scanFolder(childPath, logical, depth + 1, scanRoot, include);
             if (sub !== null) folder.dirs.push(sub);
+            else if (reportEntries) folder.left.push(childPath);
           } else {
-            folder.listed.push({ path: childPath, retired: verdict === 'retired' });
+            folder.listed.push({ path: childPath, retired: verdict === 'retired', kind, junk: verdict === 'junk' });
           }
           break;
         }
-        case 'sidecar': {
-          if (kind === 'directory') {
-            const sub = await scanFolder(childPath, leftoverLogicalPath(childLogical), depth + 1, scanRoot, include);
-            if (sub !== null) folder.dirs.push(sub);
-          } else {
-            folder.listed.push({ path: childPath, retired: false });
-          }
-          break;
-        }
-        case 'junk':
-          folder.listed.push({ path: childPath, retired: false });
-          break;
         case 'unknown': {
           const found = await lstatBig(childPath);
           if (found.ok) toMove.push({ path: childPath, stats: found.stats });
@@ -807,7 +888,11 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     }
 
     for (const unit of toMove) {
-      await moveUnit(unit.path, scanRoot, unit.stats);
+      const outcome = await moveUnit(unit.path, scanRoot, unit.stats);
+      if (reportEntries && outcome.status === 'kept') folder.left.push(unit.path);
+    }
+    if (link === undefined && folder.left.length === 0 && folder.dirs.every(sub => records.get(sub.path)?.action === 'remove')) {
+      record(dirPath, 'directory', 'remove');
     }
     return folder;
   }
@@ -828,13 +913,13 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
         fail(absolute, 'scan', 'outside-claude-dir');
         continue;
       }
-      const ancestors = await checkAncestors(absolute);
+      const ancestors = await checkAncestors(absolute, true);
       if (!ancestors.ok) {
         fail(absolute, 'scan', ancestors.reason);
         continue;
       }
       const rel = relFromClaude(stoodAt);
-      const logical = classify(rel, 'directory', sets) === 'sidecar' ? leftoverLogicalPath(rel) : rel;
+      const logical = !keep && classify(rel, 'directory', sets) === 'sidecar' ? leftoverLogicalPath(rel) : rel;
       await scanFolder(absolute, logical, 0, absolute, include);
     }
     return Object.freeze({
@@ -844,7 +929,9 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
     });
   }
 
-  async function removeFolder(folder: ScannedFolder, removed: string[]): Promise<boolean> {
+  async function removeFolder(
+    folder: ScannedFolder, removed: string[], beforeRemove?: BeforeRemove,
+  ): Promise<boolean> {
     if (folder.capped) return false;
     const current = await lstatBig(folder.path);
     if (!current.ok) {
@@ -852,36 +939,81 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       fail(folder.path, 'remove', current.code);
       return false;
     }
-    if (!sameIdentity(current.stats, folder.identity)) {
+    let identity: Identity = current.stats;
+    if (folder.link !== undefined) {
+      if (!sameIdentity(identity, folder.link)) {
+        fail(folder.path, 'remove', 'changed-since-scan');
+        return false;
+      }
+      try {
+        identity = await fs.stat(folder.path, { bigint: true });
+      } catch (err) {
+        fail(folder.path, 'remove', errnoCode(err));
+        return false;
+      }
+    }
+    if (!sameIdentity(identity, folder.identity)) {
       fail(folder.path, 'remove', 'changed-since-scan');
       return false;
     }
+    let empty = folder.left.every(entry => records.get(entry)?.action === 'copy-remove');
     for (const entry of folder.listed) {
-      if (kept.has(entry.path)) continue;
+      if (kept.has(entry.path)) {
+        empty = false;
+        continue;
+      }
       try {
-        await fs.unlink(entry.path);
+        if (reportEntries || beforeRemove !== undefined) {
+          const currentEntry = await lstatBig(entry.path);
+          if (!currentEntry.ok) {
+            if (currentEntry.code === 'ENOENT') continue;
+            fail(entry.path, 'remove', currentEntry.code);
+            empty = false;
+            continue;
+          }
+          if (kindOf(currentEntry.stats) !== entry.kind ||
+            (entry.kind === 'file' && !entry.junk && beforeRemove !== undefined && !(await beforeRemove(entry.path)))) {
+            kept.add(entry.path);
+            record(entry.path, kindOf(currentEntry.stats), 'keep');
+            empty = false;
+            continue;
+          }
+        }
+        if (!preview) await fs.unlink(entry.path);
         removed.push(entry.path);
         if (entry.retired) retiredRemoved.push(entry.path);
       } catch (err) {
         const code = errnoCode(err);
         if (code !== 'ENOENT') fail(entry.path, 'remove', code);
+        empty = false;
       }
     }
     for (const sub of folder.dirs) {
-      await removeFolder(sub, removed);
+      if (!(await removeFolder(sub, removed, beforeRemove))) empty = false;
     }
-    try {
-      await fs.rmdir(folder.path);
-      return true;
-    } catch (err) {
-      const code = errnoCode(err);
-      if (code === 'ENOENT') return true;
-      if (code !== 'ENOTEMPTY' && code !== 'EEXIST') fail(folder.path, 'remove', code);
+    if (folder.link !== undefined) return false;
+    if (reportEntries && !empty) {
+      record(folder.path, 'directory', 'keep');
       return false;
     }
+    try {
+      if (!preview) await fs.rmdir(folder.path);
+    } catch (err) {
+      const code = errnoCode(err);
+      if (code === 'ENOTEMPTY' || code === 'EEXIST') {
+        record(folder.path, 'directory', 'keep');
+        return false;
+      }
+      if (code !== 'ENOENT') {
+        fail(folder.path, 'remove', code);
+        return false;
+      }
+    }
+    record(folder.path, 'directory', 'remove');
+    return true;
   }
 
-  async function removeListed(folder: string): Promise<RemoveResult> {
+  async function removeListed(folder: string, beforeRemove?: BeforeRemove): Promise<RemoveResult> {
     const target = path.resolve(folder);
     const removed: string[] = [];
     const known = scanned.get(target);
@@ -889,12 +1021,12 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       const state = await lstatBig(target);
       return Object.freeze({ removed: freezeList(removed), folderRemoved: !state.ok && state.code === 'ENOENT' });
     }
-    const ancestors = await checkAncestors(target);
+    const ancestors = await checkAncestors(target, true);
     if (!ancestors.ok) {
       fail(target, 'remove', ancestors.reason);
       return Object.freeze({ removed: freezeList(removed), folderRemoved: false });
     }
-    const folderRemoved = await removeFolder(known, removed);
+    const folderRemoved = await removeFolder(known, removed, beforeRemove);
     return Object.freeze({ removed: freezeList(removed), folderRemoved });
   }
 
@@ -920,6 +1052,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       fail(source, 'move', found.code);
       return wholeResult({ status: 'kept', reason: found.code });
     }
+    record(source, kindOf(found.stats), 'keep');
     const outcome = await moveUnit(source, claudeDir, found.stats);
     switch (outcome.status) {
       case 'moved':
@@ -965,16 +1098,19 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
       fail(target, 'remove', found.code);
       return exactResult({ status: 'kept', reason: found.code });
     }
-    if (found.stats.isDirectory()) return exactResult({ status: 'kept', reason: 'is-a-folder' });
+    const kind = kindOf(found.stats);
+    record(target, kind, 'keep');
+    if (kind === 'directory') return exactResult({ status: 'kept', reason: 'is-a-folder' });
 
     try {
-      await fs.unlink(target);
+      if (!preview) await fs.unlink(target);
     } catch (err) {
       const code = errnoCode(err);
       if (code === 'ENOENT') return exactResult({ status: 'absent' });
       fail(target, 'remove', code);
       return exactResult({ status: 'kept', reason: code });
     }
+    record(target, kind, 'remove');
     retiredRemoved.push(target);
     return exactResult({ status: 'removed' });
   }
@@ -998,6 +1134,7 @@ export function createBackupSession(options: BackupSessionOptions): BackupSessio
 
   function snapshot(): BackupSnapshot {
     return Object.freeze({
+      ...(reportEntries && { records: freezeList([...records.values()].sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path))) }),
       backupRoot,
       runFolder,
       moved: freezeList(moved),
