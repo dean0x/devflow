@@ -657,6 +657,49 @@ it.each(['flag', 'manifest', 'saved choices'])('uses user settings for a managed
   expect(existsSync(join(home, 'managed-settings.json'))).toBe(false);
 }, TEST_TIMEOUT_MS);
 
+describe('waiting memory prompts', () => {
+  function seedQueue() {
+    const dir = join(repo, '.devflow', 'memory');
+    mkdirSync(dir, { recursive: true });
+    const row = '{"role":"user","content":"test prompt"}\n';
+    const files = [
+      { path: join(dir, '.pending-turns.jsonl'), bytes: row.repeat(2), count: 2 },
+      { path: join(dir, '.pending-turns.processing'), bytes: row, count: 1 },
+    ];
+    for (const file of files) writeFileSync(file.path, file.bytes);
+    return files;
+  }
+
+  const windows = () => process.platform === 'win32' ? undefined : windowsPreload();
+
+  it.each([{ flags: [] }, { flags: ['--memory'] }])('keeps and reports both Windows queues with $flags', ({ flags }) => {
+    const files = seedQueue();
+    const run = runDevflow(['init', '--recommended', ...flags], windows());
+    expect(run.code, run.out).toBe(0);
+    for (const file of files) {
+      expect(existsSync(file.path), run.out).toBe(true);
+      expect(readFileSync(file.path, 'utf-8')).toBe(file.bytes);
+      expect(run.out).toContain(`${file.count} waiting ${file.count === 1 ? 'prompt' : 'prompts'} in ${file.path}`);
+    }
+    expect(run.out).toContain('devflow memory --clear');
+    expect(run.out).toContain('all projects');
+  }, TEST_TIMEOUT_MS);
+
+  it.each([
+    { platform: 'Windows', args: ['init', '--recommended', '--no-memory'], simulated: true },
+    { platform: 'native', args: ['init', '--recommended', '--no-memory'], simulated: false },
+    { platform: 'Windows', args: ['memory', '--clear'], simulated: true },
+    { platform: 'native', args: ['memory', '--clear'], simulated: false },
+    { platform: 'Windows', args: ['memory', '--disable'], simulated: true },
+  ])('$platform removes waiting prompts with $args', ({ args, simulated }) => {
+    if (args.includes('--disable')) devflowOk('init', '--recommended');
+    const files = seedQueue();
+    const run = runDevflow(args, simulated ? windows() : undefined);
+    expect(run.code, run.out).toBe(0);
+    expect(files.map(file => existsSync(file.path))).toEqual([false, false]);
+  }, TEST_TIMEOUT_MS);
+});
+
 describe.runIf(process.platform === 'win32')('limits on Windows', () => {
   it('leaves settings unchanged when the security command asks for managed settings', () => {
     const before = tree(home);

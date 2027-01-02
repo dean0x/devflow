@@ -67,6 +67,10 @@ import { proxyRefreshWaitOptions, proxyUpdateLockMessage, withProxyUpdateLock, t
 import { cleanupProviderState } from '../../core/provider-refresh.js';
 import { logProxyDiagnostic } from '../../core/proxy-log.js';
 import { limitHere } from '../../core/windows-limits.js';
+import { firstSymbolicLink } from '../../core/linked-path.js';
+import { getMemoryDir, getPendingTurnsPath, getPendingTurnsProcessingPath } from '../../core/project-paths.js';
+import { MAX_PREFLIGHT_FILE_BYTES, readRegularFileBytes } from '../../core/read-file-bytes.js';
+import { probeTrackedArea } from '../../core/tracked-areas.js';
 import { launchRefreshAfterInit } from '../../provider-session-start.js';
 import type { Settings } from '../../targets/claude-code/hooks.js';
 import { stripDevflowTeammateModeFromJson } from '../../core/teammate-mode-cleanup.js';
@@ -808,6 +812,44 @@ export interface DisabledQueueDrainIO {
 
 const defaultQueueDrainIO: DisabledQueueDrainIO = { drainMemoryQueue, drainCurationQueue: drainDisabledCurationQueue };
 
+async function waitingMemoryLines(gitRoot: string): Promise<readonly string[]> {
+  const { answer } = await probeTrackedArea(gitRoot, 'memory');
+  if (answer !== 'untracked') return [formatMemoryNotDrained({ drained: false, skipped: answer })];
+  const memoryDir = getMemoryDir(gitRoot);
+  const clear = 'Run `devflow memory --clear` to remove waiting prompts. With no terminal, it clears all projects.';
+  try {
+    const linked = await firstSymbolicLink([path.dirname(memoryDir), memoryDir]);
+    if (linked !== null) return [formatMemoryNotDrained({ drained: false, linkedFolder: linked })];
+  } catch {
+    return [`Could not check the memory folder at ${escapeName(memoryDir)}.`];
+  }
+  const lines: string[] = [];
+  for (const file of [getPendingTurnsPath(gitRoot), getPendingTurnsProcessingPath(gitRoot)]) {
+    let count = 0;
+    let hasText = false;
+    const result = await readRegularFileBytes(file, MAX_PREFLIGHT_FILE_BYTES, { noFollow: true, onChunk(bytes) {
+      for (const byte of bytes) {
+        if (byte === 10) {
+          if (hasText) count++;
+          hasText = false;
+        } else if (byte !== 13) {
+          hasText = true;
+        }
+      }
+    } });
+    if (!result.ok) {
+      if (result.code !== 'ENOENT' && result.code !== 'ENOTDIR') {
+        lines.push(`Could not count waiting prompts in ${escapeName(file)} (${escapeName(result.code)}).`);
+      }
+      continue;
+    }
+    if (hasText) count++;
+    if (count > 0) lines.push(`Kept ${count} waiting ${count === 1 ? 'prompt' : 'prompts'} in ${escapeName(file)}.`);
+  }
+  if (lines.length > 0) lines.push(clear);
+  return lines;
+}
+
 /**
  * Drain this repo's memory and curation queues for each feature init switched
  * off, so stale turns are not processed on a future re-enable — the same drains
@@ -843,6 +885,7 @@ export async function drainDisabledFeatureQueues(
     gitRoot: string | null;
     ledgerRoot: string | null;
     memoryEnabled: boolean;
+    keepMemoryQueue?: boolean;
     curationEnabled: boolean;
     manifestWritten: boolean;
     shownSkip?: MoveSkipReason | null;
@@ -850,17 +893,21 @@ export async function drainDisabledFeatureQueues(
   io: DisabledQueueDrainIO = defaultQueueDrainIO,
 ): Promise<readonly string[]> {
   if (!opts.manifestWritten) return [];
-  const refused: string[] = [];
+  const notices: string[] = [];
   if (!opts.memoryEnabled && opts.gitRoot !== null) {
-    const memory = await io.drainMemoryQueue(opts.gitRoot);
-    if (!memory.drained) refused.push(formatMemoryNotDrained(memory));
+    if (opts.keepMemoryQueue) {
+      notices.push(...await waitingMemoryLines(opts.gitRoot));
+    } else {
+      const memory = await io.drainMemoryQueue(opts.gitRoot);
+      if (!memory.drained) notices.push(formatMemoryNotDrained(memory));
+    }
   }
   if (!opts.curationEnabled && opts.ledgerRoot !== null) {
     const curation = await io.drainCurationQueue(opts.ledgerRoot);
-    if (!curation.drained) refused.push(formatCurationNotDrained(curation, opts.shownSkip ?? null));
-    else if (curation.warning !== undefined) refused.push(curation.warning);
+    if (!curation.drained) notices.push(formatCurationNotDrained(curation, opts.shownSkip ?? null));
+    else if (curation.warning !== undefined) notices.push(curation.warning);
   }
-  return refused;
+  return notices;
 }
 
 /** What init prints when the install stops in the middle: the files it wrote stay on disk. */
@@ -889,6 +936,7 @@ export async function settleManifestStep<T>(input: {
   readonly settingsPath: string;
   readonly gitRoot: string | null;
   readonly memoryEnabled: boolean;
+  readonly keepMemoryQueue?: boolean;
   readonly curationEnabled: boolean;
   readonly curationMove: Pick<InitCurationMoveReport, 'leftAlone'>;
 }, io: ManifestSettlementIO): Promise<
@@ -926,8 +974,8 @@ export async function settleManifestStep<T>(input: {
       const drainRoot = await io.lookupDrainLedgerRoot({ gitRoot, curationEnabled, manifestWritten: persisted });
       if (drainRoot.warning !== null) io.warn(drainRoot.warning);
       const refused = await drainDisabledFeatureQueues({
-        gitRoot, ledgerRoot: drainRoot.ledgerRoot, memoryEnabled, curationEnabled, manifestWritten: persisted,
-        shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
+        gitRoot, ledgerRoot: drainRoot.ledgerRoot, memoryEnabled, keepMemoryQueue: input.keepMemoryQueue,
+        curationEnabled, manifestWritten: persisted, shownSkip: shownSkipAt(curationMove, drainRoot.ledgerRoot),
       }, io.drain);
       for (const line of refused) io.warn(line);
     },
@@ -2709,6 +2757,7 @@ export const initCommand = new Command('init')
       settingsPath,
       gitRoot,
       memoryEnabled,
+      keepMemoryQueue: memoryLimit !== null && options.memory !== false,
       curationEnabled,
       curationMove,
     }, {
