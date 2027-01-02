@@ -178,8 +178,9 @@ Three rules are this agent's own:
    than the reference's 50% rule on purpose: a wrong tracker key sends every
    future issue lookup to a project that does not exist.
 2. **Refuse history inference outside a real project root.** Check the git marker with
-   `cd "<project root>" && [ ! . -ef "$HOME" ] && [ -e .git ]`.
-   If the check fails, use a sentinel for every repo-derived section. A dotfiles
+   `cd "<project root>" || exit 2; [ ! . -ef "$HOME" ] && [ -e .git ]`.
+   On exit 2, write no file and follow `## Finishing` to release the claim.
+   Use a sentinel for each repo-derived section only on exit 1. A dotfiles
    `$HOME` can be a git repository, but its branch names say nothing about a tracker.
 3. **Record provenance.** Write the root you scanned and the ISO-8601 timestamp into
    `inferred-from:`. If the root is a command, write `inferred-from: (path not recorded) @ <time>`.

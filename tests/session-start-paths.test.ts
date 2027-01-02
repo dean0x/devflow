@@ -162,7 +162,10 @@ describe('agent commands for project roots', () => {
     const dotfiles = initRepo(dirname(home.devflow), home.env);
     expect(run(HOOK_BASH, [script], cwd, home.env).status).toBe(0);
     expect(run(HOOK_BASH, [script], dotfiles, home.env).status).toBe(1);
+    fs.writeFileSync(script, check.replace('<project root>', '.'));
     expect(run(HOOK_BASH, [script], base, home.env).status).toBe(1);
+    fs.writeFileSync(script, check.replace('<project root>', '$(false || echo /dev/null)'));
+    expect(run(HOOK_BASH, [script], cwd, home.env).status).toBe(2);
   }, 60_000);
 
   it.each([

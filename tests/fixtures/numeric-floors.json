@@ -1542,11 +1542,11 @@
     },
     {
       "id": "setup-body-max",
-      "ceiling": 17606,
-      "pattern": "['setup', 'on', 17_606],",
+      "ceiling": 17684,
+      "pattern": "['setup', 'on', 17_684],",
       "occurrences": 1,
       "sourceFile": "tests/guards/other-agents-sizes.test.ts",
-      "description": "Measured Setup agent ceiling: 17,465 to 17,606 bytes. Reason: add rules for project roots supplied as commands."
+      "description": "Measured Setup agent ceiling: 17,606 to 17,684 bytes. Reason: let Setup try again when the project folder is unavailable."
     },
     {
       "id": "catalog-description-max",
