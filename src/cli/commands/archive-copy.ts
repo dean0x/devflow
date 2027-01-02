@@ -1,5 +1,6 @@
 export const ARCHIVE_NAME = 'Unified long-term memory';
 export const ARCHIVE_TAGLINE = 'One memory for all your Claude Code sessions.';
+export const ARCHIVE_DISCLOSURE_TERMS = 1;
 
 export const ARCHIVE_STORAGE_LINE = 'Keeps private copies of your sessions on this computer';
 export const ARCHIVE_LESSONS_LINE = 'Parts go to Claude to write lessons.';

@@ -7,10 +7,22 @@ import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { managedCliArgs, requireBuiltCli, sandboxEnv } from '../helpers.js';
 import { loadArchiveConsent } from '../../src/core/archive-consent.js';
-import { archiveDisclosure } from '../../src/cli/commands/archive-copy.js';
-import { archiveInitSetting, resolveArchiveInitAction, resolveArchiveRecommendation } from '../../src/cli/commands/init-seed.js';
+import * as archiveCopy from '../../src/cli/commands/archive-copy.js';
+import { ARCHIVE_LESSONS_VERSION, archiveInitSetting, resolveArchiveInitAction, resolveArchiveRecommendation } from '../../src/cli/commands/init-seed.js';
+import { loadArchiveRuntime } from '../../src/core/archive-bundle.js';
 import { resolveAsk, shouldAsk } from '../../src/cli/commands/prompt-io.js';
 import type { ArchiveConsentSnapshotRead } from '../../src/core/archive-consent.js';
+
+const { archiveDisclosure } = archiveCopy;
+
+it('matches the shown terms to the packaged Archive and keeps Recommended opt-in', () => {
+  const manifest: { optionalDependencies: Record<string, string> } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const pin = manifest.optionalDependencies['@dean0x/archive'] ?? '';
+  const runtime = loadArchiveRuntime();
+  if (!runtime.ok) throw new Error('Cannot load the archive runtime');
+  expect(ARCHIVE_LESSONS_VERSION, 'A default of on needs a separate decision.').toBe('');
+  expect(archiveCopy.ARCHIVE_DISCLOSURE_TERMS).toBe(runtime.value.archiveTermsNumber(pin));
+});
 
 const TIMEOUT = 60_000;
 const QUESTION = 'Turn on Unified long-term memory?';
