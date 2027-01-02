@@ -1,0 +1,41 @@
+name: diag-windows-3
+on:
+  push:
+    branches: [diag/windows-3]
+permissions:
+  contents: read
+# Measuring only. Steps are PowerShell: an outer Git Bash would set HOME and own /tmp.
+defaults:
+  run:
+    shell: pwsh
+env:
+  W3_CLAUDE: C:\dfcc\claude.exe
+jobs:
+  home-and-shells:
+    name: ${{ matrix.c }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        c: [home-drive, no-git]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci > $null; npm run build > $null; if (-not (Test-Path dist/cli.js)) { exit 1 }
+      - run: ./diag/w3/get-claude.ps1
+      - if: matrix.c == 'home-drive'
+        run: node diag/w3/home-drive.mjs
+      - if: matrix.c == 'no-git'
+        run: |
+          node diag/w3/no-git.mjs control
+          Get-Process bash, sh, git -ErrorAction SilentlyContinue | ForEach-Object { "still running: $($_.ProcessName)" }
+          Rename-Item 'C:\Program Files\Git' 'GitX' -ErrorAction Stop
+          Move-Item 'C:\Program Files\GitX' 'C:\GitX' -ErrorAction Stop
+          foreach ($m in 'none', 'path', 'env') { node diag/w3/no-git.mjs $m }
+      - if: always() && matrix.c == 'no-git'
+        run: if (Test-Path C:\GitX) { Move-Item C:\GitX 'C:\Program Files\Git' }
