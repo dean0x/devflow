@@ -566,8 +566,9 @@ describe('installSettings', () => {
 
     const outcome = await installSettings(file, REPO_ROOT, '/fake/devflow', verbose);
 
-    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code: 'ENOTDIR' } } });
-    expect(warn.mock.calls).toEqual(verbose ? [[expect.stringMatching(/^Could not configure settings: .*ENOTDIR/)]] : []);
+    const code = process.platform === 'win32' ? 'ENOENT' : 'ENOTDIR';
+    expect(outcome).toMatchObject({ ok: false, error: { kind: 'failed', cause: { code } } });
+    expect(warn.mock.calls).toEqual(verbose ? [[expect.stringMatching(new RegExp(`^Could not configure settings: .*${code}`))]] : []);
     expect(success).not.toHaveBeenCalled();
   });
 });

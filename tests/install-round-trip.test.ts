@@ -984,7 +984,8 @@ describe.runIf(process.platform === 'win32')('limits on Windows', () => {
       expect(run.code, run.out).toBe(0);
     };
     const temp = join(base, 'Temporary folder with spaces');
-    mkdirSync(temp);
+    home = join(temp, 'home dir');
+    mkdirSync(join(home, '.claude'), { recursive: true });
     install(temp);
     const first = settingsEnv().TMPDIR;
     expect(first).toBe(bashPath(temp));
