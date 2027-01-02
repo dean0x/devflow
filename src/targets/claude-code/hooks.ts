@@ -90,7 +90,7 @@ export function matchesScriptCommand(
 }
 
 export function endsWithAny(suffixes: readonly string[], platform = process.platform, devflowDir?: string): HookPredicate {
-  return hook => matchesScriptCommand(hook?.command, suffixes, platform, devflowDir);
+  return hook => matchesScriptCommand(hook.command, suffixes, platform, devflowDir);
 }
 
 /**

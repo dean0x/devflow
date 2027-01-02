@@ -2304,6 +2304,18 @@ describe('full uninstall with a routing check', () => {
     await expect(fs.readFile(agent, 'utf8')).resolves.toBe('# Test agent\n');
   });
 
+  it.each([['preview', '--dry-run'], ['removal', '--yes']])('keeps settings with a null hook in %s', async (_mode, flag) => {
+    const settingsPath = path.join(claudeDir, 'settings.json');
+    const original = JSON.stringify({ hooks: { SessionStart: [{ hooks: [null] }] } });
+    await fs.writeFile(settingsPath, original);
+    const warn = vi.spyOn(clack.log, 'warn').mockImplementation(() => undefined);
+
+    expect(await runCommand(false, ['--scope', 'user', flag])).toBe(1);
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not update settings.json (user).'));
+    await expect(fs.readFile(settingsPath, 'utf8')).resolves.toBe(original);
+  });
+
   it.each([false, true])('gives the same settings warning in both modes (unreadable: %s)', async unreadable => {
     const settingsPath = path.join(claudeDir, 'settings.json');
     if (unreadable) await fs.mkdir(settingsPath);
