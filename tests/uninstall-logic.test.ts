@@ -1824,14 +1824,24 @@ describe('isDevFlowInstalled', () => {
     const file = path.join(claudeDir, relative);
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, 'prompt');
-    await expect(isDevFlowInstalled(claudeDir)).resolves.toBe(true);
+    await expect(isDevFlowInstalled(claudeDir, path.join(claudeDir, 'state'))).resolves.toBe(true);
   });
 
   it.each(['commands/devflow', 'agents/devflow', `skills/${skillFolderName('software-design')}`, 'skills/other'])
     ('does not detect an empty %s folder', async relative => {
       await fs.mkdir(path.join(claudeDir, relative), { recursive: true });
-      await expect(isDevFlowInstalled(claudeDir)).resolves.toBe(false);
+      await expect(isDevFlowInstalled(claudeDir, path.join(claudeDir, 'state'))).resolves.toBe(false);
     });
+
+  it.each(['missing target', 'refused link', 'own name'])('does not detect a command link with a %s', async kind => {
+    const target = path.join(claudeDir, 'target.md');
+    const file = path.join(claudeDir, 'commands', 'devflow', kind === 'own name' ? 'my-command.md' : 'plan.md');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    if (kind !== 'missing target') await fs.writeFile(target, 'prompt');
+    await fs.symlink(target, file, 'file');
+    const guard = async (entry: string) => kind !== 'refused link' || entry !== file;
+    await expect(isDevFlowInstalled(claudeDir, path.join(claudeDir, 'state'), guard)).resolves.toBe(false);
+  });
 });
 
 describe('enumerateDryRunExtras', () => {
@@ -2338,6 +2348,29 @@ describe('full uninstall with a routing check', () => {
     fault.mockRestore();
     expect(await runCommand(false, args)).toBe(0);
     await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.for(['shadow skill', 'command link'])('finds an install with only a %s', async (kind, { skip }) => {
+    await fs.unlink(agent);
+    await fs.unlink(path.join(devflowDir, 'proxy.json'));
+    const skill = 'software-design';
+    const target = kind === 'shadow skill' ? path.join(devflowDir, 'skills', skill, 'skill.md') : path.join(home, 'target.md');
+    const asset = kind === 'shadow skill' ? path.join(claudeDir, 'skills', skillFolderName(skill), 'skill.md')
+      : path.join(claudeDir, 'commands', 'devflow', 'plan.md');
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, 'prompt');
+    if (kind === 'shadow skill' && !await fs.stat(path.join(path.dirname(target), 'SKILL.md')).catch(() => false)) skip();
+    await fs.mkdir(path.dirname(asset), { recursive: true });
+    if (kind === 'shadow skill') await fs.copyFile(target, asset);
+    else await fs.symlink(target, asset, 'file');
+    const notFound = new Error('no install');
+    vi.spyOn(process, 'exit').mockImplementation(() => { throw notFound; });
+    const info = vi.spyOn(clack.log, 'info');
+    expect(await runCommand(false, ['--dry-run']).catch(error => error === notFound ? 1 : Promise.reject(error))).toBe(0);
+    expect(info.mock.calls.flat().join('\n')).toContain(asset);
+    expect(await runCommand(false, ['--yes'])).toBe(0);
+    await expect(fs.lstat(asset)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.readFile(target, 'utf8')).resolves.toBe('prompt');
   });
 
   it.each(['absent', 'outside', 'listed'])('removes a listed link if its target exists at the start (%s)', async kind => {

@@ -59,10 +59,22 @@ const left = (file: string, reason: string) => `${escapeName(file)} (kept: ${rea
 const bareSkills = new Set(LEGACY_SKILL_NAMES.filter(name => !name.startsWith('devflow:')));
 const retiredSkills = new Set(RETIRED_SHIPPED.skills.map(name => skillFolderName(name)));
 
+function uninstallShippedSet(
+  devflowDir: string, packageRoot: string, workflowFolders: readonly WorkflowFolder[],
+  mayReadShadow: UninstallGuard, onUnreadableShadow: (folder: string) => void = () => {},
+) {
+  return loadShippedSet({ devflowDir, packageRoot, workflowFolders, mayReadShadow, onUnreadableShadow });
+}
+
+async function linkTargetAbsent(file: string): Promise<boolean> {
+  return fs.stat(file).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT' || error.code === 'ENOTDIR');
+}
+
 /** Check for a shipped asset without treating personal files or folders as an install. */
-export async function isDevFlowInstalled(claudeDir: string, mayRead: UninstallGuard = async () => true): Promise<boolean> {
-  const shipped = await loadShippedSet({ devflowDir: claudeDir, packageRoot: getPackageRoot(), workflowFolders: WORKFLOW_FOLDERS,
-    shadowListings: new Map() });
+export async function isDevFlowInstalled(
+  claudeDir: string, devflowDir: string, mayRead: UninstallGuard = async () => true,
+): Promise<boolean> {
+  const shipped = await uninstallShippedSet(devflowDir, getPackageRoot(), WORKFLOW_FOLDERS, mayRead);
   if (!shipped.ok) return false;
   const paths = createPathSet([
     ...shipped.shipped.files, ...retiredPathSet().files,
@@ -82,7 +94,9 @@ export async function isDevFlowInstalled(claudeDir: string, mayRead: UninstallGu
         if (entry === null) return false;
         const child = `${relative}/${entry.name}`;
         if (entry.isDirectory() && paths.holds(child) && await scan(child)) return true;
-        if (!entry.isFile() || !paths.files.has(child) || !await mayRead(path.join(folder, entry.name))) continue;
+        if (!paths.files.has(child) || !(entry.isFile() || entry.isSymbolicLink())) continue;
+        const file = path.join(folder, entry.name);
+        if (!await mayRead(file) || (entry.isSymbolicLink() && await linkTargetAbsent(file))) continue;
         const name = path.basename(folder);
         if (relative !== `skills/${name}` || !bareSkills.has(name) || await judgeBareLegacySkill(folder, name) === 'devflow') return true;
       }
@@ -135,17 +149,9 @@ export async function planUninstall(opts: Options, report: (line: string, level?
     failed = file;
     notes.set(file, `${escapeName(file)} (failed: could not remove it)`);
   };
-  const dangling = async (file: string) => fs.stat(file).then(() => false, (error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return false;
-    notes.set(file, left(file, 'its target is absent'));
-    return true;
-  });
   const { agentsDir } = getInstallTarget(claudeDir);
-  const shipped = await loadShippedSet({
-    devflowDir, packageRoot: opts.packageRoot, workflowFolders,
-    mayReadShadow: mayRead,
-    onUnreadableShadow: folder => notes.set(folder, left(folder, 'could not read the shadow')),
-  });
+  const shipped = await uninstallShippedSet(devflowDir, opts.packageRoot, workflowFolders, mayRead,
+    folder => notes.set(folder, left(folder, 'could not read the shadow')));
   if (!shipped.ok) return { ok: false, reason: `Could not read the package: ${shipped.reason}` };
   const session = createBackupSession({
     ...opts, keep: true, now: () => new Date(), bytes: randomBytes, shipped: shipped.shipped,
@@ -335,7 +341,10 @@ export async function planUninstall(opts: Options, report: (line: string, level?
   const remove = async (guard: UninstallGuard, wipe = false): Promise<boolean> => {
     const danglingLinks = new Set<string>();
     for (const file of [...links, ...listedLinks]) {
-      if (await guard(file) && await dangling(file)) danglingLinks.add(file);
+      if (await guard(file) && await linkTargetAbsent(file)) {
+        notes.set(file, left(file, 'its target is absent'));
+        danglingLinks.add(file);
+      }
     }
     const mayRemove = async (file: string) => await guard(file, () => cannotRemove(file)) && !danglingLinks.has(file);
     for (const folder of links) {

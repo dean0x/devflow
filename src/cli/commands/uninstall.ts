@@ -2636,12 +2636,13 @@ export const uninstallCommand = new Command('uninstall')
       }
     } else {
       const { claudeDir } = getInstallTarget();
-      if (await isDevFlowInstalled(claudeDir) || (!isSelectiveUninstall && await proxyJsonExists(getDevFlowDirectory()))) {
+      const devflowDir = getDevFlowDirectory();
+      if (await isDevFlowInstalled(claudeDir, devflowDir) || (!isSelectiveUninstall && await proxyJsonExists(devflowDir))) {
         scopesToUninstall.push('user');
       }
 
       const legacyPaths = gitRoot === null ? null : await legacyLocalInstallPaths(gitRoot);
-      if (legacyPaths !== null && await isDevFlowInstalled(legacyPaths.claudeDir, scopeChangeGuard('local', legacyPaths))) {
+      if (legacyPaths !== null && await isDevFlowInstalled(legacyPaths.claudeDir, legacyPaths.devflowDir, scopeChangeGuard('local', legacyPaths))) {
         scopesToUninstall.push('local');
       }
 
