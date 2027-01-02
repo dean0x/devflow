@@ -233,6 +233,10 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
   const target = (shell: Shell, profilePath: string) => ({ shell, profilePath, terminal: false, claudeCode: true });
   /** Root and Windows ignore a file mode that refuses a read or a write. */
   const ignoresMode = process.platform === 'win32' || process.getuid?.() === 0;
+  /** Windows has no file mode for an owner or a group. */
+  const expectMode = async (file: string, mode: number) => {
+    if (process.platform !== 'win32') expect((await fs.stat(file)).mode & 0o777).toBe(mode);
+  };
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'safe-delete-setup-'));
@@ -306,10 +310,10 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     await fs.symlink('dotfiles-rc', link);
 
     expect(await setUpSafeDelete([target('zsh', link)], 'trash')).toMatchObject([{ kind: 'upgraded' }]);
-    expect((await fs.stat(real)).mode & 0o777).toBe(0o640);
+    await expectMode(real, 0o640);
     expect(await removeSafeDelete([link])).toMatchObject([{ kind: 'removed' }]);
     expect(await fs.readlink(link)).toBe('dotfiles-rc');
-    expect((await fs.stat(real)).mode & 0o777).toBe(0o640);
+    await expectMode(real, 0o640);
     expect(await fs.readFile(real)).toEqual(Buffer.concat([before, after]));
   });
 
@@ -329,8 +333,8 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
       const result = action === 'upgrade' ? await setUpSafeDelete([target('bash', file)], 'trash') : await removeSafeDelete([file]);
       expect(result).toMatchObject([{ kind: action === 'upgrade' ? 'upgraded' : 'removed' }]);
       expect(chown).toHaveBeenCalledExactlyOnceWith(`${file}.tmp.${process.pid}`, uid, gid);
-      expect(modes).toEqual([0o600 & ~process.umask()]);
-      expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+      expect(modes).toEqual([process.platform === 'win32' ? expect.any(Number) : 0o600 & ~process.umask()]);
+      await expectMode(file, 0o640);
     } finally {
       chown.mockRestore();
       lstat.mockRestore();
@@ -385,7 +389,7 @@ describe('setUpSafeDelete and removeSafeDelete on the files of a user', () => {
     try {
       const result = action === 'upgrade' ? await setUpSafeDelete([target('bash', file)], 'trash') : await removeSafeDelete([file]);
       expect(await fs.readFile(file)).toEqual(original);
-      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+      await expectMode(file, 0o600);
       expect(result).toMatchObject([{ kind: 'failed', reason: 'rename failed' }]);
       expect(await fs.readdir(dir)).toEqual(['rc']);
     } finally {
