@@ -1987,12 +1987,14 @@ export const initCommand = new Command('init')
     const legacySkills = await sweepLegacySkillFolders({ claudeDir, backups, legacySkills: LEGACY_SKILL_NAMES });
     logInitDetails(formatKeptLegacySkills(legacySkills.kept), showDetails);
 
-    // Disable rules directory if rules not enabled: the files devflow did not ship move aside first.
+    const rulesFolder = path.join(claudeDir, 'rules', 'devflow');
+    let rulesSucceeded = !installReport.refusedFolders.some(file =>
+      file === rulesFolder || file.startsWith(rulesFolder + path.sep),
+    );
     if (!answers.rules) {
-      const rulesFolder = path.join(claudeDir, 'rules', 'devflow');
-      if ((await removeRulesFolder(rulesFolder, backups)) === 'refused') {
-        p.log.warn(rulesFolderRefusedMessage(rulesFolder));
-      }
+      const removal = await removeRulesFolder(rulesFolder, backups);
+      rulesSucceeded = removal !== 'refused' && removal !== 'kept';
+      if (removal === 'refused') p.log.warn(rulesFolderRefusedMessage(rulesFolder));
     }
 
     // Clean up legacy hook scripts and lib files left by prior installs
@@ -2430,6 +2432,7 @@ export const initCommand = new Command('init')
         if (id === INIT_SETTINGS.proxy.id) return settingsSucceeded && proxyEnabled === answers.routing.enabled;
         if (id === INIT_SETTINGS.hud.id || id === INIT_SETTINGS.attribution.id ||
             id === INIT_SETTINGS.ambient.id || id === INIT_SETTINGS.memory.id) return settingsSucceeded;
+        if (id === INIT_SETTINGS.rules.id) return rulesSucceeded;
         if (id === INIT_SETTINGS.security.id) return securitySucceeded;
         if (id === INIT_SETTINGS.safeDelete.id) return safeDeleteChanges.every(change => change.kind !== 'failed');
         if (id === INIT_SETTINGS.tdd.id || id === INIT_SETTINGS.design.id || id === INIT_SETTINGS.compliance.id) {
@@ -2766,7 +2769,7 @@ export const initCommand = new Command('init')
     const safeDeleteChanged = safeDeleteChanges.some(change => change.kind === 'installed' || change.kind === 'removed');
     const writesSucceeded = (archiveSucceeded || answers.archive.kind === 'unavailable') &&
       saved && installedSettings?.ok === true && settingsSucceeded && trackerLifecycle.converged && projectConfigSucceeded && gitignore !== 'failed' &&
-      securitySucceeded && denyFilesChecked && variantConverge.converged && !safeDeleteFailed;
+      rulesSucceeded && securitySucceeded && denyFilesChecked && variantConverge.converged && !safeDeleteFailed;
     const priorFeatures = installSource.kind === 'saved' ? existingManifest?.features ?? null : null;
     const settingsUnchanged = priorFeatures !== null && !askPlugins && !askedSetting && !answeredFlags && !requestedNewCommands &&
       archiveOverride === undefined && writesSucceeded && !denyListChanged && !safeDeleteChanged &&
@@ -2796,7 +2799,7 @@ export const initCommand = new Command('init')
         switches: [
           ['status line', settingsSucceeded ? savedFeatures.hud : null],
           ['feature knowledge', saved ? knowledgeLimit === null && savedFeatures.knowledge : null],
-          ['rules', installReport.refusedFolders.includes(path.join(claudeDir, 'rules', 'devflow')) ? null : savedFeatures.rules],
+          ['rules', rulesSucceeded ? savedFeatures.rules : null],
           ['safe-delete', safeDeleteFailed ? null : safeDeleteOn],
           ['external models', settingsSucceeded ? proxyEnabled : null],
           ['compliance', variantConverge.converged ? savedFeatures.compliance.enabled : null],

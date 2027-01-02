@@ -173,6 +173,24 @@ describe('D-INIT-DOWNGRADE-WARN', () => {
   }, SUBPROCESS_TIMEOUT_MS);
 });
 
+it('keeps a rules choice pending when the rules folder is a file', async () => {
+  const folder = path.join(home, '.claude', 'rules');
+  const obstacle = path.join(folder, 'devflow');
+  await fs.mkdir(folder);
+  await fs.writeFile(obstacle, 'My rules');
+
+  const first = runInit(home);
+  const repeat = runInit(home);
+  expect(first.status, first.out).toBe(0);
+  expect(repeat.status, repeat.out).toBe(0);
+  expect(await fs.readFile(obstacle, 'utf-8')).toBe('My rules');
+  expect(repeat.out).toContain(obstacle);
+  const manifest: unknown = JSON.parse(await fs.readFile(path.join(home, '.devflow', 'manifest.json'), 'utf-8'));
+  expect(manifest).toHaveProperty('knownSettings');
+  expect(manifest).not.toHaveProperty('knownSettings.rules');
+  expect(repeat.out).not.toContain('Settings unchanged');
+}, 2 * SUBPROCESS_TIMEOUT_MS);
+
 it('reports an install failure once over saved settings without verbose output', async () => {
   const devflow = path.join(home, '.devflow');
   await fs.mkdir(devflow);
